@@ -1,0 +1,6 @@
+{
+  "network_offline": "Device offline — saved to local outbox.",
+  "biv_remeasure": "Biologically implausible value detected. Please re-measure.",
+  "unauthorized": "You do not have permission for this portal scope.",
+  "audit_tamper": "Audit log integrity verification failed."
+}

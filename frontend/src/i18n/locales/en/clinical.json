@@ -1,0 +1,19 @@
+{
+  "flags": {
+    "NORMAL": "Normal Growth",
+    "MAM": "Moderate Acute Malnutrition",
+    "SAM_UNCOMPLICATED": "SAM (Uncomplicated)",
+    "SAM_COMPLICATED": "SAM (Complicated — Express Lane)",
+    "SUW": "Severely Underweight",
+    "MUW": "Moderately Underweight",
+    "STUNTED": "Stunted",
+    "DAY1_LBW_WATCHLIST": "Day-1 Low Birth Weight (< 2.5 kg)",
+    "DAY1_FACILITY_CARE_LBW": "Day-1 Facility Care LBW (< 1.8 kg)",
+    "DAY1_VLBW_URGENT": "Day-1 Very Low Birth Weight (< 1.5 kg)",
+    "PW_SEVERE_ANAEMIA": "Severe Maternal Anaemia (Hb < 7.0 g/dL)"
+  },
+  "care_levels": {
+    "ROUTINE_AWC": "Routine Anganwadi Care",
+    "NRC_EXPRESS_LANE": "NRC Express Lane Referral"
+  }
+}

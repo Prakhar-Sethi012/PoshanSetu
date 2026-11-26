@@ -1,0 +1,20 @@
+{
+  "app_name": "PoshanSetu",
+  "tagline": "Maternal & Early Childhood Nutrition Data Governance & Decision-Support",
+  "api_mode": "API Mode",
+  "language": "Language",
+  "portals": {
+    "frontline": "Frontline Portals",
+    "oversight": "Oversight Portals",
+    "aww": "AWW Portal",
+    "asha": "ASHA Portal",
+    "supervisor": "Sector Supervisor",
+    "cdpo": "CDPO Block Control",
+    "phc": "PHC Medical Officer",
+    "dpo": "District Program Officer"
+  },
+  "actions": {
+    "sync_now": "Sync Offline Outbox",
+    "verify_qr": "Scan QR Code"
+  }
+}

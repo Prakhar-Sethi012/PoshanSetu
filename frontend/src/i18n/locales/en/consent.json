@@ -1,0 +1,13 @@
+{
+  "title": "DPDP Act 2023 Guardian Consent",
+  "mandatory_notice": "Core nutrition growth monitoring and follow-up does not require opt-in consent.",
+  "purposes": {
+    "phc_referral_sharing": "Share pseudonymised clinical referral slip with PHC/NRC Medical Officer",
+    "abdm_record_sync": "Sync maternal & birth summary with ABDM / RCH",
+    "sms_notifications": "Send reminder SMS alerts for follow-up visits and THR handovers"
+  },
+  "channels": {
+    "MOTHER_OTP": "Mother OTP Verification",
+    "AWW_WITNESSED_OFFLINE": "AWW Witnessed Offline Consent"
+  }
+}
