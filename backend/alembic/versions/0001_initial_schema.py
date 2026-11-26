@@ -502,10 +502,32 @@ def upgrade() -> None:
             RAISE EXCEPTION 'clinical_core.audit_log is strictly append-only; % is prohibited', TG_OP;
         END;
         $$ LANGUAGE plpgsql;
-
+        """
+    )
+    op.execute(
+        """
         CREATE TRIGGER trg_audit_log_append_only
         BEFORE UPDATE OR DELETE ON clinical_core.audit_log
         FOR EACH ROW EXECUTE FUNCTION clinical_core.prevent_audit_log_mutation();
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER trg_audit_log_no_truncate
+        BEFORE TRUNCATE ON clinical_core.audit_log
+        FOR EACH STATEMENT EXECUTE FUNCTION clinical_core.prevent_audit_log_mutation();
+        """
+    )
+    op.execute("REVOKE UPDATE, DELETE, TRUNCATE ON clinical_core.audit_log FROM PUBLIC;")
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'poshan_app') THEN
+                EXECUTE 'REVOKE UPDATE, DELETE, TRUNCATE ON clinical_core.audit_log FROM poshan_app';
+            END IF;
+        END
+        $$;
         """
     )
 
@@ -590,6 +612,20 @@ def upgrade() -> None:
         sa.Column("haz", sa.Float(), nullable=True),
         sa.Column("baz", sa.Float(), nullable=True),
         sa.Column("quality_status", sa.String(), nullable=False),
+        sa.Column(
+            "source",
+            sa.String(32),
+            nullable=False,
+            server_default=sa.text("'POSHAN_EXPORT'"),
+        ),
+        sa.Column("client_event_id", postgresql.UUID(as_uuid=True), nullable=True),
+        schema="clinical_core",
+    )
+    op.create_index(
+        "uq_clinical_core_measurements_client_event_id",
+        "measurements",
+        ["client_event_id"],
+        unique=True,
         schema="clinical_core",
     )
 
@@ -753,6 +789,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS trg_audit_log_no_truncate ON clinical_core.audit_log")
     op.execute("DROP TRIGGER IF EXISTS trg_audit_log_append_only ON clinical_core.audit_log")
     op.execute("DROP FUNCTION IF EXISTS clinical_core.prevent_audit_log_mutation()")
 
@@ -764,6 +801,12 @@ def downgrade() -> None:
     op.drop_table("maternal_profiles", schema="clinical_core")
     op.drop_table("awc_quality_scores", schema="clinical_core")
     op.drop_table("quality_flags", schema="clinical_core")
+    op.drop_index(
+        "uq_clinical_core_measurements_client_event_id",
+        table_name="measurements",
+        schema="clinical_core",
+        if_exists=True,
+    )
     op.drop_table("measurements", schema="clinical_core")
     op.drop_table("ingestion_fingerprints", schema="clinical_core")
     op.drop_table("ingestion_batches", schema="clinical_core")

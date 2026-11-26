@@ -3,10 +3,12 @@ import type {
   BhashiniTranscriptResult,
   CaseDetail,
   ConsentGrantsPayload,
+  EvaluatedMeasurement,
   FhirBundle,
   HandoverEvent,
   IngestionReceipt,
   LocaleCode,
+  MeasurementRecord,
   Principal,
   QualityScoreRow,
   Role,
@@ -39,7 +41,7 @@ export const MOCK_WORKLIST: WorklistItem[] = [
     block_id: "GDC-BLK-01",
     status: "REFERRED",
     tier1_primary_flag: "SAM_COMPLICATED",
-    care_level: "NRC_EXPRESS_LANE",
+    care_level: "EXPRESS_LANE_NRC",
     is_express_lane: true,
     is_overflow_queue: false,
     owner_user_id: "mo-phc-gdc-01",
@@ -67,7 +69,7 @@ export const MOCK_WORKLIST: WorklistItem[] = [
     block_id: "GDC-BLK-01",
     status: "PENDING_REMEASURE",
     tier1_primary_flag: "NORMAL",
-    care_level: "QUALITY_GUARDIAN",
+    care_level: "ROUTINE_AWC",
     is_express_lane: false,
     is_overflow_queue: false,
     owner_user_id: "stub-aww-01",
@@ -87,7 +89,7 @@ export const MOCK_WORKLIST: WorklistItem[] = [
     block_id: "GDC-BLK-01",
     status: "IN_NRC_CARE",
     tier1_primary_flag: "SAM_COMPLICATED",
-    care_level: "NRC_INPATIENT",
+    care_level: "EXPRESS_LANE_NRC",
     is_express_lane: true,
     is_overflow_queue: false,
     owner_user_id: "mo-phc-gdc-01",
@@ -107,7 +109,7 @@ export const MOCK_WORKLIST: WorklistItem[] = [
     block_id: "GDC-BLK-01",
     status: "FLAGGED",
     tier1_primary_flag: "DAY1_FACILITY_CARE_LBW",
-    care_level: "SNCU_FACILITY_CARE",
+    care_level: "SNCU_FACILITY_REFERRAL",
     is_express_lane: true,
     is_overflow_queue: false,
     owner_user_id: "asha-gdc-538402",
@@ -131,7 +133,7 @@ export const MOCK_CASE_DETAIL: CaseDetail = {
   status: "REFERRED",
   tier1_primary_flag: "SAM_COMPLICATED",
   tier1_flags: ["SAM_COMPLICATED", "SUW", "ACUTE_WHZ_DROP"],
-  care_level: "NRC_EXPRESS_LANE",
+  care_level: "EXPRESS_LANE_NRC",
   danger_signs: ["FAILED_APPETITE_TEST", "LETHARGY"],
   oedema_grade: "NONE",
   appetite_test_passed: false,
@@ -313,6 +315,80 @@ export const MOCK_SYNC_OUTBOX: SyncOutboxItem[] = [
   },
 ];
 
+export const MOCK_MEASUREMENTS: MeasurementRecord[] = [
+  {
+    measurement_id: "MEAS-GDC-001",
+    pseudonym_id: "PS-GDC-104A2B",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-11-26",
+    poshan_sync_timestamp: "2026-11-26T08:00:00Z",
+    ingested_at: "2026-11-26T08:30:00Z",
+    weight_kg: 6.2,
+    height_cm: 76.5,
+    posture: "RECUMBENT",
+    muac_cm: 11.1,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: true,
+    whz: -3.48,
+    waz: -3.21,
+    haz: -1.94,
+    baz: -3.35,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-002",
+    pseudonym_id: "PS-GDC-208C1F",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-11-26",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-11-26T09:15:00Z",
+    weight_kg: 8.1,
+    height_cm: 78.2,
+    posture: "RECUMBENT",
+    muac_cm: 12.8,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -1.42,
+    waz: -1.25,
+    haz: -0.68,
+    baz: -1.31,
+    quality_status: "VALID",
+    source: "REMEASURE",
+    client_event_id: "01936a1f-7e22-7b44-a101-1234567890ab",
+  },
+];
+
+export const MOCK_EVALUATIONS: EvaluatedMeasurement[] = [
+  {
+    pseudonym_id: "PS-GDC-104A2B",
+    awc_id: "AWC-GDC-001",
+    village_lgd_code: "538401",
+    source_type: "MEASUREMENT",
+    source_record_id: "MEAS-GDC-001",
+    measurement_id: "MEAS-GDC-001",
+    measurement_date: "2026-11-26",
+    ingested_at: "2026-11-26T08:30:00Z",
+    quality_status: "VALID",
+    validation_error_codes: [],
+    biv_root_cause: null,
+    whz: -3.48,
+    waz: -3.21,
+    haz: -1.94,
+    baz: -3.35,
+    tier1_flags: ["SAM_COMPLICATED", "SUW", "ACUTE_WHZ_DROP"],
+    care_level: "EXPRESS_LANE_NRC",
+    danger_signs: ["FAILED_APPETITE_TEST", "LETHARGY"],
+    oedema_grade: "NONE",
+    appetite_test_passed: false,
+    requires_express_lane: true,
+    ml_priority_score: 0.94,
+    referral_dropout_prob: 0.68,
+    shap_reasons: ["distance_to_phc_km:+0.29", "prior_missed_thr:+0.18"],
+  },
+];
+
 export function getMockFixture<T>(path: string, role?: Role, locale?: LocaleCode): T | null {
   const normalized = path.split("?")[0];
   if (normalized === "/api/v1/auth/me") {
@@ -325,6 +401,8 @@ export function getMockFixture<T>(path: string, role?: Role, locale?: LocaleCode
   if (normalized === "/api/v1/cases/worklist") return MOCK_WORKLIST as T;
   if (normalized.startsWith("/api/v1/cases/")) return MOCK_CASE_DETAIL as T;
   if (normalized === "/api/v1/ingest/receipts") return MOCK_INGESTION_RECEIPT as T;
+  if (normalized === "/api/v1/measurements") return MOCK_MEASUREMENTS as T;
+  if (normalized === "/api/v1/clinical/evaluations") return MOCK_EVALUATIONS as T;
   if (normalized === "/api/v1/quality/scores") return MOCK_QUALITY_SCORES as T;
   if (normalized === "/api/v1/handovers") return MOCK_HANDOVERS as T;
   if (normalized === "/api/v1/splink/queue") return MOCK_SPLINK_CANDIDATES as T;

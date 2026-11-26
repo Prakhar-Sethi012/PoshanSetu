@@ -26,3 +26,10 @@ class NotificationRequestDTO(BaseModel):
     locale: Literal["en", "mr", "hi"] = "mr"
     urgency: UrgencyTier = UrgencyTier.ROUTINE
     template_vars: SafeTemplateVars
+
+
+def mask_otp_in_body(rendered_body: str, otp_code: str | None) -> str:
+    """Mask otp_code before writing notification_logs.rendered_body to PostgreSQL."""
+    if not otp_code:
+        return rendered_body
+    return rendered_body.replace(otp_code, "******")

@@ -78,6 +78,21 @@ export type ConsentPurpose =
 
 export type UrgencyTier = "EXPRESS" | "ROUTINE" | "OTP";
 
+export type EvaluationSourceType = "MEASUREMENT" | "MATERNAL" | "BIRTH";
+
+export type MeasurementSource = "POSHAN_EXPORT" | "REMEASURE" | "REGISTER";
+
+export type CareLevel =
+  | "ROUTINE_AWC"
+  | "MAM_SUW_MONITORING"
+  | "AT_RISK_EARLY_WARNING"
+  | "SAM_UNCOMPLICATED_AWC_PHC"
+  | "EXPRESS_LANE_NRC"
+  | "HBNC_LBW_WATCHLIST"
+  | "SNCU_FACILITY_REFERRAL"
+  | "PW_ROUTINE_JOINT"
+  | "PW_EXPRESS_PHC";
+
 export type LocaleCode = "en" | "mr" | "hi";
 
 export interface Principal {
@@ -111,7 +126,7 @@ export interface WorklistItem {
   block_id: string;
   status: CaseStatus;
   tier1_primary_flag: ClinicalFlag;
-  care_level: string;
+  care_level: CareLevel;
   is_express_lane: boolean;
   is_overflow_queue: boolean;
   owner_user_id: string;
@@ -134,7 +149,7 @@ export interface CaseDetail {
   status: CaseStatus;
   tier1_primary_flag: ClinicalFlag;
   tier1_flags: ClinicalFlag[];
-  care_level: string;
+  care_level: CareLevel;
   danger_signs: string[];
   oedema_grade: string | null;
   appetite_test_passed: boolean | null;
@@ -160,6 +175,55 @@ export interface CaseDetail {
   ml_badge: MlRiskBadge | null;
   created_at: string;
   closed_at: string | null;
+}
+
+export interface EvaluatedMeasurement {
+  pseudonym_id: string;
+  awc_id: string;
+  village_lgd_code: string;
+  source_type: EvaluationSourceType;
+  source_record_id: string;
+  measurement_id?: string | null;
+  measurement_date: string;
+  ingested_at: string;
+  quality_status: QualityStatus;
+  validation_error_codes: string[];
+  biv_root_cause: BivRootCause | null;
+  whz: number | null;
+  waz: number | null;
+  haz: number | null;
+  baz: number | null;
+  tier1_flags: ClinicalFlag[];
+  care_level: CareLevel;
+  danger_signs: string[];
+  oedema_grade: string | null;
+  appetite_test_passed: boolean | null;
+  requires_express_lane: boolean;
+  ml_priority_score: number | null;
+  referral_dropout_prob: number | null;
+  shap_reasons: string[];
+}
+
+export interface MeasurementRecord {
+  measurement_id: string;
+  pseudonym_id: string;
+  awc_id: string;
+  measurement_date: string;
+  poshan_sync_timestamp: string | null;
+  ingested_at: string;
+  weight_kg: number;
+  height_cm: number | null;
+  posture: "RECUMBENT" | "STANDING" | null;
+  muac_cm: number | null;
+  oedema_grade: string;
+  feeding_difficulty_flag: boolean;
+  whz: number | null;
+  waz: number | null;
+  haz: number | null;
+  baz: number | null;
+  quality_status: QualityStatus;
+  source: MeasurementSource;
+  client_event_id?: string | null;
 }
 
 export interface IngestionReceipt {

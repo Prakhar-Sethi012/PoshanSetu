@@ -1,28 +1,35 @@
 from datetime import date, datetime, timezone
+import logging
 import os
 from pathlib import Path
 from uuid import uuid4
-from dotenv import load_dotenv
+from cryptography.fernet import Fernet
+from dotenv import dotenv_values, load_dotenv
 from pydantic import ValidationError
 import pytest
+import redis
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.shared import clock
 from app.shared.audit_stub import log_audit_event
 from app.shared.clinical_dto import EvaluatedMeasurementDTO, StubCaseIntakeService
 from app.shared.enums import (
     BivRootCause,
+    CareLevel,
     CaseStatus,
     ClinicalFlag,
     ClosureOutcome,
     ConsentPurpose,
+    EvaluationSourceType,
     FACILITY_CARE_LBW_KG,
     GADCHIROLI_SEVERE_WASTING_TARGET_PCT,
     GADCHIROLI_WASTING_TARGET_PCT,
     HBNC_VISIT_DAYS,
     HandoverStatus,
     LBW_THRESHOLD_KG,
+    MeasurementSource,
     POST_DISCHARGE_VISIT_DAYS,
     QrPayloadType,
     QualityStatus,
@@ -31,11 +38,20 @@ from app.shared.enums import (
     VLBW_THRESHOLD_KG,
 )
 from app.shared.fhir_stub import StubFhirRchParser
-from app.shared.identity_stub import BeneficiaryMintDTO, StubIdentityMinter
-from app.shared.notification_dto import NotificationRequestDTO, SafeTemplateVars
+from app.shared.identity_stub import (
+    BeneficiaryMintDTO,
+    ResolvedContactDTO,
+    StubIdentityMinter,
+)
+from app.shared.notification_dto import (
+    NotificationRequestDTO,
+    SafeTemplateVars,
+    mask_otp_in_body,
+)
 from app.shared.notify_stub import StubNotificationDispatcher
 
-_ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_ROOT_ENV = _REPO_ROOT / ".env"
 if _ROOT_ENV.exists():
     load_dotenv(_ROOT_ENV, override=False)
 
@@ -133,6 +149,27 @@ def test_locked_domain_fixes_and_untrimmed_enums() -> None:
         "sms_notifications",
     ]
     assert [u.value for u in UrgencyTier] == ["EXPRESS", "ROUTINE", "OTP"]
+    assert [e.value for e in EvaluationSourceType] == [
+        "MEASUREMENT",
+        "MATERNAL",
+        "BIRTH",
+    ]
+    assert [m.value for m in MeasurementSource] == [
+        "POSHAN_EXPORT",
+        "REMEASURE",
+        "REGISTER",
+    ]
+    assert [c.value for c in CareLevel] == [
+        "ROUTINE_AWC",
+        "MAM_SUW_MONITORING",
+        "AT_RISK_EARLY_WARNING",
+        "SAM_UNCOMPLICATED_AWC_PHC",
+        "EXPRESS_LANE_NRC",
+        "HBNC_LBW_WATCHLIST",
+        "SNCU_FACILITY_REFERRAL",
+        "PW_ROUTINE_JOINT",
+        "PW_EXPRESS_PHC",
+    ]
 
     assert HBNC_VISIT_DAYS == (3, 7, 14, 21, 28, 42)
     assert POST_DISCHARGE_VISIT_DAYS == (15, 30, 45, 60)
@@ -191,6 +228,7 @@ async def test_all_four_cross_boundary_stubs_work() -> None:
             ingested_at=datetime.now(timezone.utc),
             quality_status=QualityStatus.VALID,
             tier1_flags=[ClinicalFlag.SAM_COMPLICATED],
+            care_level=CareLevel.EXPRESS_LANE_NRC,
             requires_express_lane=True,
         ),
     )
@@ -224,6 +262,137 @@ async def test_all_four_cross_boundary_stubs_work() -> None:
         action="HOUR0_SMOKE",
         target_id=minted.pseudonym_id,
         payload={"ok": True},
+    )
+
+
+@pytest.mark.asyncio
+async def test_deterministic_identity_minting_and_resolve_contact() -> None:
+    minter = StubIdentityMinter()
+    dto = BeneficiaryMintDTO(
+        source_child_ref="PT-DET-001",
+        awc_id="AWC-GDC-001",
+        village_lgd_code="538401",
+        sector_id="GDC-SEC-01",
+        block_id="GDC-BLK-01",
+        district_id="GDC",
+        sex="M",
+        dob=date(2025, 3, 10),
+        child_name="Vivaan",
+        mother_name="Meena",
+    )
+    first = await minter.mint_beneficiary(None, dto)
+    second = await minter.mint_beneficiary(None, dto)
+    assert first.pseudonym_id == second.pseudonym_id
+    assert first.pseudonym_id.startswith("PS-GDC-")
+
+    contact = await minter.resolve_contact(None, first.pseudonym_id)
+    assert isinstance(contact, ResolvedContactDTO)
+    assert contact.pseudonym_id == first.pseudonym_id
+    assert contact.phone is not None and contact.phone.startswith("+91")
+    assert contact.preferred_locale in ("en", "mr", "hi")
+
+
+def test_evaluated_measurement_dto_source_variants_and_care_level() -> None:
+    maternal_dto = EvaluatedMeasurementDTO(
+        pseudonym_id="PS-GDC-MAT001",
+        awc_id="AWC-GDC-001",
+        village_lgd_code="538401",
+        source_type=EvaluationSourceType.MATERNAL,
+        source_record_id="MAT-REC-01",
+        measurement_id=None,
+        measurement_date=date(2026, 11, 20),
+        ingested_at=datetime.now(timezone.utc),
+        quality_status=QualityStatus.VALID,
+        tier1_flags=[ClinicalFlag.PW_SEVERE_ANAEMIA],
+        care_level=CareLevel.PW_EXPRESS_PHC,
+        requires_express_lane=True,
+    )
+    assert maternal_dto.measurement_id is None
+    assert maternal_dto.care_level == CareLevel.PW_EXPRESS_PHC
+
+    birth_dto = EvaluatedMeasurementDTO(
+        pseudonym_id="PS-GDC-BRT001",
+        awc_id="AWC-GDC-001",
+        village_lgd_code="538401",
+        source_type=EvaluationSourceType.BIRTH,
+        source_record_id="BIRTH-REC-01",
+        measurement_id=None,
+        measurement_date=date(2026, 11, 20),
+        ingested_at=datetime.now(timezone.utc),
+        quality_status=QualityStatus.VALID,
+        tier1_flags=[ClinicalFlag.DAY1_FACILITY_CARE_LBW],
+        care_level=CareLevel.SNCU_FACILITY_REFERRAL,
+        requires_express_lane=True,
+    )
+    assert birth_dto.measurement_id is None
+    assert birth_dto.care_level == CareLevel.SNCU_FACILITY_REFERRAL
+
+    with pytest.raises(ValidationError):
+        EvaluatedMeasurementDTO(
+            pseudonym_id="PS-GDC-ERR001",
+            awc_id="AWC-GDC-001",
+            village_lgd_code="538401",
+            source_type=EvaluationSourceType.MEASUREMENT,
+            source_record_id="MEAS-MISSING",
+            measurement_id=None,
+            measurement_date=date(2026, 11, 20),
+            ingested_at=datetime.now(timezone.utc),
+            quality_status=QualityStatus.VALID,
+        )
+
+    with pytest.raises(ValidationError):
+        EvaluatedMeasurementDTO(
+            pseudonym_id="PS-GDC-ERR002",
+            awc_id="AWC-GDC-001",
+            village_lgd_code="538401",
+            measurement_id="MEAS-03",
+            measurement_date=date(2026, 11, 20),
+            ingested_at=datetime.now(timezone.utc),
+            quality_status=QualityStatus.VALID,
+            care_level="NOT_A_VALID_CARE_LEVEL",  # type: ignore[arg-type]
+        )
+
+
+def test_mask_otp_in_body() -> None:
+    masked = mask_otp_in_body("Your OTP is 482910", "482910")
+    assert "482910" not in masked
+    assert "******" in masked
+    assert mask_otp_in_body("Routine follow-up", None) == "Routine follow-up"
+    assert mask_otp_in_body("Routine follow-up", "") == "Routine follow-up"
+
+
+def test_env_example_fernet_key_valid() -> None:
+    env_example = _REPO_ROOT / ".env.example"
+    values = dotenv_values(env_example)
+    key = values.get("PII_ENCRYPTION_KEY")
+    assert key is not None
+    fernet = Fernet(key.encode("utf-8"))
+    token = fernet.encrypt(b"poshan-setu-fernet-check")
+    assert fernet.decrypt(token) == b"poshan-setu-fernet-check"
+
+
+def test_clock_uses_shared_pool_and_warns_on_unreachable_redis(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert isinstance(clock._REDIS_POOL, redis.ConnectionPool)
+    assert clock._REDIS_POOL.max_connections == 10
+    assert clock.get_redis_client().connection_pool is clock._REDIS_POOL
+
+    monkeypatch.setenv("DEMO_TIME_WARP", "true")
+
+    def _raise_unreachable(_key: str) -> bytes | None:
+        raise redis.exceptions.ConnectionError("Simulated Redis unreachable")
+
+    monkeypatch.setattr(clock._REDIS_CLIENT, "get", _raise_unreachable)
+    with caplog.at_level(logging.WARNING, logger="poshan_setu.clock"):
+        now = clock.get_now()
+
+    assert now.tzinfo == timezone.utc
+    assert any(
+        "falling back to system UTC" in record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
     )
 
 
@@ -279,11 +448,103 @@ async def test_audit_log_append_only_trigger() -> None:
                 await sp_delete.rollback()
                 assert "clinical_core.audit_log is strictly append-only" in str(delete_exc.value)
 
+                sp_truncate = await conn.begin_nested()
+                with pytest.raises(DBAPIError) as truncate_exc:
+                    await conn.execute(text("TRUNCATE TABLE clinical_core.audit_log"))
+                await sp_truncate.rollback()
+                assert "clinical_core.audit_log is strictly append-only" in str(truncate_exc.value)
+
                 row_count = await conn.scalar(
                     text("SELECT count(*) FROM clinical_core.audit_log WHERE target_id = :target_id"),
                     {"target_id": target_id},
                 )
                 assert row_count == 1
+            finally:
+                await trans.rollback()
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_measurements_source_and_client_event_id_uniqueness() -> None:
+    database_url = os.getenv(
+        "DATABASE_URL",
+        "postgresql+asyncpg://poshan:poshan_dev@localhost:5432/poshan_setu",
+    )
+    engine = create_async_engine(database_url, echo=False)
+    pseudo_id = f"PS-GDC-TST{uuid4().hex[:4].upper()}"
+    dup_event_id = str(uuid4())
+
+    try:
+        async with engine.connect() as conn:
+            trans = await conn.begin()
+            try:
+                await conn.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.beneficiaries
+                        (pseudonym_id, source_child_ref, awc_id, village_lgd_code, sector_id, block_id, district_id, sex, dob)
+                        VALUES (:pseudonym_id, 'REF-TST-01', 'AWC-GDC-001', '538401', 'GDC-SEC-01', 'GDC-BLK-01', 'GDC', 'F', :dob)
+                        """
+                    ),
+                    {"pseudonym_id": pseudo_id, "dob": date(2025, 1, 15)},
+                )
+
+                await conn.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.measurements
+                        (measurement_id, pseudonym_id, awc_id, measurement_date, weight_kg, quality_status, source, client_event_id)
+                        VALUES (:mid, :pid, 'AWC-GDC-001', :mdate, 7.5, 'VALID', :source, CAST(:ceid AS uuid))
+                        """
+                    ),
+                    {
+                        "mid": f"MEAS-{uuid4().hex[:8]}",
+                        "pid": pseudo_id,
+                        "mdate": date(2026, 11, 20),
+                        "source": MeasurementSource.REMEASURE.value,
+                        "ceid": dup_event_id,
+                    },
+                )
+
+                # Two NULL client_event_id rows (e.g. POSHAN_EXPORT) must both succeed
+                for _ in range(2):
+                    await conn.execute(
+                        text(
+                            """
+                            INSERT INTO clinical_core.measurements
+                            (measurement_id, pseudonym_id, awc_id, measurement_date, weight_kg, quality_status, source, client_event_id)
+                            VALUES (:mid, :pid, 'AWC-GDC-001', :mdate, 7.6, 'VALID', :source, NULL)
+                            """
+                        ),
+                        {
+                            "mid": f"MEAS-{uuid4().hex[:8]}",
+                            "pid": pseudo_id,
+                            "mdate": date(2026, 11, 21),
+                            "source": MeasurementSource.POSHAN_EXPORT.value,
+                        },
+                    )
+
+                sp_dup = await conn.begin_nested()
+                with pytest.raises(DBAPIError) as dup_exc:
+                    await conn.execute(
+                        text(
+                            """
+                            INSERT INTO clinical_core.measurements
+                            (measurement_id, pseudonym_id, awc_id, measurement_date, weight_kg, quality_status, source, client_event_id)
+                            VALUES (:mid, :pid, 'AWC-GDC-001', :mdate, 7.7, 'VALID', :source, CAST(:ceid AS uuid))
+                            """
+                        ),
+                        {
+                            "mid": f"MEAS-{uuid4().hex[:8]}",
+                            "pid": pseudo_id,
+                            "mdate": date(2026, 11, 22),
+                            "source": MeasurementSource.REMEASURE.value,
+                            "ceid": dup_event_id,
+                        },
+                    )
+                await sp_dup.rollback()
+                assert "uq_clinical_core_measurements_client_event_id" in str(dup_exc.value)
             finally:
                 await trans.rollback()
     finally:
