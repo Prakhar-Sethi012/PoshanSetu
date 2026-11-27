@@ -1,0 +1,539 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+import json
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.clinical.engine import ClinicalMeasurementRequest, evaluate_clinical_measurement
+from app.clinical.maternal_newborn import (
+    MaternalAncInput,
+    NewbornBirthInput,
+    evaluate_maternal_anc,
+    evaluate_newborn_birth,
+)
+from app.ingestion.fingerprints import (
+    DEFAULT_FINGERPRINT_REGISTRY,
+    InMemoryFingerprintRegistry,
+    compute_row_sha256,
+)
+from app.ingestion.parsers import (
+    parse_poshan_csv_bytes,
+    parse_poshan_xlsx_bytes,
+    parse_register_dicts,
+)
+from app.ingestion.schemas import IngestionReceiptDTO, ParsedChildRow
+from app.ml_ranker.features import extract_features_from_history
+from app.ml_ranker.scorer import enrich_evaluated_dto_with_ml
+from app.quality.validators import compute_age_months
+from app.shared.clinical_dto import CaseIntakeProtocol, EvaluatedMeasurementDTO, StubCaseIntakeService
+from app.shared.clock import get_now
+from app.shared.enums import MeasurementSource, QualityStatus
+from app.shared.fhir_stub import FhirRchParserProtocol, StubFhirRchParser
+from app.shared.identity_stub import BeneficiaryMintDTO, IdentityMintProtocol, StubIdentityMinter
+from scripts.seed_gadchiroli import load_gadchiroli_awcs
+
+
+def _child_canonical_fields(row: ParsedChildRow) -> dict[str, Any]:
+    return {
+        "awc_id": row.awc_id,
+        "source_child_ref": row.source_child_ref,
+        "measurement_date": row.measurement_date,
+        "weight_kg": row.weight_kg,
+        "height_cm": row.height_cm,
+        "muac_cm": row.muac_cm,
+        "oedema_grade": row.oedema_grade,
+    }
+
+
+async def _is_fingerprint_seen(
+    db: AsyncSession | None,
+    row_sha256: str,
+    registry: InMemoryFingerprintRegistry,
+) -> bool:
+    if db is not None:
+        res = await db.execute(
+            text("SELECT 1 FROM clinical_core.ingestion_fingerprints WHERE row_sha256 = :sha"),
+            {"sha": row_sha256},
+        )
+        return res.scalar_one_or_none() is not None
+    return registry.contains(row_sha256)
+
+
+async def _persist_batch_summary(
+    db: AsyncSession,
+    receipt: IngestionReceiptDTO,
+    uploaded_by: str,
+) -> None:
+    await db.execute(
+        text(
+            """
+            INSERT INTO clinical_core.ingestion_batches (
+                batch_id, source_type, uploaded_by, total_rows, new_rows,
+                skipped_duplicates, routed_quality_guardian, routed_splink,
+                row_errors_json, created_at
+            ) VALUES (
+                :batch_id, :source_type, :uploaded_by, :total_rows, :new_rows,
+                :skipped_duplicates, :routed_quality_guardian, :routed_splink,
+                CAST(:row_errors_json AS jsonb), :created_at
+            )
+            """
+        ),
+        {
+            "batch_id": receipt.batch_id,
+            "source_type": receipt.source_type,
+            "uploaded_by": uploaded_by,
+            "total_rows": receipt.total_rows,
+            "new_rows": receipt.new_rows,
+            "skipped_duplicates": receipt.skipped_duplicates,
+            "routed_quality_guardian": receipt.routed_quality_guardian,
+            "routed_splink": receipt.routed_splink,
+            "row_errors_json": json.dumps(receipt.row_errors),
+            "created_at": receipt.created_at,
+        },
+    )
+
+
+async def _process_child_rows(
+    *,
+    source_type: str,
+    parsed_rows: list[ParsedChildRow],
+    row_errors: list[dict[str, Any]],
+    db: AsyncSession | None,
+    uploaded_by: str,
+    minter: IdentityMintProtocol,
+    case_intake: CaseIntakeProtocol,
+    registry: InMemoryFingerprintRegistry,
+) -> IngestionReceiptDTO:
+    now_utc = get_now()
+    batch_id = f"BATCH-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6].upper()}"
+
+    new_rows = 0
+    skipped_duplicates = 0
+    routed_quality_guardian = 0
+    routed_clinical_valid = 0
+    routed_express_lane = 0
+    routed_splink = 0
+    evaluations: list[EvaluatedMeasurementDTO] = []
+
+    pending_fingerprints: list[tuple[str, str]] = []
+
+    for row in parsed_rows:
+        row_sha256 = compute_row_sha256(source_type, _child_canonical_fields(row))
+        if await _is_fingerprint_seen(db, row_sha256, registry):
+            skipped_duplicates += 1
+            continue
+
+        new_rows += 1
+        if row.abha_raw is None or row.migration_status != "RESIDENT":
+            routed_splink += 1
+
+        minted = await minter.mint_beneficiary(
+            db,
+            BeneficiaryMintDTO(
+                source_child_ref=row.source_child_ref,
+                awc_id=row.awc_id,
+                village_lgd_code=row.village_lgd_code,
+                sector_id=row.sector_id,
+                block_id=row.block_id,
+                district_id=row.district_id,
+                sex=row.sex or "F",
+                dob=row.dob,
+                child_name=row.child_name,
+                mother_name=row.mother_name,
+                guardian_phone=row.guardian_phone,
+                abha_raw=row.abha_raw,
+                migration_status=row.migration_status,
+            ),
+        )
+
+        measurement_id = f"MEAS-{uuid4().hex[:10].upper()}"
+        dto = evaluate_clinical_measurement(
+            ClinicalMeasurementRequest(
+                pseudonym_id=minted.pseudonym_id,
+                awc_id=row.awc_id,
+                village_lgd_code=row.village_lgd_code,
+                measurement_id=measurement_id,
+                sex=row.sex,
+                dob=row.dob,
+                measurement_date=row.measurement_date,
+                weight_kg=row.weight_kg,
+                height_cm=row.height_cm,
+                posture=row.posture,
+                muac_cm=row.muac_cm,
+                oedema_grade=row.oedema_grade,
+                feeding_difficulty_flag=row.feeding_difficulty_flag,
+                source=row.source,
+                danger_signs=row.danger_signs,
+                appetite_test_passed=row.appetite_test_passed,
+            ),
+            reference_today=now_utc.date(),
+            ingested_at=now_utc,
+        )
+
+        if dto.quality_status == QualityStatus.VALID:
+            routed_clinical_valid += 1
+            _, age_months = compute_age_months(row.dob, row.measurement_date)
+            features = extract_features_from_history(
+                pseudonym_id=minted.pseudonym_id,
+                sex=row.sex,
+                age_months=age_months,
+                measurement_date=row.measurement_date,
+                whz=dto.whz,
+                waz=dto.waz,
+                haz=dto.haz,
+                current_weight_kg=row.weight_kg,
+                migration_status=row.migration_status,
+                village_lgd_code=row.village_lgd_code,
+            )
+            dto = enrich_evaluated_dto_with_ml(dto, features)
+        else:
+            routed_quality_guardian += 1
+
+        case_res = await case_intake.process_evaluation(db, dto)
+        if dto.requires_express_lane or case_res.routed_to_express_lane:
+            routed_express_lane += 1
+
+        evaluations.append(dto)
+        pending_fingerprints.append((row_sha256, measurement_id))
+
+        if db is not None:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO clinical_core.measurements (
+                        measurement_id, pseudonym_id, awc_id, measurement_date,
+                        ingested_at, weight_kg, height_cm, posture, muac_cm,
+                        oedema_grade, feeding_difficulty_flag, whz, waz, haz, baz,
+                        quality_status, source, client_event_id
+                    ) VALUES (
+                        :measurement_id, :pseudonym_id, :awc_id, :measurement_date,
+                        :ingested_at, :weight_kg, :height_cm, :posture, :muac_cm,
+                        :oedema_grade, :feeding_difficulty_flag, :whz, :waz, :haz, :baz,
+                        :quality_status, :source, :client_event_id
+                    )
+                    """
+                ),
+                {
+                    "measurement_id": measurement_id,
+                    "pseudonym_id": minted.pseudonym_id,
+                    "awc_id": row.awc_id,
+                    "measurement_date": row.measurement_date,
+                    "ingested_at": now_utc,
+                    "weight_kg": row.weight_kg,
+                    "height_cm": row.height_cm,
+                    "posture": row.posture,
+                    "muac_cm": row.muac_cm,
+                    "oedema_grade": row.oedema_grade,
+                    "feeding_difficulty_flag": row.feeding_difficulty_flag,
+                    "whz": dto.whz,
+                    "waz": dto.waz,
+                    "haz": dto.haz,
+                    "baz": dto.baz,
+                    "quality_status": dto.quality_status.value,
+                    "source": row.source.value,
+                    "client_event_id": row.client_event_id,
+                },
+            )
+            if dto.quality_status != QualityStatus.VALID:
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.quality_flags (
+                            flag_id, measurement_id, validation_error_codes_json,
+                            biv_root_cause, created_at
+                        ) VALUES (
+                            :flag_id, :measurement_id, CAST(:codes AS jsonb),
+                            :biv_root_cause, :created_at
+                        )
+                        """
+                    ),
+                    {
+                        "flag_id": f"QF-{measurement_id}",
+                        "measurement_id": measurement_id,
+                        "codes": json.dumps(dto.validation_error_codes),
+                        "biv_root_cause": dto.biv_root_cause.value if dto.biv_root_cause else None,
+                        "created_at": now_utc,
+                    },
+                )
+            else:
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.clinical_evaluations (
+                            eval_id, measurement_id, pseudonym_id, tier1_flags_json,
+                            care_level, danger_signs_json, appetite_test_passed,
+                            requires_express_lane, evaluated_at
+                        ) VALUES (
+                            :eval_id, :measurement_id, :pseudonym_id, CAST(:flags AS jsonb),
+                            :care_level, CAST(:danger_signs AS jsonb), :appetite_test_passed,
+                            :requires_express_lane, :evaluated_at
+                        )
+                        """
+                    ),
+                    {
+                        "eval_id": f"EVAL-{measurement_id}",
+                        "measurement_id": measurement_id,
+                        "pseudonym_id": minted.pseudonym_id,
+                        "flags": json.dumps([f.value for f in dto.tier1_flags]),
+                        "care_level": dto.care_level.value,
+                        "danger_signs": json.dumps(dto.danger_signs),
+                        "appetite_test_passed": dto.appetite_test_passed,
+                        "requires_express_lane": dto.requires_express_lane,
+                        "evaluated_at": now_utc,
+                    },
+                )
+                if dto.ml_priority_score is not None:
+                    await db.execute(
+                        text(
+                            """
+                            INSERT INTO clinical_core.ml_risk_scores (
+                                score_id, pseudonym_id, priority_rank_score,
+                                referral_dropout_prob, shap_reasons_json,
+                                model_version, mode, scored_at
+                            ) VALUES (
+                                :score_id, :pseudonym_id, :priority_rank_score,
+                                :referral_dropout_prob, CAST(:shap_reasons AS jsonb),
+                                'lgbm-gadchiroli-v1', 'active', :scored_at
+                            )
+                            """
+                        ),
+                        {
+                            "score_id": f"ML-{measurement_id}",
+                            "pseudonym_id": minted.pseudonym_id,
+                            "priority_rank_score": dto.ml_priority_score,
+                            "referral_dropout_prob": dto.referral_dropout_prob or 0.0,
+                            "shap_reasons": json.dumps(dto.shap_reasons),
+                            "scored_at": now_utc,
+                        },
+                    )
+
+    receipt = IngestionReceiptDTO(
+        batch_id=batch_id,
+        source_type=source_type,  # type: ignore[arg-type]
+        total_rows=len(parsed_rows) + len(row_errors),
+        new_rows=new_rows,
+        skipped_duplicates=skipped_duplicates,
+        routed_quality_guardian=routed_quality_guardian,
+        routed_clinical_valid=routed_clinical_valid,
+        routed_express_lane=routed_express_lane,
+        routed_splink=routed_splink,
+        row_errors=row_errors,
+        evaluations=evaluations,
+        created_at=now_utc,
+    )
+
+    if db is not None:
+        await _persist_batch_summary(db, receipt, uploaded_by=uploaded_by)
+        for sha, meas_id in pending_fingerprints:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO clinical_core.ingestion_fingerprints (row_sha256, batch_id, measurement_id, created_at)
+                    VALUES (:sha, :batch_id, :measurement_id, :created_at)
+                    """
+                ),
+                {"sha": sha, "batch_id": batch_id, "measurement_id": meas_id, "created_at": now_utc},
+            )
+    else:
+        for sha, meas_id in pending_fingerprints:
+            registry.register(sha, meas_id)
+        registry.record_batch(receipt)
+
+    return receipt
+
+
+async def ingest_poshan_file(
+    *,
+    raw_bytes: bytes,
+    filename: str = "poshan_export.csv",
+    db: AsyncSession | None = None,
+    uploaded_by: str = "system-ingest",
+    minter: IdentityMintProtocol | None = None,
+    case_intake: CaseIntakeProtocol | None = None,
+    registry: InMemoryFingerprintRegistry | None = None,
+) -> IngestionReceiptDTO:
+    """Ingest a Poshan Tracker CSV or XLSX file through the full Dev B pipeline."""
+    is_xlsx = filename.lower().endswith((".xlsx", ".xlsm"))
+    if is_xlsx:
+        parsed_rows, row_errors = parse_poshan_xlsx_bytes(raw_bytes, default_source=MeasurementSource.POSHAN_EXPORT)
+    else:
+        parsed_rows, row_errors = parse_poshan_csv_bytes(raw_bytes, default_source=MeasurementSource.POSHAN_EXPORT)
+
+    return await _process_child_rows(
+        source_type="POSHAN_CSV",
+        parsed_rows=parsed_rows,
+        row_errors=row_errors,
+        db=db,
+        uploaded_by=uploaded_by,
+        minter=minter or StubIdentityMinter(),
+        case_intake=case_intake or StubCaseIntakeService(),
+        registry=registry if registry is not None else DEFAULT_FINGERPRINT_REGISTRY,
+    )
+
+
+async def ingest_register_bulk(
+    *,
+    rows: list[dict[Any, Any]],
+    db: AsyncSession | None = None,
+    uploaded_by: str = "register-bulk",
+    minter: IdentityMintProtocol | None = None,
+    case_intake: CaseIntakeProtocol | None = None,
+    registry: InMemoryFingerprintRegistry | None = None,
+) -> IngestionReceiptDTO:
+    """Ingest bulk register rows through the full Dev B pipeline."""
+    parsed_rows, row_errors = parse_register_dicts(rows, default_source=MeasurementSource.REGISTER)
+    return await _process_child_rows(
+        source_type="REGISTER_BULK",
+        parsed_rows=parsed_rows,
+        row_errors=row_errors,
+        db=db,
+        uploaded_by=uploaded_by,
+        minter=minter or StubIdentityMinter(),
+        case_intake=case_intake or StubCaseIntakeService(),
+        registry=registry if registry is not None else DEFAULT_FINGERPRINT_REGISTRY,
+    )
+
+
+async def ingest_rch_fhir_bundle(
+    *,
+    bundle_json: dict[str, Any],
+    db: AsyncSession | None = None,
+    uploaded_by: str = "rch-fhir",
+    fhir_parser: FhirRchParserProtocol | None = None,
+    minter: IdentityMintProtocol | None = None,
+    case_intake: CaseIntakeProtocol | None = None,
+    registry: InMemoryFingerprintRegistry | None = None,
+) -> IngestionReceiptDTO:
+    """Parse an RCH/U-WIN FHIR Bundle via FhirRchParserProtocol and route MATERNAL/BIRTH records."""
+    now_utc = get_now()
+    batch_id = f"BATCH-FHIR-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6].upper()}"
+    active_parser = fhir_parser or StubFhirRchParser()
+    active_minter = minter or StubIdentityMinter()
+    active_intake = case_intake or StubCaseIntakeService()
+    active_registry = registry if registry is not None else DEFAULT_FINGERPRINT_REGISTRY
+
+    try:
+        awc_map = {a.awc_id: a for a in load_gadchiroli_awcs()}
+    except FileNotFoundError:
+        awc_map = {}
+
+    records = active_parser.parse_rch_bundle(bundle_json)
+    new_rows = 0
+    skipped_duplicates = 0
+    routed_clinical_valid = 0
+    routed_express_lane = 0
+    evaluations: list[EvaluatedMeasurementDTO] = []
+    pending_fingerprints: list[str] = []
+
+    for rec in records:
+        canonical = {
+            "source_ref": rec.source_ref,
+            "record_type": rec.record_type,
+            "awc_id": rec.awc_id,
+            "delivery_date": rec.delivery_date,
+            "birth_weight_kg": rec.birth_weight_kg,
+            "gestational_week": rec.gestational_week,
+            "hb_g_dl": rec.hb_g_dl,
+        }
+        row_sha256 = compute_row_sha256("RCH_FHIR", canonical)
+        if await _is_fingerprint_seen(db, row_sha256, active_registry):
+            skipped_duplicates += 1
+            continue
+
+        new_rows += 1
+        awc_meta = awc_map.get(rec.awc_id)
+        village_lgd = awc_meta.village_lgd_code if awc_meta else "538401"
+        sector_id = awc_meta.sector_id if awc_meta else "GDC-SEC-01"
+        block_id = awc_meta.block_id if awc_meta else "GDC-BLK-01"
+        district_id = awc_meta.district_id if awc_meta else "GDC"
+
+        minted = await active_minter.mint_beneficiary(
+            db,
+            BeneficiaryMintDTO(
+                source_child_ref=rec.source_ref,
+                awc_id=rec.awc_id,
+                village_lgd_code=village_lgd,
+                sector_id=sector_id,
+                block_id=block_id,
+                district_id=district_id,
+                sex="F",
+                dob=rec.delivery_date or (now_utc.date() - timedelta(days=1)),
+                child_name=rec.mother_name or f"RCH {rec.source_ref}",
+                mother_name=rec.mother_name or f"RCH Mother {rec.source_ref}",
+            ),
+        )
+
+        if rec.record_type == "MATERNAL":
+            dto = evaluate_maternal_anc(
+                MaternalAncInput(
+                    mother_pseudonym_id=minted.pseudonym_id,
+                    source_record_id=rec.source_ref,
+                    awc_id=rec.awc_id,
+                    village_lgd_code=village_lgd,
+                    visit_date=now_utc.date(),
+                    gestational_week=rec.gestational_week,
+                    hb_g_dl=rec.hb_g_dl,
+                    anc_weight_kg=rec.anc_weight_kg,
+                ),
+                ingested_at=now_utc,
+            )
+        else:
+            dto = evaluate_newborn_birth(
+                NewbornBirthInput(
+                    pseudonym_id=minted.pseudonym_id,
+                    source_record_id=rec.source_ref,
+                    awc_id=rec.awc_id,
+                    village_lgd_code=village_lgd,
+                    delivery_date=rec.delivery_date or now_utc.date(),
+                    birth_weight_kg=rec.birth_weight_kg if rec.birth_weight_kg is not None else 2.5,
+                    gestational_age_weeks=rec.gestational_age_weeks,
+                    facility_id=rec.facility_id,
+                ),
+                ingested_at=now_utc,
+            )
+
+        routed_clinical_valid += 1
+        case_res = await active_intake.process_evaluation(db, dto)
+        if dto.requires_express_lane or case_res.routed_to_express_lane:
+            routed_express_lane += 1
+
+        evaluations.append(dto)
+        pending_fingerprints.append(row_sha256)
+
+    receipt = IngestionReceiptDTO(
+        batch_id=batch_id,
+        source_type="RCH_FHIR",
+        total_rows=len(records),
+        new_rows=new_rows,
+        skipped_duplicates=skipped_duplicates,
+        routed_quality_guardian=0,
+        routed_clinical_valid=routed_clinical_valid,
+        routed_express_lane=routed_express_lane,
+        routed_splink=0,
+        row_errors=[],
+        evaluations=evaluations,
+        created_at=now_utc,
+    )
+
+    if db is not None:
+        await _persist_batch_summary(db, receipt, uploaded_by=uploaded_by)
+        for sha in pending_fingerprints:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO clinical_core.ingestion_fingerprints (row_sha256, batch_id, measurement_id, created_at)
+                    VALUES (:sha, :batch_id, NULL, :created_at)
+                    """
+                ),
+                {"sha": sha, "batch_id": batch_id, "created_at": now_utc},
+            )
+    else:
+        for sha in pending_fingerprints:
+            active_registry.register(sha, None)
+        active_registry.record_batch(receipt)
+
+    return receipt

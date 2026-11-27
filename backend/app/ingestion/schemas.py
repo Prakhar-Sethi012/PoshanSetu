@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any, Literal
+from pydantic import BaseModel, Field
+
+from app.shared.clinical_dto import EvaluatedMeasurementDTO
+from app.shared.enums import MeasurementSource
+
+
+class ParsedChildRow(BaseModel):
+    row_index: int
+    awc_id: str
+    village_lgd_code: str = "538401"
+    sector_id: str = "GDC-SEC-01"
+    block_id: str = "GDC-BLK-01"
+    district_id: str = "GDC"
+    source_child_ref: str
+    child_name: str
+    mother_name: str
+    sex: str
+    dob: date
+    measurement_date: date
+    weight_kg: float
+    height_cm: float | None = None
+    posture: str | None = None
+    muac_cm: float | None = None
+    oedema_grade: str = "NONE"
+    feeding_difficulty_flag: bool = False
+    guardian_phone: str | None = None
+    abha_raw: str | None = None
+    migration_status: str = "RESIDENT"
+    source: MeasurementSource = MeasurementSource.POSHAN_EXPORT
+    danger_signs: list[str] = Field(default_factory=list)
+    appetite_test_passed: bool | None = None
+    client_event_id: str | None = None
+
+
+class IngestionReceiptDTO(BaseModel):
+    batch_id: str
+    source_type: Literal["POSHAN_CSV", "RCH_CSV", "RCH_FHIR", "REGISTER_BULK"]
+    total_rows: int
+    new_rows: int
+    skipped_duplicates: int
+    routed_quality_guardian: int
+    routed_clinical_valid: int
+    routed_express_lane: int
+    routed_splink: int
+    row_errors: list[dict[str, Any]] = Field(default_factory=list)
+    evaluations: list[EvaluatedMeasurementDTO] = Field(default_factory=list)
+    created_at: datetime
