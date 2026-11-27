@@ -1,0 +1,366 @@
+from uuid import uuid4
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.models import AuthSession, SyncProcessedEvent, User
+from app.auth.schemas import (
+    OfflineVerifierPayload,
+    OutboxBatchResponse,
+    OutboxEventItem,
+    OutboxEventResult,
+    PrincipalWithPrefs,
+    TokenResponse,
+)
+from app.auth.security import (
+    OFFLINE_VERIFIER_ITERATIONS,
+    create_access_token,
+    derive_offline_verifier,
+    generate_refresh_token,
+    hash_refresh_token,
+    refresh_expiry_from_now,
+    verify_mpin,
+)
+from app.shared.audit_stub import log_audit_event
+from app.shared.auth_stub import Principal, apply_rls_context
+from app.shared.clock import get_now
+from app.shared.enums import Role
+
+REFRESH_COOKIE_NAME = "poshan_refresh_token"
+
+
+def _user_to_principal_prefs(user: User) -> PrincipalWithPrefs:
+    return PrincipalWithPrefs(
+        user_id=user.user_id,
+        role=Role(user.role),
+        awc_id=user.awc_id,
+        village_lgd_code=user.village_lgd_code,
+        sector_id=user.sector_id,
+        block_id=user.block_id,
+        phc_id=user.phc_id,
+        district_id=user.district_id,
+        preferred_locale=user.preferred_locale,
+    )
+
+
+class AuthService:
+    async def login(
+        self, db: AsyncSession, phone_or_login: str, mpin: str
+    ) -> TokenResponse:
+        user = await db.scalar(
+            select(User).where(User.phone_or_login == phone_or_login)
+        )
+        if not user or not user.is_active or not verify_mpin(mpin, user.mpin_hash, user.mpin_salt):
+            raise HTTPException(status_code=401, detail="Invalid login or MPIN")
+
+        role = Role(user.role)
+        raw_refresh = generate_refresh_token()
+        now = get_now()
+        session = AuthSession(
+            session_id=f"sess-{uuid4().hex}",
+            user_id=user.user_id,
+            refresh_token_hash=hash_refresh_token(raw_refresh),
+            token_family_id=f"fam-{uuid4().hex}",
+            revoked=False,
+            expires_at=refresh_expiry_from_now(now),
+        )
+        db.add(session)
+
+        access_token, expires_in = create_access_token(
+            user_id=user.user_id,
+            role=role,
+            awc_id=user.awc_id,
+            village_lgd_code=user.village_lgd_code,
+            sector_id=user.sector_id,
+            block_id=user.block_id,
+            phc_id=user.phc_id,
+            district_id=user.district_id,
+        )
+        verifier_hash = derive_offline_verifier(mpin, user.mpin_salt)
+
+        await log_audit_event(
+            db,
+            actor_id=user.user_id,
+            action="AUTH_LOGIN",
+            target_id=user.user_id,
+            payload={"role": role.value, "session_id": session.session_id},
+        )
+        await db.commit()
+
+        return TokenResponse(
+            access_token=access_token,
+            expires_in=expires_in,
+            refresh_token=raw_refresh,
+            principal=_user_to_principal_prefs(user),
+            offline_verifier=OfflineVerifierPayload(
+                mpin_salt=user.mpin_salt,
+                verifier_hash=verifier_hash,
+                iterations=OFFLINE_VERIFIER_ITERATIONS,
+            ),
+        )
+
+    async def refresh(self, db: AsyncSession, raw_refresh_token: str) -> TokenResponse:
+        if not raw_refresh_token:
+            raise HTTPException(status_code=401, detail="Missing refresh token")
+
+        token_hash = hash_refresh_token(raw_refresh_token)
+        session = await db.scalar(
+            select(AuthSession).where(AuthSession.refresh_token_hash == token_hash)
+        )
+        if not session:
+            raise HTTPException(status_code=401, detail="Invalid refresh token")
+
+        if session.revoked:
+            await db.execute(
+                update(AuthSession)
+                .where(AuthSession.token_family_id == session.token_family_id)
+                .values(revoked=True)
+            )
+            await log_audit_event(
+                db,
+                actor_id=session.user_id,
+                action="AUTH_REFRESH_REUSE_DETECTED",
+                target_id=session.token_family_id,
+                payload={"reused_session_id": session.session_id},
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=401,
+                detail="Refresh token reuse detected; token family revoked",
+            )
+
+        now = get_now()
+        if session.expires_at <= now:
+            raise HTTPException(status_code=401, detail="Refresh token expired")
+
+        user = await db.scalar(select(User).where(User.user_id == session.user_id))
+        if not user or not user.is_active:
+            raise HTTPException(status_code=401, detail="User inactive or missing")
+
+        session.revoked = True
+        new_raw_refresh = generate_refresh_token()
+        new_session = AuthSession(
+            session_id=f"sess-{uuid4().hex}",
+            user_id=user.user_id,
+            refresh_token_hash=hash_refresh_token(new_raw_refresh),
+            token_family_id=session.token_family_id,
+            revoked=False,
+            expires_at=refresh_expiry_from_now(now),
+        )
+        db.add(new_session)
+
+        role = Role(user.role)
+        access_token, expires_in = create_access_token(
+            user_id=user.user_id,
+            role=role,
+            awc_id=user.awc_id,
+            village_lgd_code=user.village_lgd_code,
+            sector_id=user.sector_id,
+            block_id=user.block_id,
+            phc_id=user.phc_id,
+            district_id=user.district_id,
+        )
+        await log_audit_event(
+            db,
+            actor_id=user.user_id,
+            action="AUTH_REFRESH",
+            target_id=new_session.session_id,
+            payload={"token_family_id": session.token_family_id},
+        )
+        await db.commit()
+
+        return TokenResponse(
+            access_token=access_token,
+            expires_in=expires_in,
+            refresh_token=new_raw_refresh,
+            principal=_user_to_principal_prefs(user),
+            offline_verifier=None,
+        )
+
+    async def logout(
+        self, db: AsyncSession, raw_refresh_token: str | None, actor_id: str
+    ) -> None:
+        if not raw_refresh_token:
+            return
+        token_hash = hash_refresh_token(raw_refresh_token)
+        session = await db.scalar(
+            select(AuthSession).where(AuthSession.refresh_token_hash == token_hash)
+        )
+        if not session:
+            return
+        await db.execute(
+            update(AuthSession)
+            .where(AuthSession.token_family_id == session.token_family_id)
+            .values(revoked=True)
+        )
+        await log_audit_event(
+            db,
+            actor_id=actor_id,
+            action="AUTH_LOGOUT",
+            target_id=session.token_family_id,
+            payload={"session_id": session.session_id},
+        )
+        await db.commit()
+
+    async def get_me(self, db: AsyncSession, principal: Principal) -> PrincipalWithPrefs:
+        user = await db.scalar(select(User).where(User.user_id == principal.user_id))
+        if user:
+            return _user_to_principal_prefs(user)
+        return PrincipalWithPrefs(
+            user_id=principal.user_id,
+            role=principal.role,
+            awc_id=principal.awc_id,
+            village_lgd_code=principal.village_lgd_code,
+            sector_id=principal.sector_id,
+            block_id=principal.block_id,
+            phc_id=principal.phc_id,
+            district_id=principal.district_id,
+            preferred_locale="mr",
+        )
+
+
+class SyncOutboxService:
+    async def _dispatch_event(
+        self, db: AsyncSession, principal: Principal, item: OutboxEventItem
+    ) -> str:
+        if item.event_type == "CONSENT_OFFLINE_WITNESS":
+            from app.consent.schemas import OfflineWitnessConsentRequest
+            from app.consent.service import ConsentService
+
+            payload = dict(item.payload)
+            payload.setdefault("captured_at_device_utc", item.captured_at_device_utc)
+            req = OfflineWitnessConsentRequest.model_validate(payload)
+            grant = await ConsentService().record_offline_witness(
+                db, principal, req, auto_commit=False
+            )
+            return f"Consent {grant.consent_id} recorded"
+
+        if item.event_type == "HANDOVER_OFFLINE_CONFIRM":
+            proof_keys = {
+                "handover_id",
+                "child_qr",
+                "batch_qr",
+                "signature_hash",
+                "signature_payload_b64",
+                "audio_played_flag",
+            }
+            if any(k in item.payload for k in proof_keys):
+                from app.handovers.schemas import HandoverOfflineConfirmRequest
+                from app.handovers.service import HandoverService
+
+                payload = dict(item.payload)
+                payload.setdefault("captured_at_device_utc", item.captured_at_device_utc)
+                req = HandoverOfflineConfirmRequest.model_validate(payload)
+                event = await HandoverService().record_offline_confirm(
+                    db, principal, req, auto_commit=False
+                )
+                return f"Handover {event.handover_id} verified offline"
+
+            if not item.payload.get("pseudonym_id") or not (
+                item.payload.get("handover_id") or item.payload.get("batch_id")
+            ):
+                raise ValueError("HANDOVER_OFFLINE_CONFIRM requires pseudonym_id and batch_id/handover_id")
+            await log_audit_event(
+                db,
+                actor_id=principal.user_id,
+                action="SYNC_HANDOVER_OFFLINE_CONFIRM",
+                target_id=str(item.payload.get("handover_id") or item.payload.get("batch_id")),
+                payload=item.payload,
+            )
+            return "Handover confirmation staged"
+
+        if item.event_type == "MEASUREMENT_REMEASURE":
+            if not item.payload.get("pseudonym_id") or item.payload.get("weight_kg") is None:
+                raise ValueError("MEASUREMENT_REMEASURE requires pseudonym_id and weight_kg")
+            await log_audit_event(
+                db,
+                actor_id=principal.user_id,
+                action="SYNC_MEASUREMENT_REMEASURE",
+                target_id=str(item.payload["pseudonym_id"]),
+                payload=item.payload,
+            )
+            return "Measurement re-measure staged"
+
+        if item.event_type == "CASE_CLOSURE_PROOF":
+            from app.cases.schemas import CaseCloseRequest
+            from app.cases.service import CaseService
+
+            case_id = str(item.payload.get("case_id") or "")
+            if not case_id:
+                raise ValueError("CASE_CLOSURE_PROOF requires case_id")
+            close_payload = dict(item.payload)
+            close_payload.pop("case_id", None)
+            close_payload.setdefault("transition_key", f"sync-{item.client_event_id}")
+            req = CaseCloseRequest.model_validate(close_payload)
+            await CaseService().close_case(
+                db, principal, case_id, req, auto_commit=False
+            )
+            return f"Case {case_id} closed with proof"
+
+        raise ValueError(f"Unsupported event_type {item.event_type}")
+
+    async def process_batch(
+        self, db: AsyncSession, principal: Principal, events: list[OutboxEventItem]
+    ) -> OutboxBatchResponse:
+        results: list[OutboxEventResult] = []
+        for item in events:
+            existing = await db.scalar(
+                select(SyncProcessedEvent).where(
+                    SyncProcessedEvent.client_event_id == item.client_event_id
+                )
+            )
+            if existing is not None:
+                results.append(
+                    OutboxEventResult(
+                        client_event_id=item.client_event_id,
+                        status="DUPLICATE_SKIPPED",
+                        detail=f"Previously processed with status {existing.status}",
+                    )
+                )
+                continue
+
+            try:
+                async with db.begin_nested():
+                    await apply_rls_context(db, principal)
+                    detail = await self._dispatch_event(db, principal, item)
+                    db.add(
+                        SyncProcessedEvent(
+                            client_event_id=item.client_event_id,
+                            user_id=principal.user_id,
+                            event_type=item.event_type,
+                            captured_at_device_utc=item.captured_at_device_utc,
+                            processed_at=get_now(),
+                            status="APPLIED",
+                        )
+                    )
+                results.append(
+                    OutboxEventResult(
+                        client_event_id=item.client_event_id,
+                        status="APPLIED",
+                        detail=detail,
+                    )
+                )
+            except (ValidationError, HTTPException, ValueError) as exc:
+                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                async with db.begin_nested():
+                    db.add(
+                        SyncProcessedEvent(
+                            client_event_id=item.client_event_id,
+                            user_id=principal.user_id,
+                            event_type=item.event_type,
+                            captured_at_device_utc=item.captured_at_device_utc,
+                            processed_at=get_now(),
+                            status="CONFLICT",
+                        )
+                    )
+                results.append(
+                    OutboxEventResult(
+                        client_event_id=item.client_event_id,
+                        status="CONFLICT",
+                        detail=str(detail),
+                    )
+                )
+
+        await db.commit()
+        return OutboxBatchResponse(results=results)

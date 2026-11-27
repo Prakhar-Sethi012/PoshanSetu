@@ -27,57 +27,63 @@ from app.voice.router import router as voice_router
 from app.notifications.router import router as webhooks_router, demo_outbox_router
 from app.analytics.router import router as analytics_router
 
-app = FastAPI(
-    title="PoshanSetu API",
-    version="0.1.0",
-    description="Maternal & Early Childhood Nutrition Data Governance & Decision-Support Platform",
-)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+def create_app() -> FastAPI:
+    """FastAPI application factory enforcing strict ENV=demo guard for demo routes."""
+    application = FastAPI(
+        title="PoshanSetu API",
+        version="0.1.0",
+        description="Maternal & Early Childhood Nutrition Data Governance & Decision-Support Platform",
+    )
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @application.get("/health")
+    async def health() -> dict[str, str]:
+        return {
+            "status": "ok",
+            "now_utc": get_now().isoformat(),
+            "env": os.getenv("ENV", "demo"),
+        }
+
+    # Dev A routers
+    application.include_router(auth_router, prefix="/api/v1/auth")
+    application.include_router(sync_router, prefix="/api/v1/sync")
+    application.include_router(identity_router, prefix="/api/v1/identity")
+    application.include_router(splink_router, prefix="/api/v1/splink")
+    application.include_router(consent_router, prefix="/api/v1/consent")
+    application.include_router(fhir_router, prefix="/api/v1/fhir")
+    application.include_router(cases_router, prefix="/api/v1/cases")
+    application.include_router(handovers_router, prefix="/api/v1/handovers")
+    application.include_router(ack_router, prefix="/api/v1/ack")
+    application.include_router(qr_router, prefix="/api/v1/qr")
+    application.include_router(phc_router, prefix="/api/v1/phc")
+    application.include_router(cdpo_router, prefix="/api/v1/cdpo")
+    application.include_router(audit_router, prefix="/api/v1/audit")
+    application.include_router(governance_router, prefix="/api/v1/governance")
+
+    # Dev B routers
+    application.include_router(ingest_router, prefix="/api/v1/ingest")
+    application.include_router(measurements_router, prefix="/api/v1/measurements")
+    application.include_router(quality_router, prefix="/api/v1/quality")
+    application.include_router(clinical_router, prefix="/api/v1/clinical")
+    application.include_router(ml_router, prefix="/api/v1/ml")
+    application.include_router(voice_router, prefix="/api/v1/voice")
+    application.include_router(webhooks_router, prefix="/api/v1/webhooks")
+    application.include_router(analytics_router, prefix="/api/v1/analytics")
+
+    # Hard production guard: never mount /api/v1/demo* outside ENV=demo
+    if os.getenv("ENV", "demo").lower() == "demo":
+        application.include_router(demo_router, prefix="/api/v1/demo")
+        application.include_router(demo_outbox_router, prefix="/api/v1/demo/mock-sms-outbox")
+
+    return application
 
 
-@app.get("/health")
-async def health() -> dict[str, str]:
-    return {
-        "status": "ok",
-        "now_utc": get_now().isoformat(),
-        "env": os.getenv("ENV", "demo"),
-    }
-
-
-# Dev A routers
-app.include_router(auth_router, prefix="/api/v1/auth")
-app.include_router(sync_router, prefix="/api/v1/sync")
-app.include_router(identity_router, prefix="/api/v1/identity")
-app.include_router(splink_router, prefix="/api/v1/splink")
-app.include_router(consent_router, prefix="/api/v1/consent")
-app.include_router(fhir_router, prefix="/api/v1/fhir")
-app.include_router(cases_router, prefix="/api/v1/cases")
-app.include_router(handovers_router, prefix="/api/v1/handovers")
-app.include_router(ack_router, prefix="/api/v1/ack")
-app.include_router(qr_router, prefix="/api/v1/qr")
-app.include_router(phc_router, prefix="/api/v1/phc")
-app.include_router(cdpo_router, prefix="/api/v1/cdpo")
-app.include_router(audit_router, prefix="/api/v1/audit")
-app.include_router(governance_router, prefix="/api/v1/governance")
-
-# Dev B routers
-app.include_router(ingest_router, prefix="/api/v1/ingest")
-app.include_router(measurements_router, prefix="/api/v1/measurements")
-app.include_router(quality_router, prefix="/api/v1/quality")
-app.include_router(clinical_router, prefix="/api/v1/clinical")
-app.include_router(ml_router, prefix="/api/v1/ml")
-app.include_router(voice_router, prefix="/api/v1/voice")
-app.include_router(webhooks_router, prefix="/api/v1/webhooks")
-app.include_router(analytics_router, prefix="/api/v1/analytics")
-
-# Demo-only routes
-if os.getenv("ENV", "demo") == "demo":
-    app.include_router(demo_router, prefix="/api/v1/demo")
-    app.include_router(demo_outbox_router, prefix="/api/v1/demo/mock-sms-outbox")
+app = create_app()
