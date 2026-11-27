@@ -1,4 +1,5 @@
 from datetime import timedelta
+import hmac
 from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -28,7 +29,10 @@ from app.cases.schemas import (
     CaseNamedResponse,
     CasePhcConsentedResponse,
     CasePseudonymisedResponse,
+    CaseReferralQrResponse,
     CaseTransitionRequest,
+    CaseVerifyArrivalRequest,
+    CaseVerifyArrivalResponse,
     PhcInboxItem,
     PhcInboxResponse,
     PostDischargeFollowupRequest,
@@ -43,6 +47,7 @@ from app.cases.triage_controls import (
     get_mo_daily_cap_limit,
     get_mo_urgent_cap_count,
 )
+from app.handovers.qr import sign_referral_slip_qr, verify_qr_payload
 from app.identity.crypto import decrypt_pii
 from app.identity.models import BeneficiaryPii, ConsentGrant
 from app.shared import clock
@@ -54,6 +59,7 @@ from app.shared.enums import (
     ClinicalFlag,
     ClosureOutcome,
     POST_DISCHARGE_VISIT_DAYS,
+    QrPayloadType,
     QualityStatus,
     Role,
 )
@@ -311,6 +317,8 @@ class CaseService:
         case.owner_role = next_owner_role
         case.owner_user_id = next_owner_id
         case.sla_due_at = next_sla
+        if req.to_status == CaseStatus.REFERRED:
+            _, case.referral_qr_sig8 = sign_referral_slip_qr(case.case_id, case.pseudonym_id)
         if req.to_status == CaseStatus.IN_NRC_CARE:
             if req.admission_weight_kg is not None:
                 case.admission_weight_kg = req.admission_weight_kg
@@ -591,6 +599,7 @@ class CaseService:
             case.status = CaseStatus.REFERRED.value
             case.tier1_primary_flag = ClinicalFlag.POST_DISCHARGE_RELAPSE.value
             case.care_level = CareLevel.EXPRESS_LANE_NRC.value
+            _, case.referral_qr_sig8 = sign_referral_slip_qr(case.case_id, case.pseudonym_id)
             await apply_express_lane_routing(
                 db,
                 case,
@@ -1028,4 +1037,157 @@ class CaseService:
             batch_triage_expires_at=state.batch_triage_expires_at,
             toggled_by=state.toggled_by,
             updated_at=state.updated_at,
+        )
+
+    async def get_referral_qr(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+    ) -> CaseReferralQrResponse:
+        case = await self._fetch_scoped_case(db, principal, case_id)
+        qr_payload, expected_sig8 = sign_referral_slip_qr(case.case_id, case.pseudonym_id)
+        if case.referral_qr_sig8 is None and case.status == CaseStatus.REFERRED.value:
+            case.referral_qr_sig8 = expected_sig8
+            await db.commit()
+        sig8 = case.referral_qr_sig8 or expected_sig8
+        return CaseReferralQrResponse(
+            case_id=case.case_id,
+            pseudonym_id=case.pseudonym_id,
+            status=case.status,
+            qr_sig8=sig8,
+            qr_payload=f"PS:{QrPayloadType.REFERRAL_SLIP.value}:{case.case_id}:{case.pseudonym_id}:{sig8}",
+        )
+
+    async def verify_arrival(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseVerifyArrivalRequest,
+    ) -> CaseVerifyArrivalResponse:
+        case = await self._fetch_scoped_case(db, principal, case_id)
+        now = clock.get_now()
+
+        if req.transition_key:
+            existing_event = await db.scalar(
+                select(CaseEvent).where(
+                    CaseEvent.case_id == case_id,
+                    CaseEvent.to_status == CaseStatus.ARRIVED_VERIFIED.value,
+                    CaseEvent.transition_key == req.transition_key,
+                )
+            )
+            if existing_event is not None:
+                latency = float((existing_event.metadata_json or {}).get("arrival_latency_hours", 0.0))
+                return CaseVerifyArrivalResponse(
+                    case_id=case.case_id,
+                    pseudonym_id=case.pseudonym_id,
+                    status=case.status,
+                    referral_qr_sig8=case.referral_qr_sig8 or "",
+                    arrival_verified_at=case.arrival_verified_at or now,
+                    arrival_latency_hours=latency,
+                    idempotent_replay=True,
+                )
+
+        current_status = CaseStatus(case.status)
+        validate_transition(current_status, CaseStatus.ARRIVED_VERIFIED)
+
+        _, expected_sig8 = sign_referral_slip_qr(case.case_id, case.pseudonym_id)
+        stored_sig8 = (case.referral_qr_sig8 or expected_sig8).upper()
+
+        if req.qr_payload:
+            verified = await verify_qr_payload(
+                req.qr_payload,
+                expected_type=QrPayloadType.REFERRAL_SLIP,
+                db=db,
+                actor_id=principal.user_id,
+                now=now,
+            )
+            if (
+                verified.case_id != case.case_id
+                or verified.pseudonym_id != case.pseudonym_id
+                or not hmac.compare_digest(verified.sig8.upper(), stored_sig8)
+            ):
+                await log_audit_event(
+                    db,
+                    actor_id=principal.user_id,
+                    action="QR_VERIFY_FAILED",
+                    target_id=case.case_id,
+                    payload={"reason": "Referral QR slip does not match case or stored sig8"},
+                )
+                await db.commit()
+                raise HTTPException(
+                    status_code=400,
+                    detail="Referral QR slip does not match this case",
+                )
+        else:
+            candidate_sig8 = (req.sig8 or "").strip().upper()
+            if len(candidate_sig8) != 8 or not hmac.compare_digest(candidate_sig8, stored_sig8):
+                await log_audit_event(
+                    db,
+                    actor_id=principal.user_id,
+                    action="QR_VERIFY_FAILED",
+                    target_id=case.case_id,
+                    payload={"reason": "Referral QR sig8 verification failed"},
+                )
+                await db.commit()
+                raise HTTPException(
+                    status_code=400,
+                    detail="Referral QR signature verification failed",
+                )
+
+        referred_event = await db.scalar(
+            select(CaseEvent)
+            .where(
+                CaseEvent.case_id == case.case_id,
+                CaseEvent.to_status == CaseStatus.REFERRED.value,
+            )
+            .order_by(CaseEvent.created_at.desc())
+            .limit(1)
+        )
+        referred_at = referred_event.created_at if referred_event is not None else case.created_at
+        latency_hours = round(max(0.0, (now - referred_at).total_seconds() / 3600.0), 2)
+
+        case.status = CaseStatus.ARRIVED_VERIFIED.value
+        case.referral_qr_sig8 = stored_sig8
+        case.arrival_verified_at = now
+        case.owner_user_id = principal.user_id
+        case.owner_role = principal.role.value
+        case.sla_due_at = now + timedelta(hours=_DEFAULT_SLA_HOURS[CaseStatus.ARRIVED_VERIFIED])
+
+        db.add(
+            CaseEvent(
+                event_id=f"ce-{uuid4().hex[:12]}",
+                case_id=case.case_id,
+                from_status=current_status.value,
+                to_status=CaseStatus.ARRIVED_VERIFIED.value,
+                actor_id=principal.user_id,
+                notes=req.notes or "PHC arrival verified via referral QR",
+                metadata_json={
+                    "arrival_latency_hours": latency_hours,
+                    "referral_qr_sig8": stored_sig8,
+                },
+                transition_key=req.transition_key,
+            )
+        )
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="PHC_ARRIVAL_VERIFIED",
+            target_id=case.case_id,
+            payload={
+                "pseudonym_id": case.pseudonym_id,
+                "arrival_latency_hours": latency_hours,
+                "referral_qr_sig8": stored_sig8,
+            },
+        )
+        await db.commit()
+        return CaseVerifyArrivalResponse(
+            case_id=case.case_id,
+            pseudonym_id=case.pseudonym_id,
+            status=case.status,
+            referral_qr_sig8=stored_sig8,
+            arrival_verified_at=now,
+            arrival_latency_hours=latency_hours,
+            idempotent_replay=False,
         )

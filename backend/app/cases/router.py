@@ -10,7 +10,10 @@ from app.cases.schemas import (
     CaseNamedResponse,
     CasePhcConsentedResponse,
     CasePseudonymisedResponse,
+    CaseReferralQrResponse,
     CaseTransitionRequest,
+    CaseVerifyArrivalRequest,
+    CaseVerifyArrivalResponse,
     PhcInboxResponse,
     PostDischargeFollowupRequest,
     PostDischargeFollowupResponse,
@@ -177,6 +180,39 @@ async def close_case(
     db: AsyncSession = Depends(get_db),
 ):
     return await _case_service.close_case(db, principal, case_id, payload)
+
+
+@router.get(
+    "/{case_id}/referral-qr",
+    response_model=CaseReferralQrResponse,
+)
+async def get_case_referral_qr(
+    case_id: str,
+    principal: Principal = Depends(
+        require_role(
+            Role.AWW,
+            Role.ASHA,
+            Role.SUPERVISOR,
+            Role.CDPO,
+            Role.PHC_MO,
+        )
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> CaseReferralQrResponse:
+    return await _case_service.get_referral_qr(db, principal, case_id)
+
+
+@router.post(
+    "/{case_id}/verify-arrival",
+    response_model=CaseVerifyArrivalResponse,
+)
+async def verify_case_arrival(
+    case_id: str,
+    payload: CaseVerifyArrivalRequest,
+    principal: Principal = Depends(require_role(Role.PHC_MO, Role.SUPERVISOR)),
+    db: AsyncSession = Depends(get_db),
+) -> CaseVerifyArrivalResponse:
+    return await _case_service.verify_arrival(db, principal, case_id, payload)
 
 
 @phc_router.get("/status")

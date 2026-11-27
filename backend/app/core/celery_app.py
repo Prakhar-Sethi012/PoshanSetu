@@ -8,7 +8,7 @@ celery_app = Celery(
     "poshan_setu",
     broker=REDIS_URL,
     backend=REDIS_URL,
-    include=["app.cases.tasks"],
+    include=["app.cases.tasks", "app.handovers.tasks"],
 )
 
 celery_app.conf.update(
@@ -26,6 +26,10 @@ celery_app.conf.update(
         "sla-watchdog-15m": {
             "task": "app.cases.tasks.sla_watchdog",
             "schedule": 900.0,
+        },
+        "handover-anticollusion-1h": {
+            "task": "app.handovers.tasks.handover_anticollusion_check",
+            "schedule": 3600.0,
         },
     },
 )

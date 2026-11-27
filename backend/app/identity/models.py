@@ -1,5 +1,6 @@
 from datetime import date, datetime
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, text
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from app.cases.models import CaseRecord  # noqa: F401
 from app.shared.db import Base
@@ -118,4 +119,78 @@ class ConsentGrant(Base):
     )
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+
+
+class MotherChildLink(Base):
+    __tablename__ = "mother_child_links"
+    __table_args__ = {"schema": "clinical_core"}
+
+    link_id: Mapped[str] = mapped_column(String, primary_key=True)
+    mother_pseudonym_id: Mapped[str] = mapped_column(String, nullable=False)
+    child_pseudonym_id: Mapped[str] = mapped_column(
+        String,
+        ForeignKey("clinical_core.beneficiaries.pseudonym_id"),
+        nullable=False,
+    )
+    link_method: Mapped[str] = mapped_column(String, nullable=False)
+    match_probability: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class SplinkReviewQueue(Base):
+    __tablename__ = "splink_review_queue"
+    __table_args__ = {"schema": "clinical_core"}
+
+    review_id: Mapped[str] = mapped_column(String, primary_key=True)
+    left_pseudonym_id: Mapped[str] = mapped_column(String, nullable=False)
+    right_pseudonym_id: Mapped[str] = mapped_column(String, nullable=False)
+    match_probability: Mapped[float] = mapped_column(Float, nullable=False)
+    comparison_payload_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String, nullable=False, server_default=text("'PENDING'")
+    )
+    resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class MaternalProfile(Base):
+    __tablename__ = "maternal_profiles"
+    __table_args__ = {"schema": "clinical_core"}
+
+    mother_pseudonym_id: Mapped[str] = mapped_column(String, primary_key=True)
+    awc_id: Mapped[str] = mapped_column(String, nullable=False)
+    village_lgd_code: Mapped[str] = mapped_column(String, nullable=False)
+    rch_ref_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    lmp_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    edd_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    gestational_week: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    hb_g_dl: Mapped[float | None] = mapped_column(Float, nullable=True)
+    anc_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    prior_anc_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ifa_compliant: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class BirthRecord(Base):
+    __tablename__ = "birth_records"
+    __table_args__ = {"schema": "clinical_core"}
+
+    birth_id: Mapped[str] = mapped_column(String, primary_key=True)
+    mother_pseudonym_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    child_pseudonym_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    awc_id: Mapped[str] = mapped_column(String, nullable=False)
+    delivery_date: Mapped[date] = mapped_column(Date, nullable=False)
+    birth_weight_kg: Mapped[float] = mapped_column(Float, nullable=False)
+    gestational_age_weeks: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    facility_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    uwin_rch_ref_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
     )

@@ -1,5 +1,6 @@
-from datetime import date
-from pydantic import BaseModel
+from datetime import date, datetime
+from typing import Any, Literal
+from pydantic import BaseModel, Field
 
 
 class BeneficiaryDetailNamedResponse(BaseModel):
@@ -47,3 +48,91 @@ class BeneficiaryPhcConsentedResponse(BaseModel):
     guardian_phone: str | None = None
     dob: date | None = None
     clinical_summary: str | None = None
+
+
+class SplinkRunRequest(BaseModel):
+    block_id: str | None = None
+    include_mother_child: bool = True
+
+
+class SplinkAutoMergeItem(BaseModel):
+    canonical_pseudonym_id: str
+    merged_pseudonym_id: str
+    match_probability: float
+
+
+class SplinkQueueCreatedItem(BaseModel):
+    review_id: str
+    left_pseudonym_id: str
+    right_pseudonym_id: str
+    match_probability: float
+    status: str
+
+
+class MotherChildLinkResultItem(BaseModel):
+    link_id: str
+    mother_pseudonym_id: str
+    child_pseudonym_id: str
+    link_method: str
+    match_probability: float | None = None
+
+
+class SplinkRunResponse(BaseModel):
+    records_evaluated: int
+    auto_merged_count: int
+    queued_for_review_count: int
+    mother_child_links_created: int
+    auto_merged: list[SplinkAutoMergeItem] = Field(default_factory=list)
+    queued_reviews: list[SplinkQueueCreatedItem] = Field(default_factory=list)
+    mother_child_links: list[MotherChildLinkResultItem] = Field(default_factory=list)
+
+
+class SplinkQueuePseudonymisedItem(BaseModel):
+    """CDPO view: zero PII permitted."""
+
+    review_id: str
+    left_pseudonym_id: str
+    right_pseudonym_id: str
+    match_probability: float
+    comparison_scores: dict[str, Any]
+    status: str
+    resolved_by: str | None = None
+    resolved_at: datetime | None = None
+
+
+class SplinkQueueSupervisorItem(SplinkQueuePseudonymisedItem):
+    """Supervisor RLS-scoped decrypted comparison view."""
+
+    left_child_name: str | None = None
+    left_mother_name: str | None = None
+    left_dob: date | None = None
+    right_child_name: str | None = None
+    right_mother_name: str | None = None
+    right_dob: date | None = None
+
+
+class SplinkQueueResponse(BaseModel):
+    items: list[SplinkQueueSupervisorItem | SplinkQueuePseudonymisedItem]
+    total: int
+
+
+class SplinkResolveRequest(BaseModel):
+    decision: Literal[
+        "CONFIRMED_MERGE",
+        "CONFIRM_MERGE",
+        "KEPT_SEPARATE",
+        "KEEP_SEPARATE",
+    ]
+    canonical_pseudonym_id: str | None = None
+    notes: str | None = None
+
+
+class SplinkResolveResponse(BaseModel):
+    review_id: str
+    left_pseudonym_id: str
+    right_pseudonym_id: str
+    status: str
+    merged_into_pseudonym_id: str | None = None
+    canonical_pseudonym_id: str | None = None
+    resolved_by: str
+    resolved_at: datetime

@@ -237,6 +237,26 @@ class SyncOutboxService:
             return f"Consent {grant.consent_id} recorded"
 
         if item.event_type == "HANDOVER_OFFLINE_CONFIRM":
+            proof_keys = {
+                "handover_id",
+                "child_qr",
+                "batch_qr",
+                "signature_hash",
+                "signature_payload_b64",
+                "audio_played_flag",
+            }
+            if any(k in item.payload for k in proof_keys):
+                from app.handovers.schemas import HandoverOfflineConfirmRequest
+                from app.handovers.service import HandoverService
+
+                payload = dict(item.payload)
+                payload.setdefault("captured_at_device_utc", item.captured_at_device_utc)
+                req = HandoverOfflineConfirmRequest.model_validate(payload)
+                event = await HandoverService().record_offline_confirm(
+                    db, principal, req, auto_commit=False
+                )
+                return f"Handover {event.handover_id} verified offline"
+
             if not item.payload.get("pseudonym_id") or not (
                 item.payload.get("handover_id") or item.payload.get("batch_id")
             ):

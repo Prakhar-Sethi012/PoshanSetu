@@ -232,3 +232,34 @@ class BlockTriageStateResponse(BaseModel):
     batch_triage_expires_at: datetime | None = None
     toggled_by: str | None = None
     updated_at: datetime
+
+
+class CaseReferralQrResponse(BaseModel):
+    case_id: str
+    pseudonym_id: str
+    status: str
+    qr_sig8: str
+    qr_payload: str
+
+
+class CaseVerifyArrivalRequest(BaseModel):
+    qr_payload: str | None = Field(default=None, min_length=5, max_length=256)
+    sig8: str | None = Field(default=None, min_length=8, max_length=8)
+    notes: str | None = None
+    transition_key: str | None = Field(default=None, max_length=128)
+
+    @model_validator(mode="after")
+    def _require_qr_or_sig8(self) -> "CaseVerifyArrivalRequest":
+        if not self.qr_payload and not self.sig8:
+            raise ValueError("Either qr_payload or sig8 must be provided")
+        return self
+
+
+class CaseVerifyArrivalResponse(BaseModel):
+    case_id: str
+    pseudonym_id: str
+    status: str
+    referral_qr_sig8: str
+    arrival_verified_at: datetime
+    arrival_latency_hours: float
+    idempotent_replay: bool = False

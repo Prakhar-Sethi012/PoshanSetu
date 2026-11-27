@@ -7,13 +7,13 @@ from app.identity.schemas import (
     BeneficiaryPhcConsentedResponse,
 )
 from app.identity.service import IdentityService
+from app.identity.splink_router import splink_router
 from app.shared.auth_stub import Principal, require_role
 from app.shared.db import get_db
 from app.shared.enums import Role
 from app.shared.identity_stub import BeneficiaryMintDTO, MintedBeneficiaryResult
 
 router = APIRouter(tags=["identity"])
-splink_router = APIRouter(tags=["splink"])
 
 _identity_service = IdentityService()
 
@@ -60,8 +60,3 @@ async def get_beneficiary_detail(
     db: AsyncSession = Depends(get_db),
 ):
     return await _identity_service.get_beneficiary_detail(db, principal, pseudonym_id)
-
-
-@splink_router.get("/status")
-async def splink_status() -> dict[str, str]:
-    return {"module": "splink", "status": "stub"}

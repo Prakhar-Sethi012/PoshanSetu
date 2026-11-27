@@ -10,6 +10,7 @@ from app.auth.models import User
 from app.cases.fsm import TERMINAL_STATUSES
 from app.cases.models import CaseEvent, CaseRecord, MeasurementReadOnly
 from app.cases.triage_controls import apply_express_lane_routing
+from app.handovers.qr import sign_referral_slip_qr
 from app.identity.models import Beneficiary
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import set_system_rls_context
@@ -234,6 +235,10 @@ class CaseIntakeService:
                 active_post_discharge.tier1_primary_flag = ClinicalFlag.POST_DISCHARGE_RELAPSE.value
                 active_post_discharge.care_level = CareLevel.EXPRESS_LANE_NRC.value
                 active_post_discharge.phc_id = active_post_discharge.phc_id or phc_id
+                _, active_post_discharge.referral_qr_sig8 = sign_referral_slip_qr(
+                    active_post_discharge.case_id,
+                    active_post_discharge.pseudonym_id,
+                )
 
                 await apply_express_lane_routing(
                     db,
@@ -359,8 +364,10 @@ class CaseIntakeService:
                 if dto.care_level in {CareLevel.EXPRESS_LANE_NRC, CareLevel.SNCU_FACILITY_REFERRAL, CareLevel.PW_EXPRESS_PHC}
                 else CareLevel.EXPRESS_LANE_NRC.value
             )
+            case_id = f"CASE-{uuid4().hex[:10].upper()}"
+            _, ref_sig8 = sign_referral_slip_qr(case_id, dto.pseudonym_id)
             case = CaseRecord(
-                case_id=f"CASE-{uuid4().hex[:10].upper()}",
+                case_id=case_id,
                 pseudonym_id=dto.pseudonym_id,
                 awc_id=dto.awc_id,
                 village_lgd_code=dto.village_lgd_code,
@@ -376,6 +383,7 @@ class CaseIntakeService:
                 owner_role=Role.PHC_MO.value,
                 sla_due_at=dto.ingested_at + timedelta(hours=2),
                 escalation_level=0,
+                referral_qr_sig8=ref_sig8,
             )
             db.add(case)
             await db.flush()
