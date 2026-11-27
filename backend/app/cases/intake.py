@@ -12,6 +12,7 @@ from app.cases.models import CaseEvent, CaseRecord, MeasurementReadOnly
 from app.cases.triage_controls import apply_express_lane_routing
 from app.handovers.qr import sign_referral_slip_qr
 from app.identity.models import Beneficiary
+from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import set_system_rls_context
 from app.shared.clinical_dto import CaseIntakeResultDTO, EvaluatedMeasurementDTO
@@ -23,7 +24,7 @@ from app.shared.enums import (
     QualityStatus,
     Role,
 )
-from app.shared.notify_stub import NotificationDispatcherProtocol, StubNotificationDispatcher
+from app.shared.notify_stub import NotificationDispatcherProtocol
 
 _OEDEMA_POSITIVE = {"+", "++", "+++"}
 _EARLY_WARNING_FLAGS = {
@@ -135,7 +136,7 @@ class CaseIntakeService:
     """Real CaseIntakeProtocol implementation driving Case creation, Express Lane, and Relapse checks."""
 
     def __init__(self, notifier: NotificationDispatcherProtocol | None = None) -> None:
-        self._notifier = notifier or StubNotificationDispatcher()
+        self._notifier = notifier or LiveNotificationDispatcher()
 
     async def process_evaluation(
         self,

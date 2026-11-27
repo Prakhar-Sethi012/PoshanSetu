@@ -9,13 +9,14 @@ from app.cases.intake import _resolve_role_owner
 from app.cases.models import CaseEvent, CaseRecord, PostDischargeTask
 from app.cases.service import spawn_post_discharge_tasks_for_case
 from app.core.celery_app import celery_app
+from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared import clock
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import set_system_rls_context
 from app.shared.db import AsyncSessionLocal, engine
 from app.shared.enums import Role, UrgencyTier
 from app.shared.notification_dto import NotificationRequestDTO, SafeTemplateVars
-from app.shared.notify_stub import NotificationDispatcherProtocol, StubNotificationDispatcher
+from app.shared.notify_stub import NotificationDispatcherProtocol
 
 
 async def run_sla_watchdog(
@@ -24,7 +25,7 @@ async def run_sla_watchdog(
     """Scan breached Express Lane acks, standard case SLAs, and post-discharge overdue tasks."""
     await set_system_rls_context(db)
     now = clock.get_now()
-    dispatcher = notifier or StubNotificationDispatcher()
+    dispatcher = notifier or LiveNotificationDispatcher()
     terminal_vals = [s.value for s in TERMINAL_STATUSES]
 
     escalated_cases: list[dict[str, object]] = []

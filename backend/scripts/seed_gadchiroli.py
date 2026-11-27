@@ -17,6 +17,7 @@ import numpy as np
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.identity.service import IdentityService
 from app.quality.who_lms import (
     AGE_CUTOFF_24M_DAYS,
     POSTURE_ADJUSTMENT_CM,
@@ -28,6 +29,7 @@ from app.quality.who_lms import (
     _load_lms_tables,
     calculate_who_zscores,
 )
+from app.shared.auth_stub import set_system_rls_context
 from app.shared.clock import get_now
 from app.shared.db import AsyncSessionLocal
 from app.shared.enums import (
@@ -1044,10 +1046,11 @@ async def seed_database(
     """Persist the deterministic Gadchiroli cohort to PostgreSQL using get_now()."""
     now_utc = get_now()
     dataset = generate_gadchiroli_dataset(reference_date=now_utc.date(), seed=seed, now_utc=now_utc)
-    active_minter = minter or StubIdentityMinter()
+    active_minter = minter or IdentityService()
 
     async with AsyncSessionLocal() as session:
         async with session.begin():
+            await set_system_rls_context(session)
             if reset:
                 # Reverse FK deletion order; never UPDATE/DELETE clinical_core.audit_log
                 delete_statements = (
@@ -1073,9 +1076,16 @@ async def seed_database(
                 )
                 for stmt in delete_statements:
                     await session.execute(text(stmt))
+                if isinstance(active_minter, IdentityService):
+                    await active_minter.clear_vault_for_reseed(session)
 
             all_beneficiaries = dataset.children + dataset.mothers
-            if isinstance(active_minter, StubIdentityMinter):
+            if isinstance(active_minter, IdentityService):
+                await active_minter.mint_beneficiaries_bulk(
+                    session,
+                    [(b.pseudonym_id, b.mint_dto, b.created_at) for b in all_beneficiaries],
+                )
+            elif isinstance(active_minter, StubIdentityMinter):
                 # Validate through StubIdentityMinter contract, then bulk insert into clinical_core.beneficiaries
                 beneficiary_rows: list[dict[str, Any]] = []
                 for b in all_beneficiaries:
@@ -1359,6 +1369,11 @@ async def seed_database(
                 )
 
     return dataset
+
+
+async def seed_gadchiroli(reset: bool = True, seed: int = 42) -> GadchiroliDataset:
+    """Canonical entrypoint invoked by Dev A's POST /api/v1/demo/reset harness."""
+    return await seed_database(reset=reset, seed=seed)
 
 
 def main() -> None:

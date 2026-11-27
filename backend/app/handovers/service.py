@@ -38,15 +38,13 @@ from app.handovers.schemas import (
     QrChildCardSignResponse,
 )
 from app.identity.models import Beneficiary, GuardianContact
+from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared import clock
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import Principal, apply_rls_context, set_system_rls_context
 from app.shared.enums import HandoverStatus, QrPayloadType, Role, UrgencyTier
 from app.shared.notification_dto import NotificationRequestDTO, SafeTemplateVars
-from app.shared.notify_stub import (
-    NotificationDispatcherProtocol,
-    StubNotificationDispatcher,
-)
+from app.shared.notify_stub import NotificationDispatcherProtocol
 
 TERMINAL_HANDOVER_STATUSES: frozenset[str] = frozenset(
     {
@@ -102,7 +100,7 @@ class HandoverService:
         notifier: NotificationDispatcherProtocol | None = None,
     ) -> None:
         self._otp_store = otp_store or HandoverOtpStore()
-        self._notifier = notifier or StubNotificationDispatcher()
+        self._notifier = notifier or LiveNotificationDispatcher()
 
     async def sign_batch_qr(
         self,

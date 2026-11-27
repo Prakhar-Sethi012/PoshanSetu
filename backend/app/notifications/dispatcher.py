@@ -1,17 +1,33 @@
 from __future__ import annotations
 
+from collections import deque
+import json
+import logging
+import os
 from typing import Any, Literal
+from uuid import uuid4
+
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.notifications.firewall import assert_no_pii_in_text, assert_no_pii_in_template_vars
+from app.notifications.firewall import assert_no_pii_in_template_vars, assert_no_pii_in_text
 from app.notifications.templates import render_template
-from app.shared.clock import get_now
+from app.shared.clock import get_now, get_redis_client
 from app.shared.enums import UrgencyTier
-from app.shared.notification_dto import NotificationRequestDTO, SafeTemplateVars
-from app.shared.notify_stub import NotificationDispatcherProtocol, StubNotificationDispatcher
+from app.shared.notification_dto import (
+    NotificationRequestDTO,
+    SafeTemplateVars,
+    mask_otp_in_body,
+)
+from app.shared.notify_stub import NotificationDispatcherProtocol
+
+logger = logging.getLogger("poshan_setu.notifications")
 
 _DISPATCH_LOG: list[dict[str, Any]] = []
+_DEMO_OUTBOX: deque[dict[str, Any]] = deque(maxlen=200)
+_MOCK_SMS_OUTBOX_KEY = "demo:mock_sms_outbox"
+_MOCK_SMS_TTL_SECONDS = 300
 
 
 class SafeNotificationPayload(BaseModel):
@@ -29,6 +45,110 @@ class SafeNotificationPayload(BaseModel):
     sla_deadline: str | None = None
     recipient_user_id: str | None = None
     channel_preference: Literal["SMS", "WHATSAPP", "PUSH"] = "SMS"
+
+
+def _render_dto_body(dto: NotificationRequestDTO) -> str:
+    vars_dict = dto.template_vars.model_dump(exclude_none=True)
+    if dto.template_key in {
+        "EXPRESS_SAM_REFERRAL",
+        "DAY1_LBW_HBNC",
+        "PW_SEVERE_ANAEMIA",
+        "POST_DISCHARGE_FOLLOWUP",
+        "REMEASURE_QUALITY_ALERT",
+    }:
+        return render_template(
+            dto.template_key,
+            dto.locale,
+            {
+                "pseudonym_id": dto.template_vars.pseudonym_id or dto.beneficiary_pseudonym_id or "",
+                "awc_name": "",
+                "village_name": "",
+                "visit_window": dto.template_vars.sla_deadline or dto.template_vars.urgency_tier or "",
+                "action_summary": dto.template_vars.deep_link or "",
+            },
+        )
+    return (
+        f"[{dto.template_key}] "
+        + " ".join(f"{k}={v}" for k, v in vars_dict.items())
+    ).strip()
+
+
+class LiveNotificationDispatcher:
+    """Dev B live notification dispatcher implementing NotificationDispatcherProtocol."""
+
+    async def dispatch(self, db: AsyncSession | None, dto: NotificationRequestDTO) -> str:
+        assert_no_pii_in_template_vars(dto.template_vars)
+
+        notif_id = f"notif-{uuid4().hex[:12]}" if db is not None else f"stub-notif-{uuid4().hex[:8]}"
+        otp_code = dto.template_vars.otp_code
+        raw_body = _render_dto_body(dto)
+        masked_body = mask_otp_in_body(raw_body, otp_code)
+        assert_no_pii_in_text(masked_body, field_name="rendered_body")
+
+        now_utc = get_now()
+        demo_mode = os.getenv("ENV", "demo").lower() == "demo"
+        mock_sms = os.getenv("MOCK_SMS", "true").lower() == "true"
+        delivery_status = "MOCK_SENT" if (demo_mode and mock_sms) else "DISPATCHED"
+
+        if db is not None:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO clinical_core.notification_logs (
+                        notif_id, recipient_user_id, beneficiary_pseudonym_id,
+                        channel, template_key, locale, urgency,
+                        rendered_body, delivery_status, created_at, sent_at
+                    ) VALUES (
+                        :notif_id, :recipient_user_id, :beneficiary_pseudonym_id,
+                        :channel, :template_key, :locale, :urgency,
+                        :rendered_body, :delivery_status, :created_at, :sent_at
+                    )
+                    """
+                ),
+                {
+                    "notif_id": notif_id,
+                    "recipient_user_id": dto.recipient_user_id,
+                    "beneficiary_pseudonym_id": dto.beneficiary_pseudonym_id,
+                    "channel": dto.channel_preference,
+                    "template_key": dto.template_key,
+                    "locale": dto.locale,
+                    "urgency": dto.urgency.value,
+                    "rendered_body": masked_body,
+                    "delivery_status": delivery_status,
+                    "created_at": now_utc,
+                    "sent_at": now_utc,
+                },
+            )
+
+        if demo_mode and mock_sms:
+            preview = {
+                "notif_id": notif_id,
+                "recipient_user_id": dto.recipient_user_id,
+                "beneficiary_pseudonym_id": dto.beneficiary_pseudonym_id,
+                "channel": dto.channel_preference,
+                "template_key": dto.template_key,
+                "locale": dto.locale,
+                "urgency": dto.urgency.value,
+                "rendered_body": raw_body,
+                "masked_body": masked_body,
+                "otp_code": otp_code,
+                "delivery_status": delivery_status,
+                "created_at": now_utc.isoformat(),
+            }
+            _DEMO_OUTBOX.appendleft(preview)
+            try:
+                client = get_redis_client()
+                client.lpush(_MOCK_SMS_OUTBOX_KEY, json.dumps(preview))
+                client.expire(_MOCK_SMS_OUTBOX_KEY, _MOCK_SMS_TTL_SECONDS)
+            except Exception as exc:
+                logger.warning("Demo SMS outbox Redis push skipped (%s).", exc)
+
+        logger.info("NOTIFY_LIVE %s %s %s", notif_id, dto.template_key, masked_body)
+        return notif_id
+
+
+def get_local_demo_outbox() -> list[dict[str, Any]]:
+    return list(_DEMO_OUTBOX)
 
 
 async def render_and_dispatch_notification(
@@ -64,7 +184,7 @@ async def render_and_dispatch_notification(
         template_vars=shared_vars,
     )
 
-    active_dispatcher = dispatcher or StubNotificationDispatcher()
+    active_dispatcher = dispatcher or LiveNotificationDispatcher()
     notif_id = await active_dispatcher.dispatch(db, req_dto)
 
     record = {

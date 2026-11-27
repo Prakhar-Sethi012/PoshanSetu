@@ -8,16 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.models import User
 from app.core.celery_app import celery_app
 from app.handovers.models import HandoverEvent
+from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared import clock
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import set_system_rls_context
 from app.shared.db import AsyncSessionLocal, engine
 from app.shared.enums import HandoverStatus, Role, UrgencyTier
 from app.shared.notification_dto import NotificationRequestDTO, SafeTemplateVars
-from app.shared.notify_stub import (
-    NotificationDispatcherProtocol,
-    StubNotificationDispatcher,
-)
+from app.shared.notify_stub import NotificationDispatcherProtocol
 
 
 def _has_rapid_offline_burst(timestamps: list[datetime], *, min_events: int = 3, max_gap_seconds: float = 5.0) -> bool:
@@ -65,7 +63,7 @@ async def run_handover_anticollusion_check(
     """Expire stale PENDING_BENEFICIARY_ACK handovers (>72h) and flag anomalous AWW patterns."""
     await set_system_rls_context(db)
     now = clock.get_now()
-    dispatcher = notifier or StubNotificationDispatcher()
+    dispatcher = notifier or LiveNotificationDispatcher()
 
     # 1. Auto-expire handovers older than 72h still in PENDING_BENEFICIARY_ACK
     expiry_cutoff = now - timedelta(hours=72)

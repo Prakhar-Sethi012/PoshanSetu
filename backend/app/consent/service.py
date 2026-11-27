@@ -19,12 +19,13 @@ from app.consent.schemas import (
 )
 from app.identity.crypto import decrypt_pii
 from app.identity.models import Beneficiary, ConsentGrant, GuardianContact
+from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import Principal, apply_rls_context
 from app.shared.clock import get_now
 from app.shared.enums import UrgencyTier
 from app.shared.notification_dto import NotificationRequestDTO, SafeTemplateVars
-from app.shared.notify_stub import StubNotificationDispatcher
+from app.shared.notify_stub import NotificationDispatcherProtocol
 
 _RETENTION_DAYS = 365 * 3
 
@@ -49,9 +50,9 @@ def _to_grant_response(grant: ConsentGrant) -> ConsentGrantResponse:
 
 
 class ConsentService:
-    def __init__(self) -> None:
+    def __init__(self, notifier: NotificationDispatcherProtocol | None = None) -> None:
         self._otp_store = OtpStore()
-        self._notifier = StubNotificationDispatcher()
+        self._notifier = notifier or LiveNotificationDispatcher()
 
     async def initiate_otp(
         self,

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from typing import Any
 from pydantic import BaseModel
 
+from app.governance.suppression import suppress_table_rows
 from app.shared.enums import ClinicalFlag
 from scripts.seed_gadchiroli import GadchiroliDataset
 
@@ -112,3 +114,19 @@ def compute_supply_forecast(
         )
 
     return forecasts
+
+
+def suppress_supply_forecasts(
+    forecasts: list[BlockSupplyForecast],
+    *,
+    threshold: int = 5,
+    mask_label: str = "<5",
+) -> list[dict[str, Any]]:
+    """Apply 2D primary + secondary small-cell suppression over block supply forecast counts."""
+    raw_rows = [item.model_dump() for item in forecasts]
+    return suppress_table_rows(
+        raw_rows,
+        count_columns=["uncomplicated_sam_count", "complicated_sam_count", "anaemic_pw_count"],
+        threshold=threshold,
+        mask_label=mask_label,
+    )
