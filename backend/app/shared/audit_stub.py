@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import hashlib
 import json
 import logging
@@ -8,7 +9,32 @@ from app.shared.clock import get_now
 
 logger = logging.getLogger("poshan_setu.audit")
 
-_AUDIT_LOCK_ID = 7042001
+
+def canonical_audit_payload(payload: dict[str, Any]) -> str:
+    return json.dumps(
+        payload,
+        sort_keys=True,
+        default=str,
+        separators=(",", ":"),
+    )
+
+
+def compute_audit_payload_hash(payload: dict[str, Any]) -> str:
+    return hashlib.sha256(canonical_audit_payload(payload).encode("utf-8")).hexdigest()
+
+
+def compute_audit_row_hash(
+    *,
+    timestamp_utc: datetime,
+    actor_id: str,
+    action: str,
+    target_id: str,
+    payload_hash: str,
+    prev_hash: str,
+) -> str:
+    ts_iso = timestamp_utc.astimezone(timezone.utc).isoformat()
+    chain_input = f"{ts_iso}|{actor_id}|{action}|{target_id}|{payload_hash}|{prev_hash}"
+    return hashlib.sha256(chain_input.encode("utf-8")).hexdigest()
 
 
 async def log_audit_event(
@@ -20,13 +46,7 @@ async def log_audit_event(
 ) -> None:
     """Frozen signature. Appends SHA-256 hash-chained row into clinical_core.audit_log when db is provided."""
     now = get_now()
-    canonical_payload = json.dumps(
-        payload,
-        sort_keys=True,
-        default=str,
-        separators=(",", ":"),
-    )
-    payload_hash = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
+    payload_hash = compute_audit_payload_hash(payload)
 
     logger.info(
         json.dumps(
@@ -46,13 +66,19 @@ async def log_audit_event(
     if db is None:
         return
 
-    await db.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": _AUDIT_LOCK_ID})
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext('clinical_core.audit_log'))"))
     prev_hash_row = await db.scalar(
         text("SELECT row_hash FROM clinical_core.audit_log ORDER BY seq_id DESC LIMIT 1")
     )
     prev_hash = prev_hash_row if prev_hash_row else ("0" * 64)
-    chain_input = f"{now.isoformat()}|{actor_id}|{action}|{target_id}|{payload_hash}|{prev_hash}"
-    row_hash = hashlib.sha256(chain_input.encode("utf-8")).hexdigest()
+    row_hash = compute_audit_row_hash(
+        timestamp_utc=now,
+        actor_id=actor_id,
+        action=action,
+        target_id=target_id,
+        payload_hash=payload_hash,
+        prev_hash=prev_hash,
+    )
 
     await db.execute(
         text(

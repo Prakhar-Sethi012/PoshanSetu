@@ -314,6 +314,7 @@ class CaseIntakeService:
                     owner_role=Role.AWW.value,
                     sla_due_at=sla_due,
                     escalation_level=0,
+                    created_at=dto.ingested_at,
                 )
                 db.add(case)
                 await db.flush()
@@ -384,6 +385,7 @@ class CaseIntakeService:
                 sla_due_at=dto.ingested_at + timedelta(hours=2),
                 escalation_level=0,
                 referral_qr_sig8=ref_sig8,
+                created_at=dto.ingested_at,
             )
             db.add(case)
             await db.flush()
@@ -489,6 +491,7 @@ class CaseIntakeService:
             owner_role=owner_role.value,
             sla_due_at=sla_due,
             escalation_level=0,
+            created_at=dto.ingested_at,
         )
         db.add(case)
         await db.flush()
