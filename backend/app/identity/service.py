@@ -4,7 +4,7 @@ import re
 from typing import Literal
 from uuid import uuid4
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.identity.crypto import (
@@ -355,3 +355,153 @@ class IdentityService:
             mother_name=decrypt_pii(pii_row.mother_name_enc),
             guardian_phone=decrypt_pii(contact.phone_enc) if contact else None,
         )
+
+    async def clear_vault_for_reseed(self, db: AsyncSession) -> None:
+        """Clear pii_vault tables before a full deterministic synthetic cohort re-seed."""
+        await set_system_rls_context(db)
+        await db.execute(delete(AbhaToken))
+        await db.execute(delete(ConsentGrant))
+        await db.execute(delete(GuardianContact))
+        await db.execute(delete(BeneficiaryPii))
+
+    async def mint_beneficiaries_bulk(
+        self,
+        db: AsyncSession,
+        items: list[tuple[str, BeneficiaryMintDTO, str | None]],
+        *,
+        actor_id: str = "seed_gadchiroli",
+        chunk_size: int = 2000,
+    ) -> int:
+        """Fast batch insert into clinical_core.beneficiaries + encrypted pii_vault tables."""
+        await set_system_rls_context(db)
+        ben_rows: list[dict] = []
+        pii_rows: list[dict] = []
+        contact_rows: list[dict] = []
+        abha_rows: list[dict] = []
+        seen_abha: set[str] = set()
+
+        for pid, dto, created_at in items:
+            ben_rows.append(
+                {
+                    "pseudonym_id": pid,
+                    "source_child_ref": dto.source_child_ref,
+                    "awc_id": dto.awc_id,
+                    "village_lgd_code": dto.village_lgd_code,
+                    "sector_id": dto.sector_id,
+                    "block_id": dto.block_id,
+                    "district_id": dto.district_id,
+                    "sex": dto.sex,
+                    "dob": dto.dob,
+                    "migration_status": dto.migration_status,
+                    "school_going_flag": dto.school_going_flag,
+                    "created_at": created_at,
+                }
+            )
+            pii_rows.append(
+                {
+                    "pseudonym_id": pid,
+                    "child_name_enc": encrypt_pii(dto.child_name).encode("utf-8"),
+                    "mother_name_enc": encrypt_pii(dto.mother_name).encode("utf-8"),
+                    "dob_enc": encrypt_pii(dto.dob.isoformat()).encode("utf-8"),
+                    "village_lgd_code": dto.village_lgd_code,
+                    "phonetic_surname": compute_phonetic_surname(dto.mother_name or dto.child_name),
+                    "dob_year": dto.dob.year,
+                    "created_at": created_at,
+                }
+            )
+            if dto.guardian_phone:
+                digits = re.sub(r"\D", "", dto.guardian_phone)
+                last4 = digits[-4:] if len(digits) >= 4 else digits
+                contact_rows.append(
+                    {
+                        "contact_id": f"cnt-{uuid4().hex}",
+                        "pseudonym_id": pid,
+                        "phone_enc": encrypt_pii(dto.guardian_phone).encode("utf-8"),
+                        "phone_last4": last4 or None,
+                        "preferred_locale": "mr",
+                    }
+                )
+            if dto.abha_raw:
+                ahmac = hmac_abha(dto.abha_raw)
+                if ahmac not in seen_abha:
+                    seen_abha.add(ahmac)
+                    abha_rows.append(
+                        {
+                            "token_id": f"abh-{uuid4().hex}",
+                            "pseudonym_id": pid,
+                            "abha_hmac_token": ahmac,
+                            "abha_display_enc": encrypt_pii(
+                                mask_abha_display(dto.abha_raw)
+                            ).encode("utf-8"),
+                            "created_at": created_at,
+                        }
+                    )
+
+        for start in range(0, len(ben_rows), chunk_size):
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO clinical_core.beneficiaries (
+                        pseudonym_id, source_child_ref, awc_id, village_lgd_code,
+                        sector_id, block_id, district_id, sex, dob,
+                        migration_status, school_going_flag, created_at
+                    ) VALUES (
+                        :pseudonym_id, :source_child_ref, :awc_id, :village_lgd_code,
+                        :sector_id, :block_id, :district_id, :sex, :dob,
+                        :migration_status, :school_going_flag, :created_at
+                    )
+                    """
+                ),
+                ben_rows[start : start + chunk_size],
+            )
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO pii_vault.beneficiary_pii (
+                        pseudonym_id, child_name_enc, mother_name_enc, dob_enc,
+                        village_lgd_code, phonetic_surname, dob_year, created_at
+                    ) VALUES (
+                        :pseudonym_id, :child_name_enc, :mother_name_enc, :dob_enc,
+                        :village_lgd_code, :phonetic_surname, :dob_year, :created_at
+                    )
+                    """
+                ),
+                pii_rows[start : start + chunk_size],
+            )
+
+        for start in range(0, len(contact_rows), chunk_size):
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO pii_vault.guardian_contacts (
+                        contact_id, pseudonym_id, phone_enc, phone_last4, preferred_locale
+                    ) VALUES (
+                        :contact_id, :pseudonym_id, :phone_enc, :phone_last4, :preferred_locale
+                    )
+                    """
+                ),
+                contact_rows[start : start + chunk_size],
+            )
+
+        for start in range(0, len(abha_rows), chunk_size):
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO pii_vault.abha_tokens (
+                        token_id, pseudonym_id, abha_hmac_token, abha_display_enc, created_at
+                    ) VALUES (
+                        :token_id, :pseudonym_id, :abha_hmac_token, :abha_display_enc, :created_at
+                    )
+                    """
+                ),
+                abha_rows[start : start + chunk_size],
+            )
+
+        await log_audit_event(
+            db,
+            actor_id=actor_id,
+            action="IDENTITY_BULK_SEED",
+            target_id="gadchiroli-cohort",
+            payload={"count": len(ben_rows)},
+        )
+        return len(ben_rows)

@@ -6,11 +6,13 @@ import redis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cases.fsm import TERMINAL_STATUSES
 from app.cases.models import BlockTriageState, CaseRecord, ShadowAlertLog
+from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared.audit_stub import log_audit_event
-from app.shared.enums import Role, UrgencyTier
+from app.shared.enums import CaseStatus, Role, UrgencyTier
 from app.shared.notification_dto import NotificationRequestDTO, SafeTemplateVars
-from app.shared.notify_stub import NotificationDispatcherProtocol, StubNotificationDispatcher
+from app.shared.notify_stub import NotificationDispatcherProtocol
 
 logger = logging.getLogger("poshan_setu.triage_controls")
 
@@ -119,9 +121,13 @@ async def check_or_trigger_batch_triage(
     window_24h = now - timedelta(hours=24)
     window_7d = now - timedelta(days=7)
 
+    non_acute_statuses = tuple(
+        s.value for s in (*TERMINAL_STATUSES, CaseStatus.POST_DISCHARGE_FOLLOWUP)
+    )
     stmt_24h = select(func.count(CaseRecord.case_id)).where(
         CaseRecord.block_id == block_id,
         CaseRecord.is_express_lane.is_(True),
+        CaseRecord.status.notin_(non_acute_statuses),
         CaseRecord.created_at >= window_24h,
         CaseRecord.created_at <= now,
     )
@@ -186,7 +192,7 @@ async def apply_express_lane_routing(
     surge_multiplier: float = 3.0,
 ) -> str:
     """Apply Pilot Shadow Mode, Surge/Batch-Triage Circuit Breaker, and Daily Per-MO Cap."""
-    dispatcher = notifier or StubNotificationDispatcher()
+    dispatcher = notifier or LiveNotificationDispatcher()
 
     if await is_shadow_mode_active(db, case.block_id, now):
         shadow = ShadowAlertLog(

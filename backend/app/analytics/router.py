@@ -2,10 +2,15 @@ from __future__ import annotations
 
 from datetime import date
 from functools import lru_cache
+from typing import Any
 from fastapi import APIRouter
 
 from app.analytics.district_summary import DistrictSummaryKPI, compute_district_summary
-from app.analytics.supply_forecast import BlockSupplyForecast, compute_supply_forecast
+from app.analytics.supply_forecast import (
+    BlockSupplyForecast,
+    compute_supply_forecast,
+    suppress_supply_forecasts,
+)
 from app.shared.clock import get_now
 from scripts.seed_gadchiroli import GadchiroliDataset, generate_gadchiroli_dataset
 
@@ -32,3 +37,9 @@ async def district_summary() -> DistrictSummaryKPI:
 async def supply_forecast() -> list[BlockSupplyForecast]:
     ds = _cached_dataset(get_now().date())
     return compute_supply_forecast(ds)
+
+
+@router.get("/supply-forecast/suppressed")
+async def supply_forecast_suppressed() -> list[dict[str, Any]]:
+    ds = _cached_dataset(get_now().date())
+    return suppress_supply_forecasts(compute_supply_forecast(ds))

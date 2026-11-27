@@ -6,7 +6,8 @@ from sqlalchemy import delete, select, text
 
 from app.auth.models import AuthSession, SyncProcessedEvent, User
 from app.auth.security import hash_mpin
-from app.identity.models import Beneficiary, BeneficiaryPii, CaseRecord, ConsentGrant
+from app.cases.models import CaseEvent, CaseRecord, MeasurementReadOnly
+from app.identity.models import Beneficiary, BeneficiaryPii, ConsentGrant
 from app.main import app
 from app.shared.auth_stub import set_system_rls_context
 from app.shared.clock import get_now
@@ -69,6 +70,21 @@ async def _cleanup_test_data(
         if case_ids:
             await db.execute(delete(CaseRecord).where(CaseRecord.case_id.in_(case_ids)))
         if pseudonym_ids:
+            await db.execute(
+                delete(CaseEvent).where(
+                    CaseEvent.case_id.in_(
+                        select(CaseRecord.case_id).where(CaseRecord.pseudonym_id.in_(pseudonym_ids))
+                    )
+                )
+            )
+            await db.execute(
+                delete(CaseRecord).where(CaseRecord.pseudonym_id.in_(pseudonym_ids))
+            )
+            await db.execute(
+                delete(MeasurementReadOnly).where(
+                    MeasurementReadOnly.pseudonym_id.in_(pseudonym_ids)
+                )
+            )
             await db.execute(
                 delete(ConsentGrant).where(ConsentGrant.pseudonym_id.in_(pseudonym_ids))
             )

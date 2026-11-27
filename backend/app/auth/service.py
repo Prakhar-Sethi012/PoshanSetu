@@ -271,16 +271,173 @@ class SyncOutboxService:
             return "Handover confirmation staged"
 
         if item.event_type == "MEASUREMENT_REMEASURE":
-            if not item.payload.get("pseudonym_id") or item.payload.get("weight_kg") is None:
+            from datetime import date
+            import json
+            from sqlalchemy import text
+            from app.cases.intake import CaseIntakeService
+            from app.clinical.engine import (
+                ClinicalMeasurementRequest,
+                evaluate_clinical_measurement,
+            )
+            from app.identity.models import Beneficiary
+            from app.shared.enums import MeasurementSource, QualityStatus
+
+            pid = str(item.payload.get("pseudonym_id") or "").strip()
+            if not pid or item.payload.get("weight_kg") is None:
                 raise ValueError("MEASUREMENT_REMEASURE requires pseudonym_id and weight_kg")
+
+            ben = await db.scalar(
+                select(Beneficiary).where(Beneficiary.pseudonym_id == pid)
+            )
+            if ben is None:
+                raise ValueError(f"Beneficiary {pid} not found or outside RLS scope")
+
+            raw_mdate = item.payload.get("measurement_date")
+            m_date = (
+                date.fromisoformat(str(raw_mdate)[:10])
+                if raw_mdate
+                else item.captured_at_device_utc.date()
+            )
+            now_utc = get_now()
+            measurement_id = f"MEAS-SYNC-{uuid4().hex[:8].upper()}"
+
+            dto = evaluate_clinical_measurement(
+                ClinicalMeasurementRequest(
+                    pseudonym_id=ben.pseudonym_id,
+                    awc_id=ben.awc_id,
+                    village_lgd_code=ben.village_lgd_code,
+                    measurement_id=measurement_id,
+                    sex=ben.sex,
+                    dob=ben.dob,
+                    measurement_date=m_date,
+                    weight_kg=float(item.payload["weight_kg"]),
+                    height_cm=(
+                        float(item.payload["height_cm"])
+                        if item.payload.get("height_cm") is not None
+                        else None
+                    ),
+                    posture=item.payload.get("posture") or "RECUMBENT",
+                    muac_cm=(
+                        float(item.payload["muac_cm"])
+                        if item.payload.get("muac_cm") is not None
+                        else None
+                    ),
+                    oedema_grade=str(item.payload.get("oedema_grade") or "NONE"),
+                    feeding_difficulty_flag=bool(item.payload.get("feeding_difficulty_flag", False)),
+                    source=MeasurementSource.REMEASURE,
+                    danger_signs=list(item.payload.get("danger_signs") or []),
+                    appetite_test_passed=item.payload.get("appetite_test_passed"),
+                ),
+                reference_today=now_utc.date(),
+                ingested_at=now_utc,
+            )
+
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO clinical_core.measurements (
+                        measurement_id, pseudonym_id, awc_id, measurement_date,
+                        ingested_at, weight_kg, height_cm, posture, muac_cm,
+                        oedema_grade, feeding_difficulty_flag, whz, waz, haz, baz,
+                        quality_status, source, client_event_id
+                    ) VALUES (
+                        :measurement_id, :pseudonym_id, :awc_id, :measurement_date,
+                        :ingested_at, :weight_kg, :height_cm, :posture, :muac_cm,
+                        :oedema_grade, :feeding_difficulty_flag, :whz, :waz, :haz, :baz,
+                        :quality_status, :source, :client_event_id
+                    )
+                    """
+                ),
+                {
+                    "measurement_id": measurement_id,
+                    "pseudonym_id": ben.pseudonym_id,
+                    "awc_id": ben.awc_id,
+                    "measurement_date": m_date,
+                    "ingested_at": now_utc,
+                    "weight_kg": float(item.payload["weight_kg"]),
+                    "height_cm": (
+                        float(item.payload["height_cm"])
+                        if item.payload.get("height_cm") is not None
+                        else None
+                    ),
+                    "posture": item.payload.get("posture") or "RECUMBENT",
+                    "muac_cm": (
+                        float(item.payload["muac_cm"])
+                        if item.payload.get("muac_cm") is not None
+                        else None
+                    ),
+                    "oedema_grade": str(item.payload.get("oedema_grade") or "NONE"),
+                    "feeding_difficulty_flag": bool(item.payload.get("feeding_difficulty_flag", False)),
+                    "whz": dto.whz,
+                    "waz": dto.waz,
+                    "haz": dto.haz,
+                    "baz": dto.baz,
+                    "quality_status": dto.quality_status.value,
+                    "source": MeasurementSource.REMEASURE.value,
+                    "client_event_id": item.client_event_id,
+                },
+            )
+            if dto.quality_status != QualityStatus.VALID:
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.quality_flags (
+                            flag_id, measurement_id, validation_error_codes_json,
+                            biv_root_cause, created_at
+                        ) VALUES (
+                            :flag_id, :measurement_id, CAST(:codes AS jsonb),
+                            :biv_root_cause, :created_at
+                        )
+                        """
+                    ),
+                    {
+                        "flag_id": f"QF-{measurement_id}",
+                        "measurement_id": measurement_id,
+                        "codes": json.dumps(dto.validation_error_codes),
+                        "biv_root_cause": dto.biv_root_cause.value if dto.biv_root_cause else None,
+                        "created_at": now_utc,
+                    },
+                )
+            else:
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.clinical_evaluations (
+                            eval_id, measurement_id, pseudonym_id, tier1_flags_json,
+                            care_level, danger_signs_json, appetite_test_passed,
+                            requires_express_lane, evaluated_at
+                        ) VALUES (
+                            :eval_id, :measurement_id, :pseudonym_id, CAST(:flags AS jsonb),
+                            :care_level, CAST(:danger_signs AS jsonb), :appetite_test_passed,
+                            :requires_express_lane, :evaluated_at
+                        )
+                        """
+                    ),
+                    {
+                        "eval_id": f"EVAL-{measurement_id}",
+                        "measurement_id": measurement_id,
+                        "pseudonym_id": ben.pseudonym_id,
+                        "flags": json.dumps([f.value for f in dto.tier1_flags]),
+                        "care_level": dto.care_level.value,
+                        "danger_signs": json.dumps(dto.danger_signs),
+                        "appetite_test_passed": dto.appetite_test_passed,
+                        "requires_express_lane": dto.requires_express_lane,
+                        "evaluated_at": now_utc,
+                    },
+                )
+
+            await CaseIntakeService().process_evaluation(db, dto, auto_commit=False)
             await log_audit_event(
                 db,
                 actor_id=principal.user_id,
                 action="SYNC_MEASUREMENT_REMEASURE",
-                target_id=str(item.payload["pseudonym_id"]),
-                payload=item.payload,
+                target_id=pid,
+                payload={
+                    "measurement_id": measurement_id,
+                    "quality_status": dto.quality_status.value,
+                },
             )
-            return "Measurement re-measure staged"
+            return f"Measurement {measurement_id} ({dto.quality_status.value}) recorded"
 
         if item.event_type == "CASE_CLOSURE_PROOF":
             from app.cases.schemas import CaseCloseRequest

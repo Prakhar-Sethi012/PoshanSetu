@@ -8,6 +8,7 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cases.intake import CaseIntakeService
 from app.clinical.engine import ClinicalMeasurementRequest, evaluate_clinical_measurement
 from app.clinical.maternal_newborn import (
     MaternalAncInput,
@@ -15,6 +16,8 @@ from app.clinical.maternal_newborn import (
     evaluate_maternal_anc,
     evaluate_newborn_birth,
 )
+from app.fhir.parser import FhirRchParser
+from app.identity.service import IdentityService
 from app.ingestion.fingerprints import (
     DEFAULT_FINGERPRINT_REGISTRY,
     InMemoryFingerprintRegistry,
@@ -29,6 +32,7 @@ from app.ingestion.schemas import IngestionReceiptDTO, ParsedChildRow
 from app.ml_ranker.features import extract_features_from_history
 from app.ml_ranker.scorer import enrich_evaluated_dto_with_ml
 from app.quality.validators import compute_age_months
+from app.shared.auth_stub import set_system_rls_context
 from app.shared.clinical_dto import CaseIntakeProtocol, EvaluatedMeasurementDTO, StubCaseIntakeService
 from app.shared.clock import get_now
 from app.shared.enums import MeasurementSource, QualityStatus
@@ -47,6 +51,28 @@ def _child_canonical_fields(row: ParsedChildRow) -> dict[str, Any]:
         "muac_cm": row.muac_cm,
         "oedema_grade": row.oedema_grade,
     }
+
+
+def _select_rch_parser(
+    bundle_json: dict[str, Any],
+    db: AsyncSession | None,
+    fhir_parser: FhirRchParserProtocol | None,
+) -> FhirRchParserProtocol:
+    if fhir_parser is not None:
+        return fhir_parser
+    if db is not None:
+        return FhirRchParser()
+    entries = bundle_json.get("entry") or []
+    has_structured_clinical_data = any(
+        isinstance(e, dict)
+        and isinstance(e.get("resource"), dict)
+        and (
+            bool((e["resource"].get("code") or {}).get("coding"))
+            or bool(e["resource"].get("identifier"))
+        )
+        for e in entries
+    )
+    return FhirRchParser() if has_structured_clinical_data else StubFhirRchParser()
 
 
 async def _is_fingerprint_seen(
@@ -107,9 +133,13 @@ async def _process_child_rows(
     minter: IdentityMintProtocol,
     case_intake: CaseIntakeProtocol,
     registry: InMemoryFingerprintRegistry,
+    auto_commit: bool = True,
 ) -> IngestionReceiptDTO:
     now_utc = get_now()
     batch_id = f"BATCH-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6].upper()}"
+
+    if db is not None:
+        await set_system_rls_context(db)
 
     new_rows = 0
     skipped_duplicates = 0
@@ -192,13 +222,6 @@ async def _process_child_rows(
             dto = enrich_evaluated_dto_with_ml(dto, features)
         else:
             routed_quality_guardian += 1
-
-        case_res = await case_intake.process_evaluation(db, dto)
-        if dto.requires_express_lane or case_res.routed_to_express_lane:
-            routed_express_lane += 1
-
-        evaluations.append(dto)
-        pending_fingerprints.append((row_sha256, measurement_id))
 
         if db is not None:
             await db.execute(
@@ -311,6 +334,16 @@ async def _process_child_rows(
                         },
                     )
 
+        if isinstance(case_intake, CaseIntakeService):
+            case_res = await case_intake.process_evaluation(db, dto, auto_commit=False)
+        else:
+            case_res = await case_intake.process_evaluation(db, dto)
+        if dto.requires_express_lane or case_res.routed_to_express_lane:
+            routed_express_lane += 1
+
+        evaluations.append(dto)
+        pending_fingerprints.append((row_sha256, measurement_id))
+
     receipt = IngestionReceiptDTO(
         batch_id=batch_id,
         source_type=source_type,  # type: ignore[arg-type]
@@ -338,6 +371,8 @@ async def _process_child_rows(
                 ),
                 {"sha": sha, "batch_id": batch_id, "measurement_id": meas_id, "created_at": now_utc},
             )
+        if auto_commit:
+            await db.commit()
     else:
         for sha, meas_id in pending_fingerprints:
             registry.register(sha, meas_id)
@@ -355,13 +390,17 @@ async def ingest_poshan_file(
     minter: IdentityMintProtocol | None = None,
     case_intake: CaseIntakeProtocol | None = None,
     registry: InMemoryFingerprintRegistry | None = None,
+    auto_commit: bool = True,
 ) -> IngestionReceiptDTO:
-    """Ingest a Poshan Tracker CSV or XLSX file through the full Dev B pipeline."""
+    """Ingest a Poshan Tracker CSV or XLSX file through the wired Dev A + Dev B pipeline."""
     is_xlsx = filename.lower().endswith((".xlsx", ".xlsm"))
     if is_xlsx:
         parsed_rows, row_errors = parse_poshan_xlsx_bytes(raw_bytes, default_source=MeasurementSource.POSHAN_EXPORT)
     else:
         parsed_rows, row_errors = parse_poshan_csv_bytes(raw_bytes, default_source=MeasurementSource.POSHAN_EXPORT)
+
+    active_minter = minter or (IdentityService() if db is not None else StubIdentityMinter())
+    active_intake = case_intake or (CaseIntakeService() if db is not None else StubCaseIntakeService())
 
     return await _process_child_rows(
         source_type="POSHAN_CSV",
@@ -369,9 +408,10 @@ async def ingest_poshan_file(
         row_errors=row_errors,
         db=db,
         uploaded_by=uploaded_by,
-        minter=minter or StubIdentityMinter(),
-        case_intake=case_intake or StubCaseIntakeService(),
+        minter=active_minter,
+        case_intake=active_intake,
         registry=registry if registry is not None else DEFAULT_FINGERPRINT_REGISTRY,
+        auto_commit=auto_commit,
     )
 
 
@@ -383,18 +423,23 @@ async def ingest_register_bulk(
     minter: IdentityMintProtocol | None = None,
     case_intake: CaseIntakeProtocol | None = None,
     registry: InMemoryFingerprintRegistry | None = None,
+    auto_commit: bool = True,
 ) -> IngestionReceiptDTO:
-    """Ingest bulk register rows through the full Dev B pipeline."""
+    """Ingest bulk register rows through the wired Dev A + Dev B pipeline."""
     parsed_rows, row_errors = parse_register_dicts(rows, default_source=MeasurementSource.REGISTER)
+    active_minter = minter or (IdentityService() if db is not None else StubIdentityMinter())
+    active_intake = case_intake or (CaseIntakeService() if db is not None else StubCaseIntakeService())
+
     return await _process_child_rows(
         source_type="REGISTER_BULK",
         parsed_rows=parsed_rows,
         row_errors=row_errors,
         db=db,
         uploaded_by=uploaded_by,
-        minter=minter or StubIdentityMinter(),
-        case_intake=case_intake or StubCaseIntakeService(),
+        minter=active_minter,
+        case_intake=active_intake,
         registry=registry if registry is not None else DEFAULT_FINGERPRINT_REGISTRY,
+        auto_commit=auto_commit,
     )
 
 
@@ -407,14 +452,18 @@ async def ingest_rch_fhir_bundle(
     minter: IdentityMintProtocol | None = None,
     case_intake: CaseIntakeProtocol | None = None,
     registry: InMemoryFingerprintRegistry | None = None,
+    auto_commit: bool = True,
 ) -> IngestionReceiptDTO:
-    """Parse an RCH/U-WIN FHIR Bundle via FhirRchParserProtocol and route MATERNAL/BIRTH records."""
+    """Parse an RCH/U-WIN FHIR Bundle via FhirRchParser and route MATERNAL/BIRTH records."""
     now_utc = get_now()
     batch_id = f"BATCH-FHIR-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6].upper()}"
-    active_parser = fhir_parser or StubFhirRchParser()
-    active_minter = minter or StubIdentityMinter()
-    active_intake = case_intake or StubCaseIntakeService()
+    active_parser = _select_rch_parser(bundle_json, db, fhir_parser)
+    active_minter = minter or (IdentityService() if db is not None else StubIdentityMinter())
+    active_intake = case_intake or (CaseIntakeService() if db is not None else StubCaseIntakeService())
     active_registry = registry if registry is not None else DEFAULT_FINGERPRINT_REGISTRY
+
+    if db is not None:
+        await set_system_rls_context(db)
 
     try:
         awc_map = {a.awc_id: a for a in load_gadchiroli_awcs()}
@@ -468,6 +517,41 @@ async def ingest_rch_fhir_bundle(
         )
 
         if rec.record_type == "MATERNAL":
+            if db is not None:
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.maternal_profiles (
+                            mother_pseudonym_id, awc_id, village_lgd_code, rch_ref_id,
+                            lmp_date, edd_date, gestational_week, hb_g_dl,
+                            anc_weight_kg, ifa_compliant, updated_at
+                        ) VALUES (
+                            :mother_pseudonym_id, :awc_id, :village_lgd_code, :rch_ref_id,
+                            :lmp_date, :edd_date, :gestational_week, :hb_g_dl,
+                            :anc_weight_kg, :ifa_compliant, :updated_at
+                        )
+                        ON CONFLICT (mother_pseudonym_id) DO UPDATE SET
+                            gestational_week = COALESCE(EXCLUDED.gestational_week, clinical_core.maternal_profiles.gestational_week),
+                            hb_g_dl = COALESCE(EXCLUDED.hb_g_dl, clinical_core.maternal_profiles.hb_g_dl),
+                            anc_weight_kg = COALESCE(EXCLUDED.anc_weight_kg, clinical_core.maternal_profiles.anc_weight_kg),
+                            ifa_compliant = COALESCE(EXCLUDED.ifa_compliant, clinical_core.maternal_profiles.ifa_compliant),
+                            updated_at = EXCLUDED.updated_at
+                        """
+                    ),
+                    {
+                        "mother_pseudonym_id": minted.pseudonym_id,
+                        "awc_id": rec.awc_id,
+                        "village_lgd_code": village_lgd,
+                        "rch_ref_id": rec.source_ref,
+                        "lmp_date": rec.lmp_date,
+                        "edd_date": rec.edd_date,
+                        "gestational_week": rec.gestational_week,
+                        "hb_g_dl": rec.hb_g_dl,
+                        "anc_weight_kg": rec.anc_weight_kg,
+                        "ifa_compliant": rec.ifa_compliant,
+                        "updated_at": now_utc,
+                    },
+                )
             dto = evaluate_maternal_anc(
                 MaternalAncInput(
                     mother_pseudonym_id=minted.pseudonym_id,
@@ -482,14 +566,43 @@ async def ingest_rch_fhir_bundle(
                 ingested_at=now_utc,
             )
         else:
+            delivery_dt = rec.delivery_date or now_utc.date()
+            birth_wt = rec.birth_weight_kg if rec.birth_weight_kg is not None else 2.5
+            if db is not None:
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.birth_records (
+                            birth_id, mother_pseudonym_id, child_pseudonym_id, awc_id,
+                            delivery_date, birth_weight_kg, gestational_age_weeks,
+                            facility_id, uwin_rch_ref_id, created_at
+                        ) VALUES (
+                            :birth_id, NULL, :child_pseudonym_id, :awc_id,
+                            :delivery_date, :birth_weight_kg, :gestational_age_weeks,
+                            :facility_id, :uwin_rch_ref_id, :created_at
+                        )
+                        """
+                    ),
+                    {
+                        "birth_id": f"BR-{uuid4().hex[:10].upper()}",
+                        "child_pseudonym_id": minted.pseudonym_id,
+                        "awc_id": rec.awc_id,
+                        "delivery_date": delivery_dt,
+                        "birth_weight_kg": birth_wt,
+                        "gestational_age_weeks": rec.gestational_age_weeks,
+                        "facility_id": rec.facility_id,
+                        "uwin_rch_ref_id": rec.source_ref,
+                        "created_at": now_utc,
+                    },
+                )
             dto = evaluate_newborn_birth(
                 NewbornBirthInput(
                     pseudonym_id=minted.pseudonym_id,
                     source_record_id=rec.source_ref,
                     awc_id=rec.awc_id,
                     village_lgd_code=village_lgd,
-                    delivery_date=rec.delivery_date or now_utc.date(),
-                    birth_weight_kg=rec.birth_weight_kg if rec.birth_weight_kg is not None else 2.5,
+                    delivery_date=delivery_dt,
+                    birth_weight_kg=birth_wt,
                     gestational_age_weeks=rec.gestational_age_weeks,
                     facility_id=rec.facility_id,
                 ),
@@ -497,7 +610,10 @@ async def ingest_rch_fhir_bundle(
             )
 
         routed_clinical_valid += 1
-        case_res = await active_intake.process_evaluation(db, dto)
+        if isinstance(active_intake, CaseIntakeService):
+            case_res = await active_intake.process_evaluation(db, dto, auto_commit=False)
+        else:
+            case_res = await active_intake.process_evaluation(db, dto)
         if dto.requires_express_lane or case_res.routed_to_express_lane:
             routed_express_lane += 1
 
@@ -531,6 +647,8 @@ async def ingest_rch_fhir_bundle(
                 ),
                 {"sha": sha, "batch_id": batch_id, "created_at": now_utc},
             )
+        if auto_commit:
+            await db.commit()
     else:
         for sha in pending_fingerprints:
             active_registry.register(sha, None)

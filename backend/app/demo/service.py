@@ -200,7 +200,7 @@ class DemoService:
                 sys.path.insert(0, backend_root)
             from scripts.seed_gadchiroli import seed_gadchiroli
 
-            await seed_gadchiroli()
+            await seed_gadchiroli(reset=True)
             seed_hook_invoked = True
         except Exception:
             seed_hook_invoked = False

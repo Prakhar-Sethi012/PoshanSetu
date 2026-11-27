@@ -3,6 +3,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import APIRoute, _EffectiveRouteContext, _IncludedRouter
+from starlette.routing import BaseRoute
 
 _ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
 if _ROOT_ENV.exists():
@@ -83,7 +85,69 @@ def create_app() -> FastAPI:
         application.include_router(demo_router, prefix="/api/v1/demo")
         application.include_router(demo_outbox_router, prefix="/api/v1/demo/mock-sms-outbox")
 
+    _flatten_included_routers(application)
     return application
+
+
+def _unwrap_router_branch(branch: _IncludedRouter) -> list[BaseRoute]:
+    resolved: list[BaseRoute] = []
+    for cand in branch.effective_candidates():
+        if isinstance(cand, _IncludedRouter):
+            resolved.extend(_unwrap_router_branch(cand))
+        elif isinstance(cand, _EffectiveRouteContext):
+            if isinstance(cand.original_route, APIRoute):
+                resolved.append(
+                    APIRoute(
+                        path=cand.path,
+                        endpoint=cand.endpoint,
+                        response_model=cand.response_model,
+                        status_code=cand.status_code,
+                        tags=cand.tags,
+                        dependencies=cand.dependencies,
+                        summary=cand.summary,
+                        description=cand.description,
+                        response_description=cand.response_description,
+                        responses=cand.responses,
+                        deprecated=cand.deprecated,
+                        name=cand.name,
+                        methods=cand.methods,
+                        operation_id=cand.operation_id,
+                        response_model_include=cand.response_model_include,
+                        response_model_exclude=cand.response_model_exclude,
+                        response_model_by_alias=cand.response_model_by_alias,
+                        response_model_exclude_unset=cand.response_model_exclude_unset,
+                        response_model_exclude_defaults=cand.response_model_exclude_defaults,
+                        response_model_exclude_none=cand.response_model_exclude_none,
+                        include_in_schema=cand.include_in_schema,
+                        response_class=cand.response_class,
+                        dependency_overrides_provider=cand.dependency_overrides_provider,
+                        callbacks=cand.callbacks,
+                        openapi_extra=cand.openapi_extra,
+                        generate_unique_id_function=cand.generate_unique_id_function,
+                        strict_content_type=getattr(cand, "strict_content_type", cand.original_route.strict_content_type),
+                        max_body_size=getattr(cand, "max_body_size", None),
+                        form_limits=getattr(
+                            cand,
+                            "form_limits",
+                            getattr(cand.original_route, "form_limits", None),
+                        ),
+                    )
+                )
+            else:
+                resolved.append(cand.starlette_route)
+    return resolved
+
+
+def _flatten_included_routers(application: FastAPI) -> None:
+    """Flatten FastAPI 0.165+ lazy _IncludedRouter branches into concrete APIRoute entries."""
+    flat: list[BaseRoute] = []
+    for route in application.router.routes:
+        if isinstance(route, _IncludedRouter):
+            flat.extend(_unwrap_router_branch(route))
+        else:
+            flat.append(route)
+    application.router.routes = flat
+    application.router._mark_routes_changed()
 
 
 app = create_app()

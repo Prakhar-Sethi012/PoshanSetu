@@ -91,13 +91,17 @@ def decode_access_token(token: str) -> dict[str, Any]:
             token,
             _get_jwt_secret(),
             algorithms=["HS256"],
-            options={"verify_exp": False},
+            options={"verify_exp": False, "verify_iat": False, "verify_nbf": False},
         )
     except jwt.InvalidTokenError as exc:
         raise HTTPException(status_code=401, detail="Invalid access token") from exc
 
+    now_ts = int(get_now().timestamp())
+    iat = claims.get("iat")
+    if isinstance(iat, (int, float)) and int(iat) > now_ts + 5:
+        raise HTTPException(status_code=401, detail="Invalid access token")
     exp = claims.get("exp")
-    if not isinstance(exp, (int, float)) or int(get_now().timestamp()) >= int(exp):
+    if not isinstance(exp, (int, float)) or now_ts >= int(exp):
         raise HTTPException(status_code=401, detail="Access token expired")
     if not claims.get("sub") or not claims.get("role"):
         raise HTTPException(status_code=401, detail="Malformed access token claims")
