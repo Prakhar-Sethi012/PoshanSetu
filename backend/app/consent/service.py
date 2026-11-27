@@ -1,0 +1,325 @@
+from datetime import timedelta
+import hashlib
+import hmac
+import os
+import secrets
+from uuid import uuid4
+from fastapi import HTTPException
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.consent.otp_store import OTP_TTL_SECONDS, OtpStore
+from app.consent.schemas import (
+    ConsentGrantResponse,
+    ConsentHistoryResponse,
+    InitiateOtpRequest,
+    InitiateOtpResponse,
+    OfflineWitnessConsentRequest,
+    VerifyOtpRequest,
+)
+from app.identity.crypto import decrypt_pii
+from app.identity.models import Beneficiary, ConsentGrant, GuardianContact
+from app.shared.audit_stub import log_audit_event
+from app.shared.auth_stub import Principal, apply_rls_context
+from app.shared.clock import get_now
+from app.shared.enums import UrgencyTier
+from app.shared.notification_dto import NotificationRequestDTO, SafeTemplateVars
+from app.shared.notify_stub import StubNotificationDispatcher
+
+_RETENTION_DAYS = 365 * 3
+
+
+def _to_grant_response(grant: ConsentGrant) -> ConsentGrantResponse:
+    return ConsentGrantResponse(
+        consent_id=grant.consent_id,
+        pseudonym_id=grant.pseudonym_id,
+        phc_referral_sharing=grant.phc_referral_sharing,
+        abdm_record_sync=grant.abdm_record_sync,
+        sms_notifications=grant.sms_notifications,
+        channel=grant.channel,
+        notice_version=grant.notice_version,
+        locale=grant.locale,
+        status=grant.status,
+        granted_at=grant.granted_at,
+        retention_expires_at=grant.retention_expires_at,
+        revoked_at=grant.revoked_at,
+        witness_name=grant.witness_name,
+        aww_user_id=grant.aww_user_id,
+    )
+
+
+class ConsentService:
+    def __init__(self) -> None:
+        self._otp_store = OtpStore()
+        self._notifier = StubNotificationDispatcher()
+
+    async def initiate_otp(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        req: InitiateOtpRequest,
+    ) -> InitiateOtpResponse:
+        await apply_rls_context(db, principal)
+        beneficiary = await db.scalar(
+            select(Beneficiary).where(Beneficiary.pseudonym_id == req.pseudonym_id)
+        )
+        if beneficiary is None:
+            raise HTTPException(status_code=404, detail="Beneficiary not found")
+
+        phone = req.guardian_phone
+        if not phone:
+            contact = await db.scalar(
+                select(GuardianContact).where(
+                    GuardianContact.pseudonym_id == req.pseudonym_id
+                )
+            )
+            if contact is not None:
+                phone = decrypt_pii(contact.phone_enc)
+
+        phone_token = (
+            hashlib.sha256(phone.strip().encode("utf-8")).hexdigest() if phone else None
+        )
+        otp = f"{secrets.randbelow(1_000_000):06d}"
+        otp_hash = hashlib.sha256(otp.encode("utf-8")).hexdigest()
+
+        await self._otp_store.set_pending_otp(
+            req.pseudonym_id,
+            {
+                "otp_hash": otp_hash,
+                "phc_referral_sharing": req.phc_referral_sharing,
+                "abdm_record_sync": req.abdm_record_sync,
+                "sms_notifications": req.sms_notifications,
+                "locale": req.locale,
+                "notice_version": req.notice_version,
+                "verified_phone_token": phone_token,
+            },
+            ttl_seconds=OTP_TTL_SECONDS,
+        )
+
+        notif_id = await self._notifier.dispatch(
+            db,
+            NotificationRequestDTO(
+                beneficiary_pseudonym_id=req.pseudonym_id,
+                channel_preference="SMS",
+                template_key="dpdp_consent_otp",
+                locale=req.locale,
+                urgency=UrgencyTier.OTP,
+                template_vars=SafeTemplateVars(
+                    pseudonym_id=req.pseudonym_id,
+                    otp_code=otp,
+                ),
+            ),
+        )
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CONSENT_OTP_INITIATED",
+            target_id=req.pseudonym_id,
+            payload={"notice_version": req.notice_version, "locale": req.locale},
+        )
+        await db.commit()
+
+        show_debug = (
+            os.getenv("ENV", "demo").lower() == "demo"
+            and os.getenv("MOCK_SMS", "true").lower() == "true"
+        )
+        return InitiateOtpResponse(
+            pseudonym_id=req.pseudonym_id,
+            expires_in_seconds=OTP_TTL_SECONDS,
+            notif_id=notif_id,
+            debug_otp=otp if show_debug else None,
+        )
+
+    async def verify_otp(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        req: VerifyOtpRequest,
+    ) -> ConsentGrantResponse:
+        await apply_rls_context(db, principal)
+        beneficiary = await db.scalar(
+            select(Beneficiary).where(Beneficiary.pseudonym_id == req.pseudonym_id)
+        )
+        if beneficiary is None:
+            raise HTTPException(status_code=404, detail="Beneficiary not found")
+
+        pending = await self._otp_store.get_pending_otp(req.pseudonym_id)
+        if pending is None:
+            raise HTTPException(status_code=400, detail="OTP expired or not initiated")
+
+        candidate_hash = hashlib.sha256(req.otp.encode("utf-8")).hexdigest()
+        if not hmac.compare_digest(candidate_hash, str(pending["otp_hash"])):
+            raise HTTPException(status_code=400, detail="Invalid OTP")
+
+        await self._otp_store.delete_pending_otp(req.pseudonym_id)
+
+        now = get_now()
+        await db.execute(
+            update(ConsentGrant)
+            .where(
+                ConsentGrant.pseudonym_id == req.pseudonym_id,
+                ConsentGrant.status == "ACTIVE",
+            )
+            .values(status="EXPIRED")
+        )
+
+        grant = ConsentGrant(
+            consent_id=f"cns-{uuid4().hex}",
+            pseudonym_id=req.pseudonym_id,
+            phc_referral_sharing=bool(pending["phc_referral_sharing"]),
+            abdm_record_sync=bool(pending["abdm_record_sync"]),
+            sms_notifications=bool(pending["sms_notifications"]),
+            channel="MOTHER_OTP",
+            otp_hash=str(pending["otp_hash"]),
+            verified_phone_token=pending.get("verified_phone_token"),
+            notice_version=str(pending["notice_version"]),
+            locale=str(pending["locale"]),
+            status="ACTIVE",
+            granted_at=now,
+            retention_expires_at=now + timedelta(days=_RETENTION_DAYS),
+        )
+        db.add(grant)
+
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CONSENT_GRANTED",
+            target_id=grant.consent_id,
+            payload={
+                "pseudonym_id": req.pseudonym_id,
+                "channel": "MOTHER_OTP",
+                "phc_referral_sharing": grant.phc_referral_sharing,
+                "abdm_record_sync": grant.abdm_record_sync,
+                "sms_notifications": grant.sms_notifications,
+            },
+        )
+        await db.commit()
+        return _to_grant_response(grant)
+
+    async def record_offline_witness(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        req: OfflineWitnessConsentRequest,
+        *,
+        auto_commit: bool = True,
+    ) -> ConsentGrantResponse:
+        await apply_rls_context(db, principal)
+        beneficiary = await db.scalar(
+            select(Beneficiary).where(Beneficiary.pseudonym_id == req.pseudonym_id)
+        )
+        if beneficiary is None:
+            raise HTTPException(status_code=404, detail="Beneficiary not found")
+
+        if req.signature_payload_b64:
+            sig_hash = hashlib.sha256(
+                req.signature_payload_b64.encode("utf-8")
+            ).hexdigest()
+        else:
+            raw_sig = req.signature_hash or ""
+            sig_hash = (
+                raw_sig
+                if len(raw_sig) == 64
+                else hashlib.sha256(raw_sig.encode("utf-8")).hexdigest()
+            )
+
+        now = get_now()
+        await db.execute(
+            update(ConsentGrant)
+            .where(
+                ConsentGrant.pseudonym_id == req.pseudonym_id,
+                ConsentGrant.status == "ACTIVE",
+            )
+            .values(status="EXPIRED")
+        )
+
+        grant = ConsentGrant(
+            consent_id=f"cns-{uuid4().hex}",
+            pseudonym_id=req.pseudonym_id,
+            phc_referral_sharing=req.phc_referral_sharing,
+            abdm_record_sync=req.abdm_record_sync,
+            sms_notifications=req.sms_notifications,
+            channel="AWW_WITNESSED_OFFLINE",
+            signature_hash=sig_hash,
+            witness_name=req.witness_name,
+            aww_user_id=principal.user_id,
+            notice_version=req.notice_version,
+            locale=req.locale,
+            status="ACTIVE",
+            granted_at=now,
+            retention_expires_at=now + timedelta(days=_RETENTION_DAYS),
+        )
+        db.add(grant)
+
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CONSENT_GRANTED",
+            target_id=grant.consent_id,
+            payload={
+                "pseudonym_id": req.pseudonym_id,
+                "channel": "AWW_WITNESSED_OFFLINE",
+                "phc_referral_sharing": grant.phc_referral_sharing,
+                "abdm_record_sync": grant.abdm_record_sync,
+                "sms_notifications": grant.sms_notifications,
+            },
+        )
+        if auto_commit:
+            await db.commit()
+        else:
+            await db.flush()
+        return _to_grant_response(grant)
+
+    async def revoke_consent(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        consent_id: str,
+    ) -> ConsentGrantResponse:
+        await apply_rls_context(db, principal)
+        grant = await db.scalar(
+            select(ConsentGrant).where(ConsentGrant.consent_id == consent_id)
+        )
+        if grant is None:
+            raise HTTPException(status_code=404, detail="Consent grant not found")
+
+        now = get_now()
+        grant.status = "REVOKED"
+        grant.revoked_at = now
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CONSENT_REVOKED",
+            target_id=grant.consent_id,
+            payload={"pseudonym_id": grant.pseudonym_id},
+        )
+        await db.commit()
+        return _to_grant_response(grant)
+
+    async def get_consent_history(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        pseudonym_id: str,
+    ) -> ConsentHistoryResponse:
+        await apply_rls_context(db, principal)
+        beneficiary = await db.scalar(
+            select(Beneficiary).where(Beneficiary.pseudonym_id == pseudonym_id)
+        )
+        if beneficiary is None:
+            raise HTTPException(status_code=404, detail="Beneficiary not found")
+
+        rows = (
+            await db.scalars(
+                select(ConsentGrant)
+                .where(ConsentGrant.pseudonym_id == pseudonym_id)
+                .order_by(ConsentGrant.granted_at.desc())
+            )
+        ).all()
+        history = [_to_grant_response(row) for row in rows]
+        active = next((g for g in history if g.status == "ACTIVE"), None)
+        return ConsentHistoryResponse(
+            pseudonym_id=pseudonym_id,
+            active_consent=active,
+            history=history,
+        )

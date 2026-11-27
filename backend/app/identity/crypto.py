@@ -1,0 +1,75 @@
+import base64
+import hashlib
+import hmac
+import os
+import re
+from cryptography.fernet import Fernet
+
+
+def _get_fernet() -> Fernet:
+    raw_key = os.getenv("PII_ENCRYPTION_KEY", "dev-32-byte-fernet-key-placeholder").strip()
+    try:
+        return Fernet(raw_key.encode("utf-8"))
+    except Exception:
+        derived = base64.urlsafe_b64encode(hashlib.sha256(raw_key.encode("utf-8")).digest())
+        return Fernet(derived)
+
+
+def encrypt_pii(plaintext: str) -> str:
+    """Encrypt plaintext PII using Fernet (AES-128-CBC + HMAC-SHA256)."""
+    return _get_fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_pii(ciphertext: str | bytes | memoryview) -> str:
+    """Decrypt Fernet-encrypted PII bytes or token string."""
+    if isinstance(ciphertext, memoryview):
+        token_bytes = bytes(ciphertext)
+    elif isinstance(ciphertext, bytes):
+        token_bytes = ciphertext
+    else:
+        token_bytes = ciphertext.encode("utf-8")
+    return _get_fernet().decrypt(token_bytes).decode("utf-8")
+
+
+def hmac_abha(abha_raw: str) -> str:
+    """Salted HMAC-SHA256 over normalized ABHA digits."""
+    normalized = re.sub(r"[\s-]+", "", abha_raw.strip())
+    salt = os.getenv("ABHA_HMAC_SALT", "dev-abha-hmac-salt").encode("utf-8")
+    return hmac.new(salt, normalized.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def mask_abha_display(abha_raw: str) -> str:
+    """Return a masked display representation of an ABHA ID showing at most last 4 chars."""
+    normalized = re.sub(r"[\s-]+", "", abha_raw.strip())
+    if len(normalized) <= 4:
+        return "XXXX"
+    return f"XX-XXXX-XXXX-{normalized[-4:]}"
+
+
+def compute_phonetic_surname(full_name: str) -> str:
+    """Compute Soundex key over the surname token for Splink phonetic blocking."""
+    tokens = [re.sub(r"[^A-Za-z]", "", t).upper() for t in full_name.strip().split()]
+    tokens = [t for t in tokens if t]
+    if not tokens:
+        return "0000"
+    surname = tokens[-1]
+    mapping = {
+        **dict.fromkeys("BFPV", "1"),
+        **dict.fromkeys("CGJKQSXZ", "2"),
+        **dict.fromkeys("DT", "3"),
+        "L": "4",
+        **dict.fromkeys("MN", "5"),
+        "R": "6",
+    }
+    first = surname[0]
+    encoded = [first]
+    prev_code = mapping.get(first, "")
+    for ch in surname[1:]:
+        code = mapping.get(ch, "")
+        if code and code != prev_code:
+            encoded.append(code)
+        if code or ch not in "HWY":
+            prev_code = code
+        if len(encoded) == 4:
+            break
+    return "".join(encoded).ljust(4, "0")[:4]
