@@ -263,16 +263,20 @@ class SyncOutboxService:
             return "Measurement re-measure staged"
 
         if item.event_type == "CASE_CLOSURE_PROOF":
-            if not item.payload.get("case_id") or not item.payload.get("closure_outcome"):
-                raise ValueError("CASE_CLOSURE_PROOF requires case_id and closure_outcome")
-            await log_audit_event(
-                db,
-                actor_id=principal.user_id,
-                action="SYNC_CASE_CLOSURE_PROOF",
-                target_id=str(item.payload["case_id"]),
-                payload=item.payload,
+            from app.cases.schemas import CaseCloseRequest
+            from app.cases.service import CaseService
+
+            case_id = str(item.payload.get("case_id") or "")
+            if not case_id:
+                raise ValueError("CASE_CLOSURE_PROOF requires case_id")
+            close_payload = dict(item.payload)
+            close_payload.pop("case_id", None)
+            close_payload.setdefault("transition_key", f"sync-{item.client_event_id}")
+            req = CaseCloseRequest.model_validate(close_payload)
+            await CaseService().close_case(
+                db, principal, case_id, req, auto_commit=False
             )
-            return "Case closure proof staged"
+            return f"Case {case_id} closed with proof"
 
         raise ValueError(f"Unsupported event_type {item.event_type}")
 

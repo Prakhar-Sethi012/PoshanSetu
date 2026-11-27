@@ -1,0 +1,234 @@
+from datetime import date, datetime
+from typing import Any
+from pydantic import BaseModel, Field, model_validator
+from app.shared.enums import CaseStatus, ClosureOutcome, Role
+
+
+class CaseNamedResponse(BaseModel):
+    case_id: str
+    pseudonym_id: str
+    awc_id: str
+    village_lgd_code: str
+    sector_id: str
+    block_id: str
+    phc_id: str | None = None
+    status: str
+    tier1_primary_flag: str
+    care_level: str
+    is_express_lane: bool
+    is_overflow_queue: bool = False
+    owner_user_id: str | None = None
+    owner_role: str | None = None
+    sla_due_at: datetime | None = None
+    escalation_level: int
+    acknowledged_at: datetime | None = None
+    child_name: str | None = None
+    mother_name: str | None = None
+    admission_weight_kg: float | None = None
+    discharge_weight_kg: float | None = None
+    target_weight_kg: float | None = None
+    closure_outcome: str | None = None
+    closed_at: datetime | None = None
+    idempotent_replay: bool = False
+
+
+class CasePseudonymisedResponse(BaseModel):
+    """CDPO view: zero PII fields permitted."""
+
+    case_id: str
+    pseudonym_id: str
+    awc_id: str
+    village_lgd_code: str
+    sector_id: str
+    block_id: str
+    phc_id: str | None = None
+    status: str
+    tier1_primary_flag: str
+    care_level: str
+    is_express_lane: bool
+    is_overflow_queue: bool = False
+    owner_user_id: str | None = None
+    owner_role: str | None = None
+    sla_due_at: datetime | None = None
+    escalation_level: int
+    acknowledged_at: datetime | None = None
+    closure_outcome: str | None = None
+    closed_at: datetime | None = None
+    idempotent_replay: bool = False
+
+
+class CasePhcConsentedResponse(BaseModel):
+    case_id: str
+    pseudonym_id: str
+    awc_id: str
+    phc_id: str | None = None
+    consent_active: bool
+    status: str
+    tier1_primary_flag: str
+    care_level: str
+    is_express_lane: bool
+    is_overflow_queue: bool = False
+    sla_due_at: datetime | None = None
+    escalation_level: int = 0
+    acknowledged_at: datetime | None = None
+    child_name: str | None = None
+    mother_name: str | None = None
+    admission_weight_kg: float | None = None
+    discharge_weight_kg: float | None = None
+    target_weight_kg: float | None = None
+    closure_outcome: str | None = None
+    closed_at: datetime | None = None
+    idempotent_replay: bool = False
+
+
+class CaseTransitionRequest(BaseModel):
+    to_status: CaseStatus
+    owner_user_id: str | None = None
+    owner_role: Role | None = None
+    sla_due_at: datetime | None = None
+    admission_weight_kg: float | None = Field(default=None, gt=0)
+    notes: str | None = None
+    transition_key: str | None = Field(default=None, max_length=128)
+
+
+class CaseAcknowledgeRequest(BaseModel):
+    notes: str | None = None
+    transition_key: str | None = Field(default=None, max_length=128)
+
+
+class CaseDischargeRequest(BaseModel):
+    admission_weight_kg: float = Field(gt=0)
+    discharge_weight_kg: float = Field(gt=0)
+    target_weight_kg: float | None = Field(default=None, gt=0)
+    notes: str | None = None
+    transition_key: str | None = Field(default=None, max_length=128)
+
+
+class PostDischargeTaskItem(BaseModel):
+    task_id: str
+    case_id: str
+    pseudonym_id: str
+    awc_id: str
+    day_offset: int
+    due_at: datetime
+    status: str
+    completed_measurement_id: str | None = None
+    escalated_at: datetime | None = None
+
+
+class PostDischargeMeasurementItem(BaseModel):
+    measurement_id: str
+    measurement_date: date
+    weight_kg: float
+    whz: float | None = None
+    oedema_grade: str
+    quality_status: str
+    source: str
+
+
+class PostDischargeTimelineResponse(BaseModel):
+    case_id: str
+    pseudonym_id: str
+    status: str
+    admission_weight_kg: float | None = None
+    discharge_weight_kg: float | None = None
+    target_weight_kg: float | None = None
+    tasks: list[PostDischargeTaskItem]
+    measurements: list[PostDischargeMeasurementItem]
+
+
+class PostDischargeFollowupRequest(BaseModel):
+    task_id: str | None = None
+    day_offset: int | None = None
+    measurement_id: str | None = None
+    weight_kg: float = Field(gt=0)
+    whz: float | None = None
+    oedema_grade: str = "NONE"
+    danger_signs: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _require_task_locator(self) -> "PostDischargeFollowupRequest":
+        if not self.task_id and self.day_offset is None:
+            raise ValueError("Either task_id or day_offset must be provided")
+        return self
+
+
+class PostDischargeFollowupResponse(BaseModel):
+    task: PostDischargeTaskItem
+    case_status: str
+    tier1_primary_flag: str
+    relapse_detected: bool
+    routed_to_express_lane: bool
+
+
+class ClosureProofPayload(BaseModel):
+    measurement_id: str | None = None
+    facility_id: str | None = None
+    location_note: str | None = None
+    outcome_date: date | None = None
+    verifier_id: str | None = None
+    counselling_notes: str | None = None
+    notes: str | None = None
+
+
+class CaseCloseRequest(BaseModel):
+    closure_outcome: ClosureOutcome
+    closure_proof: ClosureProofPayload
+    notes: str | None = None
+    transition_key: str | None = Field(default=None, max_length=128)
+
+    @model_validator(mode="after")
+    def _reject_empty_proof(self) -> "CaseCloseRequest":
+        dumped = self.closure_proof.model_dump(exclude_none=True)
+        if not dumped:
+            raise ValueError("closure_proof cannot be empty")
+        return self
+
+
+class PhcInboxItem(BaseModel):
+    case_id: str
+    pseudonym_id: str
+    awc_id: str
+    phc_id: str | None = None
+    status: str
+    tier1_primary_flag: str
+    care_level: str
+    is_express_lane: bool
+    is_overflow_queue: bool
+    sla_due_at: datetime
+    escalation_level: int
+    acknowledged_at: datetime | None = None
+    consent_active: bool | None = None
+    child_name: str | None = None
+    mother_name: str | None = None
+
+
+class PhcInboxResponse(BaseModel):
+    express_lane: list[PhcInboxItem]
+    same_day_overflow: list[PhcInboxItem]
+    routine_referrals: list[PhcInboxItem]
+    shadow_alerts_count: int
+    daily_cap_used: int
+    daily_cap_limit: int
+    batch_triage_active: bool
+
+
+class ShadowModeToggleRequest(BaseModel):
+    block_id: str | None = None
+    enabled: bool
+    duration_days: int = Field(default=14, ge=1, le=90)
+
+
+class BatchTriageToggleRequest(BaseModel):
+    block_id: str | None = None
+    active: bool
+    duration_hours: int = Field(default=24, ge=1, le=72)
+
+
+class BlockTriageStateResponse(BaseModel):
+    block_id: str
+    shadow_mode_until: datetime | None = None
+    batch_triage_active: bool
+    batch_triage_expires_at: datetime | None = None
+    toggled_by: str | None = None
+    updated_at: datetime

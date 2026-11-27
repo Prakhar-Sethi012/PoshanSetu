@@ -1,7 +1,7 @@
 from datetime import date, datetime
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, text
 from sqlalchemy.orm import Mapped, mapped_column
+from app.cases.models import CaseRecord  # noqa: F401
 from app.shared.db import Base
 
 
@@ -29,55 +29,6 @@ class Beneficiary(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
-    )
-
-
-class CaseRecord(Base):
-    __tablename__ = "cases"
-    __table_args__ = {"schema": "clinical_core"}
-
-    case_id: Mapped[str] = mapped_column(String, primary_key=True)
-    pseudonym_id: Mapped[str] = mapped_column(
-        String, ForeignKey("clinical_core.beneficiaries.pseudonym_id"), nullable=False
-    )
-    awc_id: Mapped[str] = mapped_column(String, nullable=False)
-    village_lgd_code: Mapped[str] = mapped_column(String, nullable=False)
-    sector_id: Mapped[str] = mapped_column(String, nullable=False)
-    block_id: Mapped[str] = mapped_column(String, nullable=False)
-    phc_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    status: Mapped[str] = mapped_column(String, nullable=False)
-    tier1_primary_flag: Mapped[str] = mapped_column(String, nullable=False)
-    care_level: Mapped[str] = mapped_column(String, nullable=False)
-    is_express_lane: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=text("false")
-    )
-    is_overflow_queue: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=text("false")
-    )
-    owner_user_id: Mapped[str] = mapped_column(String, nullable=False)
-    owner_role: Mapped[str] = mapped_column(String, nullable=False)
-    sla_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    escalation_level: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=text("0")
-    )
-    acknowledged_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    referral_qr_sig8: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    arrival_verified_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    buddy_mother_ref: Mapped[str | None] = mapped_column(String, nullable=True)
-    admission_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
-    discharge_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
-    target_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
-    closure_outcome: Mapped[str | None] = mapped_column(String, nullable=True)
-    closure_proof_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=text("now()")
-    )
-    closed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
     )
 
 
