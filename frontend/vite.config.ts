@@ -20,12 +20,15 @@ export default defineConfig({
         icons: []
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,json,mp3,wav,ogg}"],
+        globPatterns: ["**/*.{js,css,html,ico,png,jpg,svg,woff2,json,mp3,wav,ogg}"],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024
       }
     })
   ],
   server: {
-    port: 5173
+    port: 5173,
+    proxy: {
+      "/api": { target: "http://localhost:8000", changeOrigin: true }
+    }
   }
 });

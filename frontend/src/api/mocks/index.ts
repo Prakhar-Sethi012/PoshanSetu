@@ -31,6 +31,7 @@ import type {
   SplinkCandidate,
   SplinkQueueResponse,
   SuppressedSupplyForecastRow,
+  TokenResponse,
   VoiceTriageResponse,
 } from "../types";
 
@@ -623,10 +624,46 @@ export const MOCK_SMS_OUTBOX: MockSmsOutboxResponse = {
   ],
 };
 
-export function getMockFixture<T>(path: string, role?: Role, locale?: LocaleCode): T | null {
+function mockPrincipal(role: Role, locale?: LocaleCode): Principal {
+  return {
+    ...MOCK_PRINCIPAL,
+    user_id: `demo-${role.toLowerCase()}-01`,
+    role,
+    preferred_locale: locale ?? MOCK_PRINCIPAL.preferred_locale,
+  };
+}
+
+function mockToken(role: Role, locale?: LocaleCode): TokenResponse {
+  return {
+    access_token: "mock-jwt-token",
+    token_type: "bearer",
+    expires_in: 900,
+    refresh_token: "mock-refresh-token",
+    principal: mockPrincipal(role, locale),
+    offline_verifier: null,
+  };
+}
+
+export function getMockFixture<T>(
+  path: string,
+  role?: Role,
+  locale?: LocaleCode,
+  init?: RequestInit,
+): T | null {
   const [rawPath, queryString = ""] = path.split("?");
   const normalized = rawPath.replace(/\/+$/, "") || "/";
 
+  const body: Record<string, unknown> =
+    typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+
+  if (normalized === "/api/v1/auth/login" || normalized === "/api/v1/auth/refresh") {
+    return mockToken(role ?? "AWW", locale) as T;
+  }
+  if (normalized === "/api/v1/auth/logout") return { status: "logged_out" } as T;
+  if (normalized === "/api/v1/identity/mint") {
+    const suffix = String(body.source_child_ref ?? "").slice(-6).toUpperCase().padStart(6, "0");
+    return { pseudonym_id: `PS-GDC-${suffix}`, created_new: true } as T;
+  }
   if (normalized === "/api/v1/auth/me") {
     return {
       ...MOCK_PRINCIPAL,
@@ -682,7 +719,7 @@ export function getMockFixture<T>(path: string, role?: Role, locale?: LocaleCode
     const mockSwitch: DemoSwitchRoleResponse = {
       access_token: "mock-jwt-token",
       token_type: "bearer",
-      principal: { ...MOCK_PRINCIPAL, role: role ?? MOCK_PRINCIPAL.role },
+      principal: mockPrincipal((body.role as Role | undefined) ?? role ?? MOCK_PRINCIPAL.role),
       now_utc: "2026-11-28T11:00:00+00:00",
     };
     return mockSwitch as T;

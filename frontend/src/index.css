@@ -1,0 +1,97 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand: #0e9aa7;
+  --brand-dark: #0b7f8a;
+  --brand-soft: #d5f0f1;
+  --canvas: #f7f5f2;
+  --card: #ffffff;
+  --line: #e5e7eb;
+  --ink: #1f2937;
+  --muted: #5b6472;
+  --coral: #d9483b;
+  --danger: #b91c1c;
+  --warn: #92400e;
+  --warn-soft: #fef3c7;
+  --ok: #166534;
+  --ok-soft: #dcfce7;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --brand: #0b6b74;
+  --brand-dark: #0b7f8a;
+  --brand-soft: #123c40;
+  --canvas: #10181a;
+  --card: #1a2527;
+  --line: #334144;
+  --ink: #f1f5f5;
+  --muted: #b4c0c2;
+  --coral: #d9483b;
+  --danger: #fca5a5;
+  --warn: #fde68a;
+  --warn-soft: #43340c;
+  --ok: #86efac;
+  --ok-soft: #12351f;
+  color-scheme: dark;
+}
+
+/* Sunlight mode: pure, high-contrast colours for outdoor use (wins over dark mode). */
+:root[data-contrast="high"] {
+  --brand: #00434a;
+  --brand-dark: #00434a;
+  --brand-soft: #ffffff;
+  --canvas: #ffffff;
+  --card: #ffffff;
+  --line: #000000;
+  --ink: #000000;
+  --muted: #000000;
+  --coral: #8f1d12;
+  --danger: #7f0000;
+  --warn: #4a2500;
+  --warn-soft: #ffffff;
+  --ok: #003d14;
+  --ok-soft: #ffffff;
+  color-scheme: light;
+}
+
+:root[data-font-size="large"] {
+  font-size: 120%;
+}
+
+body {
+  @apply bg-line text-ink antialiased;
+  font-family: "Outfit", "Noto Sans", "Noto Sans Devanagari", "Nirmala UI", system-ui, sans-serif;
+}
+
+:focus-visible {
+  outline: 3px solid #f59e0b;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-line bg-card;
+  }
+  .btn-primary {
+    @apply flex min-h-[56px] w-full items-center justify-center gap-2 rounded-xl bg-brand-dark px-4 text-lg font-semibold text-white disabled:opacity-50;
+  }
+  .btn-outline {
+    @apply flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-2 border-brand-dark bg-card px-4 font-semibold text-ink;
+  }
+  .field {
+    @apply min-h-[56px] w-full rounded-xl border border-line bg-card px-4 text-lg text-ink;
+  }
+  .tap {
+    @apply flex min-h-[48px] min-w-[48px] items-center justify-center;
+  }
+}

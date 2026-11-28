@@ -29,16 +29,24 @@ export class ApiError extends Error {
   }
 }
 
+const API_MODE: ApiMode = import.meta.env.VITE_API_MODE === "live" ? "live" : "mock";
+
+/** Endpoints where a 401 is the answer itself, so a silent refresh must not be attempted. */
+const NO_REFRESH_PATHS = ["/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout"];
+
 const DEFAULT_CONFIG: ApiClientConfig = {
-  mode: (import.meta.env.VITE_API_MODE as ApiMode) === "live" ? "live" : "mock",
-  baseUrl: import.meta.env.VITE_API_BASE_URL || "http://localhost:8000",
-  devRole: "AWW",
-  devScopeId: "GDC-BLK-01",
+  mode: API_MODE,
+  // In dev an empty base URL goes through the Vite /api proxy, so the refresh cookie is same-origin.
+  baseUrl: import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? "" : "http://localhost:8000"),
+  // Stub role headers are mock-only: in live mode a signed-out user must never be treated as an AWW.
+  devRole: API_MODE === "mock" ? "AWW" : undefined,
   locale: "mr",
 };
 
 export class PoshanApiClient {
   private config: ApiClientConfig;
+  private refreshHandler: (() => Promise<boolean>) | null = null;
+  private refreshInFlight: Promise<boolean> | null = null;
 
   constructor(overrides: Partial<ApiClientConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...overrides };
@@ -64,9 +72,33 @@ export class PoshanApiClient {
     this.config = { ...this.config, locale };
   }
 
+  /** The handler must resolve true when a new access token is in place. */
+  public setRefreshHandler(handler: (() => Promise<boolean>) | null): void {
+    this.refreshHandler = handler;
+  }
+
+  /** Single-flight: refresh tokens are one-time, so two parallel refreshes would revoke the session. */
+  public refresh(): Promise<boolean> {
+    if (!this.refreshHandler) return Promise.resolve(false);
+    this.refreshInFlight ??= this.refreshHandler().finally(() => {
+      this.refreshInFlight = null;
+    });
+    return this.refreshInFlight;
+  }
+
   public async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    try {
+      return await this.send<T>(path, init);
+    } catch (error) {
+      const expired = error instanceof ApiError && error.status === 401;
+      if (!expired || NO_REFRESH_PATHS.includes(path) || !(await this.refresh())) throw error;
+      return this.send<T>(path, init);
+    }
+  }
+
+  private async send<T>(path: string, init: RequestInit): Promise<T> {
     if (this.config.mode === "mock") {
-      const fixture = getMockFixture<T>(path, this.config.devRole, this.config.locale);
+      const fixture = getMockFixture<T>(path, this.config.devRole, this.config.locale, init);
       if (fixture !== null) {
         return fixture;
       }
