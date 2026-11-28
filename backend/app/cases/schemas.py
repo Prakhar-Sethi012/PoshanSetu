@@ -263,3 +263,78 @@ class CaseVerifyArrivalResponse(BaseModel):
     arrival_verified_at: datetime
     arrival_latency_hours: float
     idempotent_replay: bool = False
+
+
+class CaseNamedListItem(BaseModel):
+    case_id: str
+    pseudonym_id: str
+    awc_id: str
+    village_lgd_code: str
+    sector_id: str
+    block_id: str
+    phc_id: str | None = None
+    status: str
+    tier1_primary_flag: str
+    care_level: str
+    is_express_lane: bool
+    is_overflow_queue: bool = False
+    owner_user_id: str | None = None
+    owner_role: str | None = None
+    sla_due_at: datetime | None = None
+    escalation_level: int = 0
+    acknowledged_at: datetime | None = None
+    created_at: datetime
+    child_name: str | None = None
+    mother_name: str | None = None
+
+
+class CasePseudonymisedListItem(BaseModel):
+    """CDPO list item: zero PII attributes permitted."""
+
+    case_id: str
+    pseudonym_id: str
+    awc_id: str
+    village_lgd_code: str
+    sector_id: str
+    block_id: str
+    phc_id: str | None = None
+    status: str
+    tier1_primary_flag: str
+    care_level: str
+    is_express_lane: bool
+    is_overflow_queue: bool = False
+    owner_user_id: str | None = None
+    owner_role: str | None = None
+    sla_due_at: datetime | None = None
+    escalation_level: int = 0
+    acknowledged_at: datetime | None = None
+    created_at: datetime
+
+
+class CasePhcConsentedListItem(BaseModel):
+    case_id: str
+    pseudonym_id: str
+    awc_id: str
+    phc_id: str | None = None
+    consent_active: bool
+    status: str
+    tier1_primary_flag: str
+    care_level: str
+    is_express_lane: bool
+    is_overflow_queue: bool = False
+    owner_role: str | None = None
+    sla_due_at: datetime | None = None
+    escalation_level: int = 0
+    acknowledged_at: datetime | None = None
+    created_at: datetime
+    child_name: str | None = None
+    mother_name: str | None = None
+
+
+class CaseListResponse(BaseModel):
+    items: list[
+        CaseNamedListItem | CasePseudonymisedListItem | CasePhcConsentedListItem
+    ]
+    total: int
+    limit: int
+    offset: int

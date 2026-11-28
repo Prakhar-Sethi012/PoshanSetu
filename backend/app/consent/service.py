@@ -324,3 +324,37 @@ class ConsentService:
             active_consent=active,
             history=history,
         )
+
+
+async def has_active_phc_consent(db: AsyncSession, pseudonym_id: str) -> bool:
+    """Return True if beneficiary holds an ACTIVE consent grant with phc_referral_sharing=True."""
+    grant_id = await db.scalar(
+        select(ConsentGrant.consent_id)
+        .where(
+            ConsentGrant.pseudonym_id == pseudonym_id,
+            ConsentGrant.status == "ACTIVE",
+            ConsentGrant.phc_referral_sharing.is_(True),
+        )
+        .limit(1)
+    )
+    return grant_id is not None
+
+
+async def get_active_phc_consent_map(
+    db: AsyncSession, pseudonym_ids: list[str]
+) -> set[str]:
+    """Return subset of pseudonym_ids with an ACTIVE phc_referral_sharing consent grant."""
+    if not pseudonym_ids:
+        return set()
+    rows = (
+        await db.scalars(
+            select(ConsentGrant.pseudonym_id)
+            .where(
+                ConsentGrant.pseudonym_id.in_(pseudonym_ids),
+                ConsentGrant.status == "ACTIVE",
+                ConsentGrant.phc_referral_sharing.is_(True),
+            )
+            .distinct()
+        )
+    ).all()
+    return set(rows)

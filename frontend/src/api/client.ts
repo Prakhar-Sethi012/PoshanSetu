@@ -12,6 +12,23 @@ export interface ApiClientConfig {
   locale?: LocaleCode;
 }
 
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly detail: unknown;
+  public readonly path: string;
+
+  constructor(status: number, detail: unknown, path: string, message?: string) {
+    const rendered =
+      message ??
+      `API ${status} (${path}): ${typeof detail === "string" ? detail : JSON.stringify(detail)}`;
+    super(rendered);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+    this.path = path;
+  }
+}
+
 const DEFAULT_CONFIG: ApiClientConfig = {
   mode: (import.meta.env.VITE_API_MODE as ApiMode) === "live" ? "live" : "mock",
   baseUrl: import.meta.env.VITE_API_BASE_URL || "http://localhost:8000",
@@ -35,17 +52,36 @@ export class PoshanApiClient {
     this.config = { ...this.config, ...overrides };
   }
 
+  public setAccessToken(jwtToken?: string): void {
+    this.config = { ...this.config, jwtToken };
+  }
+
+  public setDevRoleHeaders(devRole?: Role, devScopeId?: string): void {
+    this.config = { ...this.config, devRole, devScopeId };
+  }
+
+  public setLocale(locale: LocaleCode): void {
+    this.config = { ...this.config, locale };
+  }
+
   public async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (this.config.mode === "mock") {
       const fixture = getMockFixture<T>(path, this.config.devRole, this.config.locale);
       if (fixture !== null) {
         return fixture;
       }
-      throw new Error(`No mock fixture registered for path: ${path}`);
+      throw new ApiError(404, `No mock fixture registered for path: ${path}`, path);
     }
 
     const headers = new Headers(init.headers);
-    headers.set("Content-Type", "application/json");
+    const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
+
+    if (isFormData) {
+      headers.delete("Content-Type");
+    } else if (!headers.has("Content-Type") && init.body !== undefined) {
+      headers.set("Content-Type", "application/json");
+    }
+
     if (this.config.jwtToken) {
       headers.set("Authorization", `Bearer ${this.config.jwtToken}`);
     } else if (this.config.devRole) {
@@ -56,12 +92,91 @@ export class PoshanApiClient {
     }
 
     const url = `${this.config.baseUrl.replace(/\/$/, "")}${path}`;
-    const response = await fetch(url, { ...init, headers });
+    const response = await fetch(url, {
+      ...init,
+      headers,
+      credentials: "include",
+    });
+
     if (!response.ok) {
-      const detail = await response.text();
-      throw new Error(`API ${response.status}: ${detail}`);
+      const rawText = await response.text();
+      let detail: unknown = rawText;
+      if (rawText) {
+        try {
+          const parsed = JSON.parse(rawText) as { detail?: unknown };
+          detail = parsed.detail !== undefined ? parsed.detail : parsed;
+        } catch {
+          detail = rawText;
+        }
+      }
+      throw new ApiError(response.status, detail, path);
     }
-    return (await response.json()) as T;
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+    if (contentType.includes("text/csv") || contentType.includes("text/plain")) {
+      return (await response.text()) as T;
+    }
+    if (
+      contentType.includes("application/json") ||
+      contentType.includes("application/fhir+json")
+    ) {
+      return (await response.json()) as T;
+    }
+
+    const fallbackText = await response.text();
+    if (!fallbackText) {
+      return undefined as T;
+    }
+    try {
+      return JSON.parse(fallbackText) as T;
+    } catch {
+      return fallbackText as T;
+    }
+  }
+
+  public get<T>(path: string, init: Omit<RequestInit, "method" | "body"> = {}): Promise<T> {
+    return this.request<T>(path, { ...init, method: "GET" });
+  }
+
+  public post<T>(
+    path: string,
+    body?: unknown,
+    init: Omit<RequestInit, "method" | "body"> = {},
+  ): Promise<T> {
+    let serializedBody: BodyInit | undefined;
+    if (body instanceof FormData || typeof body === "string" || body instanceof Blob) {
+      serializedBody = body;
+    } else if (body !== undefined) {
+      serializedBody = JSON.stringify(body);
+    }
+    return this.request<T>(path, {
+      ...init,
+      method: "POST",
+      body: serializedBody,
+    });
+  }
+
+  public uploadFormData<T>(
+    path: string,
+    formData: FormData,
+    init: Omit<RequestInit, "method" | "body"> = {},
+  ): Promise<T> {
+    return this.request<T>(path, {
+      ...init,
+      method: "POST",
+      body: formData,
+    });
+  }
+
+  public async downloadCsv(
+    path: string,
+    init: Omit<RequestInit, "method"> = {},
+  ): Promise<string> {
+    return this.request<string>(path, { ...init, method: "GET" });
   }
 }
 

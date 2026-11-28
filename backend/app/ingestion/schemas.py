@@ -49,3 +49,33 @@ class IngestionReceiptDTO(BaseModel):
     row_errors: list[dict[str, Any]] = Field(default_factory=list)
     evaluations: list[EvaluatedMeasurementDTO] = Field(default_factory=list)
     created_at: datetime
+
+
+class MeasurementHistoryItem(BaseModel):
+    measurement_id: str
+    pseudonym_id: str
+    awc_id: str
+    measurement_date: date
+    poshan_sync_timestamp: datetime | None = None
+    ingested_at: datetime
+    weight_kg: float | None = None
+    height_cm: float | None = None
+    posture: str | None = None
+    muac_cm: float | None = None
+    oedema_grade: str | None = None
+    feeding_difficulty_flag: bool
+    whz: float | None = None
+    waz: float | None = None
+    haz: float | None = None
+    baz: float | None = None
+    quality_status: str
+    source: str
+    client_event_id: str | None = None
+    consent_active: bool | None = None
+
+
+class MeasurementListResponse(BaseModel):
+    items: list[MeasurementHistoryItem]
+    total: int
+    limit: int
+    offset: int

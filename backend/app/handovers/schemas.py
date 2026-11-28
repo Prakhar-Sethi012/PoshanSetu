@@ -110,6 +110,13 @@ class HandoverKpiResponse(BaseModel):
     total_handovers: int
 
 
+class HandoverListResponse(BaseModel):
+    items: list[HandoverEventResponse]
+    total: int
+    limit: int
+    offset: int
+
+
 class HandoverAckViewResponse(BaseModel):
     """Zero-PII 1-tap caregiver acknowledgment prompt."""
 

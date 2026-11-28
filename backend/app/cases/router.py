@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cases.schemas import (
@@ -7,6 +7,7 @@ from app.cases.schemas import (
     CaseAcknowledgeRequest,
     CaseCloseRequest,
     CaseDischargeRequest,
+    CaseListResponse,
     CaseNamedResponse,
     CasePhcConsentedResponse,
     CasePseudonymisedResponse,
@@ -23,7 +24,7 @@ from app.cases.schemas import (
 from app.cases.service import CaseService
 from app.shared.auth_stub import Principal, require_role
 from app.shared.db import get_db
-from app.shared.enums import Role
+from app.shared.enums import CaseStatus, Role
 
 router = APIRouter(tags=["cases"])
 phc_router = APIRouter(tags=["phc"])
@@ -35,6 +36,37 @@ _case_service = CaseService()
 @router.get("/status")
 async def cases_status() -> dict[str, str]:
     return {"module": "cases", "status": "ready"}
+
+
+@router.get("", response_model=CaseListResponse)
+async def list_cases(
+    status: CaseStatus | None = Query(default=None),
+    is_express_lane: bool | None = Query(default=None),
+    awc_id: str | None = Query(default=None),
+    pseudonym_id: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(
+        require_role(
+            Role.AWW,
+            Role.ASHA,
+            Role.SUPERVISOR,
+            Role.CDPO,
+            Role.PHC_MO,
+        )
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> CaseListResponse:
+    return await _case_service.list_cases(
+        db,
+        principal,
+        status=status,
+        is_express_lane=is_express_lane,
+        awc_id=awc_id,
+        pseudonym_id=pseudonym_id,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get(

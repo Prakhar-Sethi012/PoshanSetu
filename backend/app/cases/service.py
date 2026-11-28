@@ -26,8 +26,12 @@ from app.cases.schemas import (
     CaseAcknowledgeRequest,
     CaseCloseRequest,
     CaseDischargeRequest,
+    CaseListResponse,
+    CaseNamedListItem,
     CaseNamedResponse,
+    CasePhcConsentedListItem,
     CasePhcConsentedResponse,
+    CasePseudonymisedListItem,
     CasePseudonymisedResponse,
     CaseReferralQrResponse,
     CaseTransitionRequest,
@@ -269,6 +273,157 @@ class CaseService:
         )
         await db.commit()
         return await self._format_case_response(db, principal, case)
+
+    async def list_cases(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        *,
+        status: CaseStatus | None = None,
+        is_express_lane: bool | None = None,
+        awc_id: str | None = None,
+        pseudonym_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> CaseListResponse:
+        await apply_rls_context(db, principal)
+        filters = []
+        if status is not None:
+            filters.append(CaseRecord.status == status.value)
+        if is_express_lane is not None:
+            filters.append(CaseRecord.is_express_lane.is_(is_express_lane))
+        if awc_id:
+            filters.append(CaseRecord.awc_id == awc_id.strip())
+        if pseudonym_id:
+            filters.append(CaseRecord.pseudonym_id == pseudonym_id.strip())
+
+        total = int(
+            (await db.scalar(select(func.count(CaseRecord.case_id)).where(*filters)))
+            or 0
+        )
+        rows = (
+            await db.scalars(
+                select(CaseRecord)
+                .where(*filters)
+                .order_by(
+                    CaseRecord.is_express_lane.desc(),
+                    CaseRecord.sla_due_at.asc(),
+                    CaseRecord.created_at.desc(),
+                )
+                .limit(limit)
+                .offset(offset)
+            )
+        ).all()
+
+        pids = list({r.pseudonym_id for r in rows})
+        pii_map: dict[str, BeneficiaryPii] = {}
+        active_consent_pids: set[str] = set()
+
+        if pids and principal.role == Role.PHC_MO:
+            consented_rows = (
+                await db.execute(
+                    select(BeneficiaryPii, ConsentGrant.pseudonym_id)
+                    .join(
+                        ConsentGrant,
+                        ConsentGrant.pseudonym_id == BeneficiaryPii.pseudonym_id,
+                    )
+                    .where(
+                        BeneficiaryPii.pseudonym_id.in_(pids),
+                        ConsentGrant.status == "ACTIVE",
+                        ConsentGrant.phc_referral_sharing.is_(True),
+                    )
+                )
+            ).all()
+            for pii_row, pid in consented_rows:
+                active_consent_pids.add(pid)
+                pii_map[pid] = pii_row
+        elif pids and principal.role in {Role.AWW, Role.ASHA, Role.SUPERVISOR}:
+            pii_rows = (
+                await db.scalars(
+                    select(BeneficiaryPii).where(BeneficiaryPii.pseudonym_id.in_(pids))
+                )
+            ).all()
+            pii_map = {row.pseudonym_id: row for row in pii_rows}
+
+        items: list[
+            CaseNamedListItem | CasePseudonymisedListItem | CasePhcConsentedListItem
+        ] = []
+        for case in rows:
+            if principal.role == Role.CDPO:
+                items.append(
+                    CasePseudonymisedListItem(
+                        case_id=case.case_id,
+                        pseudonym_id=case.pseudonym_id,
+                        awc_id=case.awc_id,
+                        village_lgd_code=case.village_lgd_code,
+                        sector_id=case.sector_id,
+                        block_id=case.block_id,
+                        phc_id=case.phc_id,
+                        status=case.status,
+                        tier1_primary_flag=case.tier1_primary_flag,
+                        care_level=case.care_level,
+                        is_express_lane=case.is_express_lane,
+                        is_overflow_queue=case.is_overflow_queue,
+                        owner_user_id=case.owner_user_id,
+                        owner_role=case.owner_role,
+                        sla_due_at=case.sla_due_at,
+                        escalation_level=case.escalation_level,
+                        acknowledged_at=case.acknowledged_at,
+                        created_at=case.created_at,
+                    )
+                )
+            elif principal.role == Role.PHC_MO:
+                consented = case.pseudonym_id in active_consent_pids
+                pii_row = pii_map.get(case.pseudonym_id) if consented else None
+                items.append(
+                    CasePhcConsentedListItem(
+                        case_id=case.case_id,
+                        pseudonym_id=case.pseudonym_id,
+                        awc_id=case.awc_id,
+                        phc_id=case.phc_id,
+                        consent_active=consented,
+                        status=case.status if consented else "REDACTED",
+                        tier1_primary_flag=case.tier1_primary_flag if consented else "REDACTED",
+                        care_level=case.care_level if consented else "REDACTED",
+                        is_express_lane=case.is_express_lane,
+                        is_overflow_queue=case.is_overflow_queue,
+                        owner_role=case.owner_role,
+                        sla_due_at=case.sla_due_at,
+                        escalation_level=case.escalation_level,
+                        acknowledged_at=case.acknowledged_at,
+                        created_at=case.created_at,
+                        child_name=decrypt_pii(pii_row.child_name_enc) if pii_row else None,
+                        mother_name=decrypt_pii(pii_row.mother_name_enc) if pii_row else None,
+                    )
+                )
+            else:
+                pii_row = pii_map.get(case.pseudonym_id)
+                items.append(
+                    CaseNamedListItem(
+                        case_id=case.case_id,
+                        pseudonym_id=case.pseudonym_id,
+                        awc_id=case.awc_id,
+                        village_lgd_code=case.village_lgd_code,
+                        sector_id=case.sector_id,
+                        block_id=case.block_id,
+                        phc_id=case.phc_id,
+                        status=case.status,
+                        tier1_primary_flag=case.tier1_primary_flag,
+                        care_level=case.care_level,
+                        is_express_lane=case.is_express_lane,
+                        is_overflow_queue=case.is_overflow_queue,
+                        owner_user_id=case.owner_user_id,
+                        owner_role=case.owner_role,
+                        sla_due_at=case.sla_due_at,
+                        escalation_level=case.escalation_level,
+                        acknowledged_at=case.acknowledged_at,
+                        created_at=case.created_at,
+                        child_name=decrypt_pii(pii_row.child_name_enc) if pii_row else None,
+                        mother_name=decrypt_pii(pii_row.mother_name_enc) if pii_row else None,
+                    )
+                )
+
+        return CaseListResponse(items=items, total=total, limit=limit, offset=offset)
 
     async def transition_case(
         self,

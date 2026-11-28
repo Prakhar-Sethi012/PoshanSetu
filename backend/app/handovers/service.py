@@ -30,6 +30,7 @@ from app.handovers.schemas import (
     HandoverInitiateRequest,
     HandoverInitiateResponse,
     HandoverKpiResponse,
+    HandoverListResponse,
     HandoverOfflineConfirmRequest,
     HandoverOtpConfirmRequest,
     QrBatchSignRequest,
@@ -675,3 +676,48 @@ class HandoverService:
         )
         await db.commit()
         return _to_event_response(event)
+
+    async def list_handovers(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        *,
+        status: HandoverStatus | None = None,
+        pseudonym_id: str | None = None,
+        awc_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> HandoverListResponse:
+        await apply_rls_context(db, principal)
+        filters = []
+        if status is not None:
+            filters.append(HandoverEvent.status == status.value)
+        if pseudonym_id:
+            filters.append(HandoverEvent.pseudonym_id == pseudonym_id.strip())
+        if awc_id:
+            filters.append(HandoverEvent.awc_id == awc_id.strip())
+
+        total = int(
+            (
+                await db.scalar(
+                    select(func.count(HandoverEvent.handover_id)).where(*filters)
+                )
+            )
+            or 0
+        )
+        rows = (
+            await db.scalars(
+                select(HandoverEvent)
+                .where(*filters)
+                .order_by(HandoverEvent.initiated_at.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+        ).all()
+
+        return HandoverListResponse(
+            items=[_to_event_response(row) for row in rows],
+            total=total,
+            limit=limit,
+            offset=offset,
+        )

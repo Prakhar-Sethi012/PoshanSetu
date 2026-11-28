@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.handovers.qr import verify_qr_payload
@@ -11,6 +11,7 @@ from app.handovers.schemas import (
     HandoverInitiateRequest,
     HandoverInitiateResponse,
     HandoverKpiResponse,
+    HandoverListResponse,
     HandoverOfflineConfirmRequest,
     HandoverOtpConfirmRequest,
     QrBatchSignRequest,
@@ -23,7 +24,7 @@ from app.handovers.schemas import (
 from app.handovers.service import HandoverService
 from app.shared.auth_stub import Principal, require_role
 from app.shared.db import get_db
-from app.shared.enums import Role
+from app.shared.enums import HandoverStatus, Role
 
 router = APIRouter(tags=["handovers"])
 ack_router = APIRouter(tags=["ack"])
@@ -35,6 +36,29 @@ _handover_service = HandoverService()
 @router.get("/status")
 async def handovers_status() -> dict[str, str]:
     return {"module": "handovers", "status": "ready"}
+
+
+@router.get("", response_model=HandoverListResponse)
+async def list_handovers(
+    status: HandoverStatus | None = Query(default=None),
+    pseudonym_id: str | None = Query(default=None),
+    awc_id: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    principal: Principal = Depends(
+        require_role(Role.AWW, Role.ASHA, Role.SUPERVISOR, Role.CDPO)
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> HandoverListResponse:
+    return await _handover_service.list_handovers(
+        db,
+        principal,
+        status=status,
+        pseudonym_id=pseudonym_id,
+        awc_id=awc_id,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.post("/initiate", response_model=HandoverInitiateResponse)
