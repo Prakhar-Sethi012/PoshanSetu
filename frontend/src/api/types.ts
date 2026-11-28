@@ -93,7 +93,9 @@ export type CareLevel =
   | "PW_ROUTINE_JOINT"
   | "PW_EXPRESS_PHC";
 
-export type LocaleCode = "en" | "mr" | "hi";
+export type LocaleCode = "en" | "mr" | "hi" | "gon";
+
+export type SuppressedCount = number | "<5";
 
 export interface Principal {
   user_id: string;
@@ -104,7 +106,23 @@ export interface Principal {
   block_id: string | null;
   phc_id: string | null;
   district_id: string | null;
-  preferred_locale?: LocaleCode;
+  preferred_locale?: string;
+}
+
+export interface OfflineVerifierPayload {
+  mpin_salt: string;
+  verifier_hash: string;
+  algorithm: "PBKDF2-HMAC-SHA256";
+  iterations: number;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: "bearer";
+  expires_in: number;
+  refresh_token: string;
+  principal: Principal;
+  offline_verifier: OfflineVerifierPayload | null;
 }
 
 export interface MlRiskBadge {
@@ -113,68 +131,175 @@ export interface MlRiskBadge {
   referral_dropout_prob: number;
   shap_reasons: string[];
   model_version: string;
-  mode: "shadow_only" | "active_ranker";
+  mode: "shadow_only" | "active" | "off";
   scored_at: string;
 }
 
-export interface WorklistItem {
+export interface MlRankResult {
+  pseudonym_id: string;
+  priority_rank_score: number | null;
+  referral_dropout_prob: number | null;
+  shap_reasons: string[];
+  model_version: string;
+  mode: "shadow_only" | "active" | "off" | string;
+}
+
+export interface CaseWorklistItem {
   case_id: string;
   pseudonym_id: string;
   awc_id: string;
-  village_lgd_code: string;
-  sector_id: string;
-  block_id: string;
-  status: CaseStatus;
-  tier1_primary_flag: ClinicalFlag;
-  care_level: CareLevel;
+  village_lgd_code?: string;
+  sector_id?: string;
+  block_id?: string;
+  phc_id: string | null;
+  consent_active?: boolean;
+  status: CaseStatus | "REDACTED";
+  tier1_primary_flag: ClinicalFlag | "REDACTED";
+  care_level: CareLevel | "REDACTED";
   is_express_lane: boolean;
   is_overflow_queue: boolean;
-  owner_user_id: string;
-  owner_role: Role;
-  sla_due_at: string;
+  owner_user_id?: string | null;
+  owner_role: Role | null;
+  sla_due_at: string | null;
   escalation_level: number;
-  quality_status: QualityStatus;
-  biv_root_cause: BivRootCause | null;
-  ml_badge: MlRiskBadge | null;
+  acknowledged_at: string | null;
+  created_at: string;
+  child_name?: string | null;
+  mother_name?: string | null;
+}
+
+export type WorklistItem = CaseWorklistItem;
+
+export interface CaseListResponse {
+  items: CaseWorklistItem[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 export interface CaseDetail {
   case_id: string;
   pseudonym_id: string;
   awc_id: string;
-  village_lgd_code: string;
-  sector_id: string;
-  block_id: string;
+  village_lgd_code?: string;
+  sector_id?: string;
+  block_id?: string;
   phc_id: string | null;
-  status: CaseStatus;
-  tier1_primary_flag: ClinicalFlag;
-  tier1_flags: ClinicalFlag[];
-  care_level: CareLevel;
-  danger_signs: string[];
-  oedema_grade: string | null;
-  appetite_test_passed: boolean | null;
+  consent_active?: boolean;
+  status: CaseStatus | "REDACTED";
+  tier1_primary_flag: ClinicalFlag | "REDACTED";
+  care_level: CareLevel | "REDACTED";
   is_express_lane: boolean;
   is_overflow_queue: boolean;
-  owner_user_id: string;
-  owner_role: Role;
+  owner_user_id?: string | null;
+  owner_role?: Role | null;
+  sla_due_at: string | null;
+  escalation_level: number;
+  acknowledged_at: string | null;
+  child_name?: string | null;
+  mother_name?: string | null;
+  admission_weight_kg?: number | null;
+  discharge_weight_kg?: number | null;
+  target_weight_kg?: number | null;
+  closure_outcome?: ClosureOutcome | null;
+  closed_at?: string | null;
+  idempotent_replay: boolean;
+}
+
+export interface PhcInboxItem {
+  case_id: string;
+  pseudonym_id: string;
+  awc_id: string;
+  phc_id: string | null;
+  status: CaseStatus | "REDACTED";
+  tier1_primary_flag: ClinicalFlag | "REDACTED";
+  care_level: CareLevel | "REDACTED";
+  is_express_lane: boolean;
+  is_overflow_queue: boolean;
   sla_due_at: string;
   escalation_level: number;
   acknowledged_at: string | null;
-  referral_qr_sig8: string | null;
-  arrival_verified_at: string | null;
-  buddy_mother_ref: string | null;
+  consent_active: boolean | null;
+  child_name: string | null;
+  mother_name: string | null;
+}
+
+export interface PhcInboxResponse {
+  express_lane: PhcInboxItem[];
+  same_day_overflow: PhcInboxItem[];
+  routine_referrals: PhcInboxItem[];
+  shadow_alerts_count: number;
+  daily_cap_used: number;
+  daily_cap_limit: number;
+  batch_triage_active: boolean;
+}
+
+export interface BlockTriageStateResponse {
+  block_id: string;
+  shadow_mode_until: string | null;
+  batch_triage_active: boolean;
+  batch_triage_expires_at: string | null;
+  toggled_by: string | null;
+  updated_at: string;
+}
+
+export interface CaseReferralQrResponse {
+  case_id: string;
+  pseudonym_id: string;
+  status: string;
+  qr_sig8: string;
+  qr_payload: string;
+}
+
+export interface CaseVerifyArrivalResponse {
+  case_id: string;
+  pseudonym_id: string;
+  status: string;
+  referral_qr_sig8: string;
+  arrival_verified_at: string;
+  arrival_latency_hours: number;
+  idempotent_replay: boolean;
+}
+
+export interface PostDischargeTaskItem {
+  task_id: string;
+  case_id: string;
+  pseudonym_id: string;
+  awc_id: string;
+  day_offset: number;
+  due_at: string;
+  status: string;
+  completed_measurement_id: string | null;
+  escalated_at: string | null;
+}
+
+export interface PostDischargeMeasurementItem {
+  measurement_id: string;
+  measurement_date: string;
+  weight_kg: number;
+  whz: number | null;
+  oedema_grade: string;
+  quality_status: QualityStatus | string;
+  source: MeasurementSource | string;
+}
+
+export interface PostDischargeTimelineResponse {
+  case_id: string;
+  pseudonym_id: string;
+  status: string;
   admission_weight_kg: number | null;
   discharge_weight_kg: number | null;
   target_weight_kg: number | null;
-  closure_outcome: ClosureOutcome | null;
-  closure_proof_json: Record<string, unknown> | null;
-  whz: number | null;
-  waz: number | null;
-  haz: number | null;
-  baz: number | null;
-  ml_badge: MlRiskBadge | null;
-  created_at: string;
-  closed_at: string | null;
+  tasks: PostDischargeTaskItem[];
+  measurements: PostDischargeMeasurementItem[];
+}
+
+export interface PostDischargeFollowupResponse {
+  task: PostDischargeTaskItem;
+  case_status: string;
+  tier1_primary_flag: string;
+  relapse_detected: boolean;
+  routed_to_express_lane: boolean;
 }
 
 export interface EvaluatedMeasurement {
@@ -204,18 +329,18 @@ export interface EvaluatedMeasurement {
   shap_reasons: string[];
 }
 
-export interface MeasurementRecord {
+export interface MeasurementHistoryItem {
   measurement_id: string;
   pseudonym_id: string;
   awc_id: string;
   measurement_date: string;
   poshan_sync_timestamp: string | null;
   ingested_at: string;
-  weight_kg: number;
+  weight_kg: number | null;
   height_cm: number | null;
-  posture: "RECUMBENT" | "STANDING" | null;
+  posture: "RECUMBENT" | "STANDING" | string | null;
   muac_cm: number | null;
-  oedema_grade: string;
+  oedema_grade: string | null;
   feeding_difficulty_flag: boolean;
   whz: number | null;
   waz: number | null;
@@ -224,23 +349,34 @@ export interface MeasurementRecord {
   quality_status: QualityStatus;
   source: MeasurementSource;
   client_event_id?: string | null;
+  consent_active?: boolean | null;
+}
+
+export type MeasurementRecord = MeasurementHistoryItem;
+
+export interface MeasurementListResponse {
+  items: MeasurementHistoryItem[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 export interface IngestionReceipt {
   batch_id: string;
-  source_type: string;
-  uploaded_by: string;
+  source_type: "POSHAN_CSV" | "RCH_CSV" | "RCH_FHIR" | "REGISTER_BULK";
   total_rows: number;
   new_rows: number;
   skipped_duplicates: number;
   routed_quality_guardian: number;
+  routed_clinical_valid: number;
+  routed_express_lane: number;
   routed_splink: number;
-  row_errors: Array<{ row_number: number; error_code: string; message: string }>;
+  row_errors: Array<{ row_index: number; error: string }>;
+  evaluations: EvaluatedMeasurement[];
   created_at: string;
 }
 
 export interface QualityScoreRow {
-  score_id: string;
   awc_id: string;
   sector_id: string;
   computed_date: string;
@@ -249,6 +385,10 @@ export interface QualityScoreRow {
   digit_heaping_alert: boolean;
   scale_drift_alert: boolean;
   mean_whz_shift: number | null;
+  trailing_90d_count: number;
+  trailing_30d_count: number;
+  valid_rate_pct: number;
+  copy_paste_rate_pct: number;
 }
 
 export interface HandoverEvent {
@@ -267,15 +407,139 @@ export interface HandoverEvent {
   verified_by_user_id: string | null;
 }
 
+export interface HandoverInitiateResponse extends HandoverEvent {
+  debug_otp: string | null;
+  debug_ack_token: string | null;
+}
+
+export interface HandoverKpiResponse {
+  verified_deliveries: number;
+  pending_ack: number;
+  disputed: number;
+  expired_unconfirmed: number;
+  total_handovers: number;
+}
+
+export interface HandoverListResponse {
+  items: HandoverEvent[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface HandoverAckViewResponse {
+  handover_id: string;
+  awc_id: string;
+  batch_id: string;
+  item_type: string;
+  status: HandoverStatus | string;
+  initiated_at: string;
+  can_respond: boolean;
+}
+
+export interface HandoverAckSubmitResponse {
+  handover_id: string;
+  status: HandoverStatus | string;
+  verification_path: string;
+  verified_at: string;
+}
+
+export interface QrBatchSignResponse {
+  batch_id: string;
+  awc_id: string;
+  item_type: string;
+  exp_yymm: string;
+  qr_sig8: string;
+  qr_payload: string;
+  issued_by: string;
+  created_at: string;
+}
+
+export interface QrChildCardSignResponse {
+  pseudonym_id: string;
+  awc_id: string;
+  qr_sig8: string;
+  qr_payload: string;
+}
+
+export type QrSignResponse = QrBatchSignResponse | QrChildCardSignResponse;
+
+export interface QrVerifyResponse {
+  valid: boolean;
+  qr_type: QrPayloadType | string;
+  sig8: string;
+  pseudonym_id: string | null;
+  awc_id: string | null;
+  batch_id: string | null;
+  item_type: string | null;
+  exp_yymm: string | null;
+  case_id: string | null;
+}
+
 export interface SplinkCandidate {
   review_id: string;
   left_pseudonym_id: string;
   right_pseudonym_id: string;
   match_probability: number;
-  comparison_payload_json: Record<string, unknown>;
+  comparison_scores: Record<string, unknown>;
   status: "PENDING" | "CONFIRMED_MERGE" | "KEPT_SEPARATE";
   resolved_by: string | null;
   resolved_at: string | null;
+  left_child_name?: string | null;
+  left_mother_name?: string | null;
+  left_dob?: string | null;
+  right_child_name?: string | null;
+  right_mother_name?: string | null;
+  right_dob?: string | null;
+}
+
+export interface SplinkQueueResponse {
+  items: SplinkCandidate[];
+  total: number;
+}
+
+export interface SplinkRunResponse {
+  records_evaluated: number;
+  auto_merged_count: number;
+  queued_for_review_count: number;
+  mother_child_links_created: number;
+  auto_merged: Array<{
+    canonical_pseudonym_id: string;
+    merged_pseudonym_id: string;
+    match_probability: number;
+  }>;
+  queued_reviews: Array<{
+    review_id: string;
+    left_pseudonym_id: string;
+    right_pseudonym_id: string;
+    match_probability: number;
+    status: string;
+  }>;
+  mother_child_links: Array<{
+    link_id: string;
+    mother_pseudonym_id: string;
+    child_pseudonym_id: string;
+    link_method: string;
+    match_probability: number | null;
+  }>;
+}
+
+export interface SplinkResolveResponse {
+  review_id: string;
+  left_pseudonym_id: string;
+  right_pseudonym_id: string;
+  status: string;
+  merged_into_pseudonym_id: string | null;
+  canonical_pseudonym_id: string | null;
+  resolved_by: string;
+  resolved_at: string;
+}
+
+export interface InitiateOtpResponse {
+  pseudonym_id: string;
+  expires_in_seconds: number;
+  notif_id: string;
+  debug_otp: string | null;
 }
 
 export interface ConsentGrantsPayload {
@@ -284,13 +548,21 @@ export interface ConsentGrantsPayload {
   phc_referral_sharing: boolean;
   abdm_record_sync: boolean;
   sms_notifications: boolean;
-  channel: "MOTHER_OTP" | "AWW_WITNESSED_OFFLINE";
+  channel: string;
   notice_version: string;
-  locale: LocaleCode;
+  locale: LocaleCode | string;
   status: "ACTIVE" | "REVOKED" | "EXPIRED";
   granted_at: string;
   retention_expires_at: string;
   revoked_at: string | null;
+  witness_name?: string | null;
+  aww_user_id?: string | null;
+}
+
+export interface ConsentHistoryResponse {
+  pseudonym_id: string;
+  active_consent: ConsentGrantsPayload | null;
+  history: ConsentGrantsPayload[];
 }
 
 export interface FhirBundle {
@@ -305,41 +577,166 @@ export interface FhirBundle {
 }
 
 export interface AuditVerifyResult {
-  valid: boolean;
-  checked_rows: number;
-  latest_seq_id: number;
-  head_row_hash: string;
-  broken_at_seq_id: number | null;
-  verified_at: string;
+  verified: boolean;
+  records_checked: number;
+  latest_seq_id: number | null;
+  head_hash: string | null;
+  tampered_at_seq: number | null;
+  expected_hash: string | null;
+  actual_hash: string | null;
 }
 
-export interface SupplyForecastRow {
-  awc_id: string;
+export interface DistrictSummaryKPI {
+  computed_at: string;
+  district_id: string;
+  total_children: number;
+  total_measurements: number;
+  valid_measurements: number;
+  biv_flagged_count: number;
+  sam_count: number;
+  mam_count: number;
+  wasting_pct: number;
+  severe_wasting_pct: number;
+  express_lane_count: number;
+  lbw_watchlist_count: number;
+  pw_severe_anaemia_count: number;
+  mean_awc_quality_score: number;
+  scale_drift_alerts: number;
+  digit_heaping_alerts: number;
+}
+
+export interface BlockSupplyForecast {
   block_id: string;
-  item_type: string;
-  active_beneficiary_count: number;
-  projected_30d_units: number;
-  current_stock_units: number;
-  reorder_alert: boolean;
-  expiring_batch_id: string | null;
+  block_name: string;
+  uncomplicated_sam_count: number;
+  complicated_sam_count: number;
+  anaemic_pw_count: number;
+  rutf_sachets_30d: number;
+  f75_f100_packets_30d: number;
+  ifa_tablets_30d: number;
+  current_rutf_stock: number;
+  current_ifa_stock: number;
+  rutf_days_of_stock: number;
+  ifa_days_of_stock: number;
+  rutf_stockout_alert: boolean;
+  ifa_stockout_alert: boolean;
 }
 
-export interface BhashiniTranscriptResult {
-  transcript_id: string;
-  locale: LocaleCode;
-  raw_transcript: string;
-  translated_en: string | null;
-  extracted_fields: Record<string, string | number | boolean | null>;
-  confidence: number;
-  mock_mode: boolean;
+export interface SuppressedSupplyForecastRow
+  extends Omit<
+    BlockSupplyForecast,
+    "uncomplicated_sam_count" | "complicated_sam_count" | "anaemic_pw_count"
+  > {
+  uncomplicated_sam_count: SuppressedCount;
+  complicated_sam_count: SuppressedCount;
+  anaemic_pw_count: SuppressedCount;
 }
+
+export type SupplyForecastRow = SuppressedSupplyForecastRow;
+
+export interface NdgfpMetadata {
+  policy_framework: string;
+  dataset_version: string;
+  lgd_scope: string;
+  suppression_rule: string;
+  avg_awc_quality_score: number | null;
+  generated_at_utc: string;
+  pii_contained: boolean;
+}
+
+export interface NdgfpExportRow {
+  block_id: string;
+  sector_id: string;
+  village_lgd_code: string;
+  total_beneficiaries: SuppressedCount;
+  active_cases: SuppressedCount;
+  express_lane_cases: SuppressedCount;
+  sam_cases: SuppressedCount;
+  mam_cases: SuppressedCount;
+  recovered_cases: SuppressedCount;
+  avg_awc_quality_score: number | null;
+}
+
+export interface NdgfpExportResponse {
+  metadata: NdgfpMetadata;
+  rows: NdgfpExportRow[];
+}
+
+export interface VoiceTriageResponse {
+  pseudonym_id: string;
+  language: LocaleCode;
+  mode: "bhashini_live" | "offline_fallback";
+  normalized_english_text: string;
+  extracted_measurements: Record<string, unknown>;
+  extracted_danger_signs: string[];
+  spoken_guidance_text: string;
+  audio_base64: string | null;
+}
+
+export type BhashiniTranscriptResult = VoiceTriageResponse;
 
 export interface SyncOutboxItem {
   client_event_id: string;
-  user_id: string;
-  event_type: string;
-  payload: Record<string, unknown>;
+  event_type:
+    | "CONSENT_OFFLINE_WITNESS"
+    | "HANDOVER_OFFLINE_CONFIRM"
+    | "MEASUREMENT_REMEASURE"
+    | "CASE_CLOSURE_PROOF";
   captured_at_device_utc: string;
-  sync_status: "QUEUED" | "APPLIED" | "CONFLICT";
-  error_message: string | null;
+  payload: Record<string, unknown>;
+}
+
+export interface OutboxEventResult {
+  client_event_id: string;
+  status: "APPLIED" | "DUPLICATE_SKIPPED" | "CONFLICT";
+  detail: string;
+}
+
+export interface OutboxBatchResponse {
+  results: OutboxEventResult[];
+}
+
+export interface DemoSwitchRoleResponse {
+  access_token: string;
+  token_type: "bearer";
+  principal: Principal;
+  now_utc: string;
+}
+
+export interface DemoTimeWarpResponse {
+  previous_now_utc: string;
+  new_now_utc: string;
+  offset_seconds: number;
+  triggered_escalations: Array<Record<string, unknown>>;
+  overdue_post_discharge_tasks: Array<Record<string, unknown>>;
+  expired_handovers: number;
+  flagged_awws: Array<Record<string, unknown>>;
+}
+
+export interface DemoResetResponse {
+  status: string;
+  now_utc: string;
+  offset_seconds: number;
+  seed_hook_invoked: boolean;
+}
+
+export interface MockSmsOutboxMessage {
+  notif_id: string;
+  recipient_user_id: string | null;
+  beneficiary_pseudonym_id: string | null;
+  channel: string;
+  template_key: string;
+  locale: string;
+  urgency: UrgencyTier | string;
+  rendered_body: string;
+  masked_body?: string;
+  otp_code?: string | null;
+  delivery_status: string;
+  created_at: string | null;
+}
+
+export interface MockSmsOutboxResponse {
+  module: string;
+  status: string;
+  messages: MockSmsOutboxMessage[];
 }
