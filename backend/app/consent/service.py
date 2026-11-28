@@ -1,14 +1,18 @@
 from datetime import timedelta
 import hashlib
-import hmac
-import os
 import secrets
 from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.consent.otp_store import OTP_TTL_SECONDS, OtpStore
+from app.consent.otp_store import (
+    MAX_OTP_ATTEMPTS,
+    OTP_TTL_SECONDS,
+    OtpStore,
+    hash_consent_otp,
+    verify_consent_otp_hash,
+)
 from app.consent.schemas import (
     ConsentGrantResponse,
     ConsentHistoryResponse,
@@ -17,6 +21,7 @@ from app.consent.schemas import (
     OfflineWitnessConsentRequest,
     VerifyOtpRequest,
 )
+from app.core.config import get_settings
 from app.identity.crypto import decrypt_pii
 from app.identity.models import Beneficiary, ConsentGrant, GuardianContact
 from app.notifications.dispatcher import LiveNotificationDispatcher
@@ -81,7 +86,7 @@ class ConsentService:
             hashlib.sha256(phone.strip().encode("utf-8")).hexdigest() if phone else None
         )
         otp = f"{secrets.randbelow(1_000_000):06d}"
-        otp_hash = hashlib.sha256(otp.encode("utf-8")).hexdigest()
+        otp_hash = hash_consent_otp(req.pseudonym_id, otp)
 
         await self._otp_store.set_pending_otp(
             req.pseudonym_id,
@@ -120,10 +125,8 @@ class ConsentService:
         )
         await db.commit()
 
-        show_debug = (
-            os.getenv("ENV", "demo").lower() == "demo"
-            and os.getenv("MOCK_SMS", "true").lower() == "true"
-        )
+        settings = get_settings()
+        show_debug = settings.env == "demo" and settings.mock_sms
         return InitiateOtpResponse(
             pseudonym_id=req.pseudonym_id,
             expires_in_seconds=OTP_TTL_SECONDS,
@@ -148,8 +151,14 @@ class ConsentService:
         if pending is None:
             raise HTTPException(status_code=400, detail="OTP expired or not initiated")
 
-        candidate_hash = hashlib.sha256(req.otp.encode("utf-8")).hexdigest()
-        if not hmac.compare_digest(candidate_hash, str(pending["otp_hash"])):
+        if not verify_consent_otp_hash(req.pseudonym_id, req.otp, str(pending["otp_hash"])):
+            attempts = await self._otp_store.record_failed_attempt(req.pseudonym_id)
+            if attempts >= MAX_OTP_ATTEMPTS:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many failed OTP attempts; OTP invalidated",
+                    headers={"Retry-After": str(OTP_TTL_SECONDS)},
+                )
             raise HTTPException(status_code=400, detail="Invalid OTP")
 
         await self._otp_store.delete_pending_otp(req.pseudonym_id)
@@ -171,7 +180,7 @@ class ConsentService:
             abdm_record_sync=bool(pending["abdm_record_sync"]),
             sms_notifications=bool(pending["sms_notifications"]),
             channel="MOTHER_OTP",
-            otp_hash=str(pending["otp_hash"]),
+            otp_hash=None,
             verified_phone_token=pending.get("verified_phone_token"),
             notice_version=str(pending["notice_version"]),
             locale=str(pending["locale"]),

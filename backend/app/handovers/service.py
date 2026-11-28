@@ -1,5 +1,4 @@
 import hashlib
-import os
 import secrets
 from datetime import timedelta
 from uuid import uuid4
@@ -8,8 +7,11 @@ from fastapi import HTTPException
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.handovers.models import HandoverEvent, QrBatch
 from app.handovers.otp_store import (
+    HANDOVER_OTP_TTL_SECONDS,
+    MAX_HANDOVER_OTP_ATTEMPTS,
     HandoverOtpStore,
     hash_handover_otp,
     verify_handover_otp_hash,
@@ -38,6 +40,7 @@ from app.handovers.schemas import (
     QrChildCardSignRequest,
     QrChildCardSignResponse,
 )
+from app.identity.lgd_registry import get_awc_hierarchy
 from app.identity.models import Beneficiary, GuardianContact
 from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared import clock
@@ -62,10 +65,8 @@ def _sha256_hex(raw: str) -> str:
 
 
 def _is_demo_mock_sms() -> bool:
-    return (
-        os.getenv("ENV", "demo").lower() == "demo"
-        and os.getenv("MOCK_SMS", "true").lower() == "true"
-    )
+    settings = get_settings()
+    return settings.env == "demo" and settings.mock_sms
 
 
 def _to_event_response(event: HandoverEvent) -> HandoverEventResponse:
@@ -109,6 +110,7 @@ class HandoverService:
         principal: Principal,
         req: QrBatchSignRequest,
     ) -> QrBatchSignResponse:
+        await apply_rls_context(db, principal)
         validate_yymm(req.exp_yymm)
         if is_yymm_expired(req.exp_yymm):
             raise HTTPException(
@@ -118,32 +120,48 @@ class HandoverService:
         awc_id = (req.awc_id or principal.awc_id or "").strip()
         if not awc_id:
             raise HTTPException(status_code=422, detail="awc_id is required to sign a batch QR")
-        if principal.role == Role.AWW and principal.awc_id and principal.awc_id != awc_id:
+
+        lgd = get_awc_hierarchy(awc_id)
+        if lgd is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unknown awc_id '{awc_id}': not found in canonical LGD registry",
+            )
+
+        if principal.role == Role.AWW and principal.awc_id != awc_id:
             raise HTTPException(status_code=403, detail="AWW cannot sign batches for another AWC")
+        if principal.role == Role.SUPERVISOR and principal.sector_id != lgd.sector_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Supervisor cannot sign batches outside assigned sector",
+            )
+        if principal.role == Role.CDPO and principal.block_id != lgd.block_id:
+            raise HTTPException(
+                status_code=403,
+                detail="CDPO cannot sign batches outside assigned block",
+            )
 
         batch_id = (req.batch_id or f"BTH-{uuid4().hex[:8].upper()}").strip()
-        qr_payload, sig8 = sign_thr_batch_qr(batch_id, req.item_type, req.exp_yymm)
-        now = clock.get_now()
-
         existing = await db.scalar(select(QrBatch).where(QrBatch.batch_id == batch_id))
         if existing is not None:
-            existing.awc_id = awc_id
-            existing.item_type = req.item_type.strip()
-            existing.exp_yymm = req.exp_yymm.strip()
-            existing.qr_sig8 = sig8
-            existing.issued_by = principal.user_id
-        else:
-            db.add(
-                QrBatch(
-                    batch_id=batch_id,
-                    awc_id=awc_id,
-                    item_type=req.item_type.strip(),
-                    exp_yymm=req.exp_yymm.strip(),
-                    qr_sig8=sig8,
-                    issued_by=principal.user_id,
-                    created_at=now,
-                )
+            raise HTTPException(
+                status_code=409,
+                detail=f"Batch QR already exists for batch_id={batch_id}",
             )
+
+        qr_payload, sig8 = sign_thr_batch_qr(batch_id, req.item_type, req.exp_yymm)
+        now = clock.get_now()
+        db.add(
+            QrBatch(
+                batch_id=batch_id,
+                awc_id=awc_id,
+                item_type=req.item_type.strip(),
+                exp_yymm=req.exp_yymm.strip(),
+                qr_sig8=sig8,
+                issued_by=principal.user_id,
+                created_at=now,
+            )
+        )
         await log_audit_event(
             db,
             actor_id=principal.user_id,
@@ -385,6 +403,13 @@ class HandoverService:
         if otp_record is None:
             raise HTTPException(status_code=400, detail="Handover OTP missing or expired")
         if not verify_handover_otp_hash(handover_id, req.otp, otp_record["otp_hash"]):
+            attempts = await self._otp_store.record_failed_attempt(handover_id)
+            if attempts >= MAX_HANDOVER_OTP_ATTEMPTS:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many failed OTP attempts; handover OTP invalidated",
+                    headers={"Retry-After": str(HANDOVER_OTP_TTL_SECONDS)},
+                )
             raise HTTPException(status_code=400, detail="Invalid handover OTP")
 
         now = clock.get_now()

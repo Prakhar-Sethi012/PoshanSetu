@@ -16,6 +16,7 @@ from app.auth.security import (
 from app.cases.tasks import run_sla_watchdog
 from app.cases.triage_controls import reset_local_mo_caps
 from app.consent import otp_store as consent_otp_store
+from app.core.rate_limit import reset_rate_limits
 from app.demo.schemas import (
     DemoResetResponse,
     DemoSwitchRoleRequest,
@@ -192,6 +193,7 @@ class DemoService:
         clock.reset_time_offset()
         reset_mo_cap_store()
         _clear_otp_stores()
+        reset_rate_limits()
 
         seed_hook_invoked = False
         try:

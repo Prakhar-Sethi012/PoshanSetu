@@ -174,7 +174,7 @@ def test_quality_router_who_lms_bundle_endpoint() -> None:
     bundle = get_compressed_lms_bundle()
     assert len(bundle["tables"]) == 10
 
-    route_paths = {getattr(r, "path", None) for r in app.routes}
+    route_paths = set(app.openapi()["paths"].keys())
     assert "/api/v1/quality/status" in route_paths
     assert "/api/v1/quality/who-lms-bundle" in route_paths
 

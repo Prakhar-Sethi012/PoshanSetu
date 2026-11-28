@@ -2,11 +2,11 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import hmac
-import os
 import re
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.shared import clock
 from app.shared.audit_stub import log_audit_event
 from app.shared.enums import QrPayloadType
@@ -28,7 +28,7 @@ class VerifiedQrPayload:
 
 
 def _get_qr_secret() -> bytes:
-    return os.getenv("QR_HMAC_SECRET", "dev-qr-hmac-secret-key").encode("utf-8")
+    return get_settings().qr_hmac_secret.encode("utf-8")
 
 
 def _validate_token_part(value: str, field_name: str) -> str:

@@ -1,16 +1,23 @@
 import base64
 import hashlib
 import hmac
-import os
+from app.core.config import get_settings
 import re
 from cryptography.fernet import Fernet
 
 
 def _get_fernet() -> Fernet:
-    raw_key = os.getenv("PII_ENCRYPTION_KEY", "dev-32-byte-fernet-key-placeholder").strip()
+    settings = get_settings()
+    raw_key = settings.pii_encryption_key.strip()
+    if not raw_key:
+        if settings.env in {"production", "staging"}:
+            raise RuntimeError("PII_ENCRYPTION_KEY is required in staging/production")
+        raw_key = "dev-32-byte-fernet-key-placeholder"
     try:
         return Fernet(raw_key.encode("utf-8"))
-    except Exception:
+    except Exception as exc:
+        if settings.env in {"production", "staging"}:
+            raise RuntimeError("Invalid PII_ENCRYPTION_KEY in staging/production") from exc
         derived = base64.urlsafe_b64encode(hashlib.sha256(raw_key.encode("utf-8")).digest())
         return Fernet(derived)
 
@@ -34,7 +41,7 @@ def decrypt_pii(ciphertext: str | bytes | memoryview) -> str:
 def hmac_abha(abha_raw: str) -> str:
     """Salted HMAC-SHA256 over normalized ABHA digits."""
     normalized = re.sub(r"[\s-]+", "", abha_raw.strip())
-    salt = os.getenv("ABHA_HMAC_SALT", "dev-abha-hmac-salt").encode("utf-8")
+    salt = get_settings().abha_hmac_salt.encode("utf-8")
     return hmac.new(salt, normalized.encode("utf-8"), hashlib.sha256).hexdigest()
 
 

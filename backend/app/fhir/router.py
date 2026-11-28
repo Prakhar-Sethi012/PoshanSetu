@@ -16,7 +16,7 @@ _fhir_service = FhirService()
 _rch_parser = FhirRchParser()
 
 
-@router.get("/status")
+@router.get("/status", dependencies=[Depends(require_role())])
 async def fhir_status() -> dict[str, str]:
     return {"module": "fhir", "status": "ready"}
 

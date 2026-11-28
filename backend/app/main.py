@@ -1,17 +1,7 @@
-import os
-from pathlib import Path
-from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.routing import APIRoute, _EffectiveRouteContext, _IncludedRouter
-from starlette.routing import BaseRoute
 
-_ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
-if _ROOT_ENV.exists():
-    load_dotenv(_ROOT_ENV, override=False)
-else:
-    load_dotenv(override=False)
-
+from app.core.config import get_settings, require_demo_mode, validate_runtime_security
 from app.shared.clock import get_now
 from app.auth.router import router as auth_router, sync_router
 from app.identity.router import router as identity_router, splink_router
@@ -31,19 +21,29 @@ from app.analytics.router import router as analytics_router
 
 
 def create_app() -> FastAPI:
-    """FastAPI application factory enforcing strict ENV=demo guard for demo routes."""
+    """FastAPI application factory enforcing fail-closed runtime config, CORS, and ENV=demo guard."""
+    settings = validate_runtime_security()
+
     application = FastAPI(
         title="PoshanSetu API",
         version="0.1.0",
         description="Maternal & Early Childhood Nutrition Data Governance & Decision-Support Platform",
     )
 
+    allowed_origins = settings.cors_origin_list
+    if not allowed_origins or "*" in allowed_origins:
+        allowed_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    allowed_headers = ["Authorization", "Content-Type", "X-Requested-With", "Accept", "Origin"]
+    if settings.env in {"development", "demo"} and settings.auth_stub_mode:
+        allowed_headers.extend(["X-Dev-Role", "X-Dev-Scope-Id"])
+
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=allowed_origins,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=allowed_headers,
     )
 
     @application.get("/health")
@@ -51,7 +51,7 @@ def create_app() -> FastAPI:
         return {
             "status": "ok",
             "now_utc": get_now().isoformat(),
-            "env": os.getenv("ENV", "demo"),
+            "env": get_settings().env,
         }
 
     # Dev A routers
@@ -81,73 +81,19 @@ def create_app() -> FastAPI:
     application.include_router(analytics_router, prefix="/api/v1/analytics")
 
     # Hard production guard: never mount /api/v1/demo* outside ENV=demo
-    if os.getenv("ENV", "demo").lower() == "demo":
-        application.include_router(demo_router, prefix="/api/v1/demo")
-        application.include_router(demo_outbox_router, prefix="/api/v1/demo/mock-sms-outbox")
+    if settings.env == "demo":
+        application.include_router(
+            demo_router,
+            prefix="/api/v1/demo",
+            dependencies=[Depends(require_demo_mode)],
+        )
+        application.include_router(
+            demo_outbox_router,
+            prefix="/api/v1/demo/mock-sms-outbox",
+            dependencies=[Depends(require_demo_mode)],
+        )
 
-    _flatten_included_routers(application)
     return application
-
-
-def _unwrap_router_branch(branch: _IncludedRouter) -> list[BaseRoute]:
-    resolved: list[BaseRoute] = []
-    for cand in branch.effective_candidates():
-        if isinstance(cand, _IncludedRouter):
-            resolved.extend(_unwrap_router_branch(cand))
-        elif isinstance(cand, _EffectiveRouteContext):
-            if isinstance(cand.original_route, APIRoute):
-                resolved.append(
-                    APIRoute(
-                        path=cand.path,
-                        endpoint=cand.endpoint,
-                        response_model=cand.response_model,
-                        status_code=cand.status_code,
-                        tags=cand.tags,
-                        dependencies=cand.dependencies,
-                        summary=cand.summary,
-                        description=cand.description,
-                        response_description=cand.response_description,
-                        responses=cand.responses,
-                        deprecated=cand.deprecated,
-                        name=cand.name,
-                        methods=cand.methods,
-                        operation_id=cand.operation_id,
-                        response_model_include=cand.response_model_include,
-                        response_model_exclude=cand.response_model_exclude,
-                        response_model_by_alias=cand.response_model_by_alias,
-                        response_model_exclude_unset=cand.response_model_exclude_unset,
-                        response_model_exclude_defaults=cand.response_model_exclude_defaults,
-                        response_model_exclude_none=cand.response_model_exclude_none,
-                        include_in_schema=cand.include_in_schema,
-                        response_class=cand.response_class,
-                        dependency_overrides_provider=cand.dependency_overrides_provider,
-                        callbacks=cand.callbacks,
-                        openapi_extra=cand.openapi_extra,
-                        generate_unique_id_function=cand.generate_unique_id_function,
-                        strict_content_type=getattr(cand, "strict_content_type", cand.original_route.strict_content_type),
-                        max_body_size=getattr(cand, "max_body_size", None),
-                        form_limits=getattr(
-                            cand,
-                            "form_limits",
-                            getattr(cand.original_route, "form_limits", None),
-                        ),
-                    )
-                )
-            else:
-                resolved.append(cand.starlette_route)
-    return resolved
-
-
-def _flatten_included_routers(application: FastAPI) -> None:
-    """Flatten FastAPI 0.165+ lazy _IncludedRouter branches into concrete APIRoute entries."""
-    flat: list[BaseRoute] = []
-    for route in application.router.routes:
-        if isinstance(route, _IncludedRouter):
-            flat.extend(_unwrap_router_branch(route))
-        else:
-            flat.append(route)
-    application.router.routes = flat
-    application.router._mark_routes_changed()
 
 
 app = create_app()

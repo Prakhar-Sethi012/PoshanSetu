@@ -101,7 +101,7 @@ def test_notification_pii_firewall_and_multilingual_dispatch(
     assert "EXPRESS_SAM_REFERRAL" in templates
     assert set(templates["EXPRESS_SAM_REFERRAL"]) == {"en", "gon", "hi", "mr"}
 
-    route_paths = {getattr(r, "path", None) for r in app.routes}
+    route_paths = set(app.openapi()["paths"].keys())
     assert "/api/v1/voice/triage" in route_paths
     assert "/api/v1/webhooks/dispatch-safe" in route_paths
     assert "/api/v1/analytics/district-summary" in route_paths

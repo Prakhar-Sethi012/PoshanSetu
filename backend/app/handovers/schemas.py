@@ -78,7 +78,7 @@ class HandoverInitiateResponse(HandoverEventResponse):
 
 
 class HandoverOtpConfirmRequest(BaseModel):
-    otp: str = Field(min_length=4, max_length=6)
+    otp: str = Field(min_length=4, max_length=4, pattern=r"^\d{4}$")
 
 
 class HandoverOfflineConfirmRequest(BaseModel):

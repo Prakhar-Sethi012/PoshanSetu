@@ -18,7 +18,7 @@ splink_router = APIRouter(tags=["splink"])
 _splink_service = SplinkService()
 
 
-@splink_router.get("/status")
+@splink_router.get("/status", dependencies=[Depends(require_role())])
 async def splink_status() -> dict[str, str]:
     return {"module": "splink", "status": "ready"}
 

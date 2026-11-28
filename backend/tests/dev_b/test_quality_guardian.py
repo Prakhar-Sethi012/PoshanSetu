@@ -9,7 +9,12 @@ from app.main import app
 from app.quality.centre_analytics import compute_awc_quality_scores
 from app.quality.evaluator import evaluate_measurement_quality
 from app.quality.longitudinal import PriorMeasurement
-from app.quality.router import evaluate_quality, get_awc_scores, get_scale_drift_alerts
+from app.quality.router import (
+    evaluate_quality,
+    get_awc_scores,
+    get_scale_drift_alerts,
+    router as quality_router,
+)
 from app.quality.validators import MeasurementInput, QualityEvaluateApiRequest
 from app.shared.enums import BivRootCause, QualityStatus
 from scripts.seed_gadchiroli import generate_gadchiroli_dataset
@@ -71,10 +76,11 @@ def test_infant_under_6m_muac_rejected_with_http_422_and_structural_flag() -> No
     assert "ERR_MUAC_UNDER_6M" in struct_res.validation_error_codes
 
     # API request schema enforces HTTP 422 Pydantic validation error for < 6m with non-null MUAC
+    assert "/api/v1/quality/evaluate" in app.openapi()["paths"]
     evaluate_route = next(
         r
-        for r in app.routes
-        if isinstance(r, APIRoute) and r.path == "/api/v1/quality/evaluate"
+        for r in quality_router.routes
+        if isinstance(r, APIRoute) and r.path == "/evaluate"
     )
     assert evaluate_route.endpoint is evaluate_quality
     with pytest.raises(Exception) as exc_info:

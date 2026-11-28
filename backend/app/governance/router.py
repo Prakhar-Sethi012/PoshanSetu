@@ -29,7 +29,7 @@ async def ndgfp_export(
     )
 
 
-@audit_router.get("/status")
+@audit_router.get("/status", dependencies=[Depends(require_role())])
 async def audit_status() -> dict[str, str]:
     return {"module": "audit", "status": "ready"}
 

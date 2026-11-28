@@ -32,12 +32,12 @@ router = APIRouter(tags=["ingestion"])
 measurements_router = APIRouter(tags=["measurements"])
 
 
-@router.get("/status")
+@router.get("/status", dependencies=[Depends(require_role())])
 async def ingest_status() -> dict[str, str]:
     return {"module": "ingestion", "status": "ok"}
 
 
-@measurements_router.get("/status")
+@measurements_router.get("/status", dependencies=[Depends(require_role())])
 async def measurements_status() -> dict[str, str]:
     return {"module": "measurements", "status": "ok"}
 
@@ -151,15 +151,18 @@ async def list_measurements(
 async def upload_poshan_csv(
     file: UploadFile = File(...),
     db: AsyncSession | None = Depends(get_db),
+    principal: Principal = Depends(require_role(Role.AWW, Role.SUPERVISOR, Role.CDPO)),
 ) -> IngestionReceiptDTO:
     raw_bytes = await file.read()
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
     session = db if isinstance(db, AsyncSession) else None
+    actor = principal.user_id if isinstance(principal, Principal) else "system-ingest"
     return await ingest_poshan_file(
         raw_bytes=raw_bytes,
         filename=file.filename or "poshan_export.csv",
         db=session,
+        uploaded_by=actor,
     )
 
 
@@ -167,10 +170,18 @@ async def upload_poshan_csv(
 async def ingest_rch_uwin(
     bundle_json: dict[str, Any] = Body(...),
     db: AsyncSession | None = Depends(get_db),
+    principal: Principal = Depends(
+        require_role(Role.AWW, Role.ASHA, Role.SUPERVISOR, Role.PHC_MO, Role.CDPO)
+    ),
 ) -> IngestionReceiptDTO:
     session = db if isinstance(db, AsyncSession) else None
+    actor = principal.user_id if isinstance(principal, Principal) else "rch-fhir"
     try:
-        return await ingest_rch_fhir_bundle(bundle_json=bundle_json, db=session)
+        return await ingest_rch_fhir_bundle(
+            bundle_json=bundle_json,
+            db=session,
+            uploaded_by=actor,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid FHIR RCH bundle: {exc}") from exc
 
@@ -179,16 +190,24 @@ async def ingest_rch_uwin(
 async def ingest_register_bulk_endpoint(
     payload: list[dict[str, Any]] | dict[str, Any] = Body(...),
     db: AsyncSession | None = Depends(get_db),
+    principal: Principal = Depends(require_role(Role.AWW, Role.SUPERVISOR, Role.CDPO)),
 ) -> IngestionReceiptDTO:
     rows = payload["rows"] if isinstance(payload, dict) else payload
     session = db if isinstance(db, AsyncSession) else None
-    return await ingest_register_bulk(rows=rows, db=session)
+    actor = principal.user_id if isinstance(principal, Principal) else "register-bulk"
+    return await ingest_register_bulk(
+        rows=rows,
+        db=session,
+        uploaded_by=actor,
+    )
 
 
 @router.get("/batches", response_model=list[IngestionReceiptDTO])
 async def list_ingestion_batches(
     db: AsyncSession | None = Depends(get_db),
+    principal: Principal = Depends(require_role(Role.AWW, Role.SUPERVISOR, Role.CDPO, Role.DPO)),
 ) -> list[IngestionReceiptDTO]:
+    del principal
     session = db if isinstance(db, AsyncSession) else None
     if session is not None:
         await set_system_rls_context(session)

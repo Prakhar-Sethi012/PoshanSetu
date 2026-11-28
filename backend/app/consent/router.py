@@ -18,7 +18,7 @@ router = APIRouter(tags=["consent"])
 _consent_service = ConsentService()
 
 
-@router.get("/status")
+@router.get("/status", dependencies=[Depends(require_role())])
 async def consent_status() -> dict[str, str]:
     return {"module": "consent", "status": "ready"}
 

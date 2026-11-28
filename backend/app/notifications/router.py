@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import require_demo_mode
 from app.notifications.dispatcher import (
     _MOCK_SMS_OUTBOX_KEY,
     SafeNotificationPayload,
@@ -14,19 +15,25 @@ from app.notifications.dispatcher import (
     render_and_dispatch_notification,
 )
 from app.notifications.templates import TEMPLATES
+from app.shared.audit_stub import log_audit_event
+from app.shared.auth_stub import Principal, require_role
 from app.shared.clock import get_redis_client
 from app.shared.db import get_db
+from app.shared.enums import Role
 
 router = APIRouter(tags=["webhooks"])
-demo_outbox_router = APIRouter(tags=["demo-sms-outbox"])
+demo_outbox_router = APIRouter(
+    tags=["demo-sms-outbox"],
+    dependencies=[Depends(require_demo_mode)],
+)
 
 
-@router.get("/status")
+@router.get("/status", dependencies=[Depends(require_role())])
 async def webhooks_status() -> dict[str, str]:
     return {"module": "notifications", "status": "ok"}
 
 
-@router.get("/templates")
+@router.get("/templates", dependencies=[Depends(require_role())])
 async def list_notification_templates() -> dict[str, list[str]]:
     return {code: sorted(langs.keys()) for code, langs in TEMPLATES.items()}
 
@@ -35,11 +42,22 @@ async def list_notification_templates() -> dict[str, list[str]]:
 async def dispatch_safe_notification(
     payload: SafeNotificationPayload,
     db: AsyncSession | None = Depends(get_db),
+    principal: Principal = Depends(
+        require_role(Role.AWW, Role.ASHA, Role.SUPERVISOR, Role.PHC_MO, Role.CDPO)
+    ),
 ) -> dict[str, Any]:
     session = db if isinstance(db, AsyncSession) else None
+    actor = principal.user_id if isinstance(principal, Principal) else "system-notifications"
     try:
         res = await render_and_dispatch_notification(session, payload)
         if session is not None:
+            await log_audit_event(
+                session,
+                actor_id=actor,
+                action="NOTIFICATION_DISPATCH_SAFE",
+                target_id=payload.pseudonym_id,
+                payload={"template_code": payload.template_code, "urgency": payload.urgency.value},
+            )
             await session.commit()
         return res
     except ValueError as exc:

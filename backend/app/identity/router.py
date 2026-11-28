@@ -18,7 +18,7 @@ router = APIRouter(tags=["identity"])
 _identity_service = IdentityService()
 
 
-@router.get("/status")
+@router.get("/status", dependencies=[Depends(require_role())])
 async def identity_status() -> dict[str, str]:
     return {"module": "identity", "status": "ready"}
 

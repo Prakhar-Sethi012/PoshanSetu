@@ -1,5 +1,7 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.rate_limit import enforce_rate_limit, get_client_ip
 
 from app.handovers.qr import verify_qr_payload
 from app.handovers.schemas import (
@@ -33,7 +35,7 @@ qr_router = APIRouter(tags=["qr"])
 _handover_service = HandoverService()
 
 
-@router.get("/status")
+@router.get("/status", dependencies=[Depends(require_role())])
 async def handovers_status() -> dict[str, str]:
     return {"module": "handovers", "status": "ready"}
 
@@ -110,7 +112,7 @@ async def asha_cosign_handover(
     return await _handover_service.asha_cosign(db, principal, payload)
 
 
-@ack_router.get("/status")
+@ack_router.get("/status", dependencies=[Depends(require_role())])
 async def ack_status() -> dict[str, str]:
     return {"module": "ack", "status": "ready"}
 
@@ -118,8 +120,15 @@ async def ack_status() -> dict[str, str]:
 @ack_router.get("/{token}", response_model=HandoverAckViewResponse)
 async def get_public_ack_prompt(
     token: str,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> HandoverAckViewResponse:
+    enforce_rate_limit(
+        f"rl:ack:ip:{get_client_ip(request)}",
+        max_requests=20,
+        window_seconds=900,
+        detail="Too many acknowledgment requests from this IP; please retry later",
+    )
     return await _handover_service.get_ack_view(db, token)
 
 
@@ -127,12 +136,19 @@ async def get_public_ack_prompt(
 async def submit_public_ack(
     token: str,
     payload: HandoverAckSubmitRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> HandoverAckSubmitResponse:
+    enforce_rate_limit(
+        f"rl:ack:ip:{get_client_ip(request)}",
+        max_requests=20,
+        window_seconds=900,
+        detail="Too many acknowledgment submissions from this IP; please retry later",
+    )
     return await _handover_service.submit_ack(db, token, payload)
 
 
-@qr_router.get("/status")
+@qr_router.get("/status", dependencies=[Depends(require_role())])
 async def qr_status() -> dict[str, str]:
     return {"module": "qr", "status": "ready"}
 

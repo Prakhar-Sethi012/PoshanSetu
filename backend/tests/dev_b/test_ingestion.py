@@ -131,7 +131,7 @@ def test_poshan_xlsx_ingestion() -> None:
 
 def test_rch_uwin_fhir_bundle_ingestion_and_router() -> None:
     DEFAULT_FINGERPRINT_REGISTRY.clear()
-    route_paths = {getattr(r, "path", None) for r in app.routes}
+    route_paths = set(app.openapi()["paths"].keys())
     assert "/api/v1/ingest/poshan-csv" in route_paths
     assert "/api/v1/ingest/rch-uwin" in route_paths
     assert "/api/v1/ingest/register-bulk" in route_paths

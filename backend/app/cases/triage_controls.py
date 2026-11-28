@@ -1,29 +1,20 @@
 from datetime import datetime, timedelta
 import logging
-import os
 from uuid import uuid4
-import redis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cases.fsm import TERMINAL_STATUSES
 from app.cases.models import BlockTriageState, CaseRecord, ShadowAlertLog
+from app.core.config import get_settings
 from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared.audit_stub import log_audit_event
+from app.shared.clock import get_redis_client
 from app.shared.enums import CaseStatus, Role, UrgencyTier
 from app.shared.notification_dto import NotificationRequestDTO, SafeTemplateVars
 from app.shared.notify_stub import NotificationDispatcherProtocol
 
 logger = logging.getLogger("poshan_setu.triage_controls")
-
-_REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-_TRIAGE_REDIS_POOL = redis.ConnectionPool.from_url(
-    _REDIS_URL,
-    max_connections=10,
-    socket_connect_timeout=0.15,
-    socket_timeout=0.15,
-)
-_TRIAGE_REDIS_CLIENT = redis.Redis(connection_pool=_TRIAGE_REDIS_POOL)
 
 # Process-local fallback for mo_urgent_cap:{mo_id}:{YYYY-MM-DD} when Redis is unreachable
 _LOCAL_MO_CAPS: dict[str, int] = {}
@@ -31,25 +22,26 @@ _LOCAL_MO_CAPS: dict[str, int] = {}
 
 def reset_local_mo_caps(mo_id: str | None = None, day_str: str | None = None) -> None:
     """Test/reset helper to clear daily MO cap counters in local fallback and Redis."""
+    client = get_redis_client()
     if mo_id and day_str:
         key = f"mo_urgent_cap:{mo_id}:{day_str}"
         _LOCAL_MO_CAPS.pop(key, None)
         try:
-            _TRIAGE_REDIS_CLIENT.delete(key)
+            client.delete(key)
         except Exception:
             pass
         return
 
     _LOCAL_MO_CAPS.clear()
     try:
-        for k in _TRIAGE_REDIS_CLIENT.scan_iter("mo_urgent_cap:*"):
-            _TRIAGE_REDIS_CLIENT.delete(k)
+        for k in client.scan_iter("mo_urgent_cap:*"):
+            client.delete(k)
     except Exception:
         pass
 
 
 def get_mo_daily_cap_limit() -> int:
-    return int(os.getenv("MO_DAILY_URGENT_CAP", "5"))
+    return int(get_settings().mo_daily_urgent_cap)
 
 
 def _cap_key(mo_id: str, now: datetime) -> str:
@@ -61,7 +53,7 @@ def increment_mo_urgent_cap(mo_id: str, now: datetime) -> tuple[int, int]:
     cap = get_mo_daily_cap_limit()
     key = _cap_key(mo_id, now)
     try:
-        pipe = _TRIAGE_REDIS_CLIENT.pipeline()
+        pipe = get_redis_client().pipeline()
         pipe.incr(key)
         pipe.expire(key, 86400)
         count, _ = pipe.execute()
@@ -78,7 +70,7 @@ def increment_mo_urgent_cap(mo_id: str, now: datetime) -> tuple[int, int]:
 def get_mo_urgent_cap_count(mo_id: str, now: datetime) -> int:
     key = _cap_key(mo_id, now)
     try:
-        raw = _TRIAGE_REDIS_CLIENT.get(key)
+        raw = get_redis_client().get(key)
         return int(raw) if raw is not None else 0
     except Exception:
         return _LOCAL_MO_CAPS.get(key, 0)
@@ -87,7 +79,7 @@ def get_mo_urgent_cap_count(mo_id: str, now: datetime) -> int:
 async def is_shadow_mode_active(
     db: AsyncSession, block_id: str, now: datetime
 ) -> bool:
-    if os.getenv("SHADOW_MODE", "false").lower() == "true":
+    if get_settings().shadow_mode:
         return True
     state = await db.scalar(
         select(BlockTriageState).where(BlockTriageState.block_id == block_id)

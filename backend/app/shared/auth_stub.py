@@ -1,8 +1,8 @@
-import os
 from fastapi import Header, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.config import get_settings
 from app.shared.enums import Role
 
 
@@ -83,7 +83,10 @@ def require_role(*allowed_roles: Role):
                 phc_id=claims.get("phc_id"),
                 district_id=claims.get("district_id"),
             )
-        elif os.getenv("AUTH_STUB_MODE", "true").lower() == "true":
+        elif (settings := get_settings()).auth_stub_mode and settings.env in {
+            "development",
+            "demo",
+        }:
             try:
                 role = Role(x_dev_role) if x_dev_role else Role.AWW
             except ValueError as exc:

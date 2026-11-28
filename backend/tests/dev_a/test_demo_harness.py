@@ -150,8 +150,26 @@ async def test_demo_switch_role_all_six_roles_time_warp_reset_and_prod_guard(
             assert reset_resp.json()["offset_seconds"] == 0
             assert clock.get_time_offset_seconds() == 0
 
-        # 4. Hard guard: ENV=production never mounts /api/v1/demo* -> HTTP 404
+        # 4. Hard guard: ENV=production fails closed with dev defaults & never mounts /api/v1/demo* -> HTTP 404
         monkeypatch.setenv("ENV", "production")
+        with pytest.raises(RuntimeError):
+            create_app()
+
+        from cryptography.fernet import Fernet
+
+        monkeypatch.setenv("AUTH_STUB_MODE", "false")
+        monkeypatch.setenv("DEMO_TIME_WARP", "false")
+        monkeypatch.setenv("MOCK_SMS", "false")
+        monkeypatch.setenv("JWT_SECRET", "prod-jwt-secret-key-at-least-32-bytes-long-001")
+        monkeypatch.setenv("QR_HMAC_SECRET", "prod-qr-hmac-secret-at-least-32-bytes-long-002")
+        monkeypatch.setenv("ABHA_HMAC_SALT", "prod-abha-hmac-salt-at-least-32-bytes-long-003")
+        monkeypatch.setenv("OTP_HMAC_SECRET", "prod-otp-hmac-secret-at-least-32-bytes-long-004")
+        monkeypatch.setenv(
+            "PSEUDONYM_HMAC_SECRET",
+            "prod-pseudonym-hmac-secret-at-least-32-bytes-005",
+        )
+        monkeypatch.setenv("PII_ENCRYPTION_KEY", Fernet.generate_key().decode("utf-8"))
+        monkeypatch.setenv("CORS_ORIGINS", "https://poshansetu.maharashtra.gov.in")
         prod_app = create_app()
         async with AsyncClient(
             transport=ASGITransport(app=prod_app), base_url="http://testserver"
@@ -162,8 +180,10 @@ async def test_demo_switch_role_all_six_roles_time_warp_reset_and_prod_guard(
             warp_404 = await prod_client.post(
                 "/api/v1/demo/time-warp", json={"preset": "+2h"}
             )
+            outbox_404 = await prod_client.get("/api/v1/demo/mock-sms-outbox")
             assert sw_404.status_code == 404
             assert warp_404.status_code == 404
+            assert outbox_404.status_code == 404
     finally:
         clock.reset_time_offset()
         async with AsyncSessionLocal() as db:

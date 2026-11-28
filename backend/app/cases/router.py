@@ -33,7 +33,7 @@ cdpo_router = APIRouter(tags=["cdpo"])
 _case_service = CaseService()
 
 
-@router.get("/status")
+@router.get("/status", dependencies=[Depends(require_role())])
 async def cases_status() -> dict[str, str]:
     return {"module": "cases", "status": "ready"}
 
@@ -247,7 +247,7 @@ async def verify_case_arrival(
     return await _case_service.verify_arrival(db, principal, case_id, payload)
 
 
-@phc_router.get("/status")
+@phc_router.get("/status", dependencies=[Depends(require_role())])
 async def phc_status() -> dict[str, str]:
     return {"module": "phc", "status": "ready"}
 
@@ -262,7 +262,7 @@ async def get_phc_inbox(
     return await _case_service.get_phc_inbox(db, principal)
 
 
-@cdpo_router.get("/status")
+@cdpo_router.get("/status", dependencies=[Depends(require_role())])
 async def cdpo_status() -> dict[str, str]:
     return {"module": "cdpo", "status": "ready"}
 

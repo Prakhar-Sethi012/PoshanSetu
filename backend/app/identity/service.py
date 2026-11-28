@@ -1,5 +1,6 @@
 from datetime import date
 import hashlib
+import hmac
 import re
 from typing import Literal
 from uuid import uuid4
@@ -7,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.identity.crypto import (
     compute_phonetic_surname,
     decrypt_pii,
@@ -14,6 +16,7 @@ from app.identity.crypto import (
     hmac_abha,
     mask_abha_display,
 )
+from app.identity.lgd_registry import validate_mint_lgd_hierarchy
 from app.identity.models import (
     AbhaToken,
     Beneficiary,
@@ -36,6 +39,18 @@ from app.shared.identity_stub import (
 )
 
 
+def mint_keyed_pseudonym(block_id: str, awc_id: str, source_child_ref: str) -> str:
+    """Derive a 12-hex-char keyed HMAC-SHA256 pseudonym under configurable PSEUDONYM_PREFIX."""
+    settings = get_settings()
+    msg = f"{block_id}:{awc_id}:{source_child_ref}".encode("utf-8")
+    digest = hmac.new(
+        settings.pseudonym_hmac_secret.encode("utf-8"),
+        msg,
+        hashlib.sha256,
+    ).hexdigest()[:12].upper()
+    return f"{settings.pseudonym_prefix}{digest}"
+
+
 def _validate_mint_scope(principal: Principal, dto: BeneficiaryMintDTO) -> None:
     if principal.role == Role.AWW and principal.awc_id != dto.awc_id:
         raise HTTPException(status_code=403, detail="AWW cannot mint outside assigned AWC")
@@ -53,13 +68,13 @@ class IdentityService:
     async def _generate_unique_pseudonym_id(
         self, db: AsyncSession, dto: BeneficiaryMintDTO
     ) -> str:
-        raw = f"{dto.block_id}:{dto.awc_id}:{dto.source_child_ref}".encode("utf-8")
-        candidate = f"PS-GDC-{hashlib.sha256(raw).hexdigest()[:6].upper()}"
+        prefix = get_settings().pseudonym_prefix
+        candidate = mint_keyed_pseudonym(dto.block_id, dto.awc_id, dto.source_child_ref)
         existing = await db.scalar(
             select(Beneficiary.pseudonym_id).where(Beneficiary.pseudonym_id == candidate)
         )
         while existing is not None:
-            candidate = f"PS-GDC-{uuid4().hex[:6].upper()}"
+            candidate = f"{prefix}{uuid4().hex[:12].upper()}"
             existing = await db.scalar(
                 select(Beneficiary.pseudonym_id).where(Beneficiary.pseudonym_id == candidate)
             )
@@ -73,12 +88,12 @@ class IdentityService:
         actor_principal: Principal | None = None,
     ) -> MintedBeneficiaryResult:
         if db is None:
-            raw = f"{dto.block_id}:{dto.source_child_ref}".encode("utf-8")
             return MintedBeneficiaryResult(
-                pseudonym_id=f"PS-GDC-{hashlib.sha256(raw).hexdigest()[:6].upper()}",
+                pseudonym_id=mint_keyed_pseudonym(dto.block_id, dto.awc_id, dto.source_child_ref),
                 created_new=True,
             )
 
+        validate_mint_lgd_hierarchy(dto)
         if actor_principal is not None:
             _validate_mint_scope(actor_principal, dto)
 
