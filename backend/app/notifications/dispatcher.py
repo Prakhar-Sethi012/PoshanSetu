@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections import deque
 import json
 import logging
-import os
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -11,9 +10,11 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
+from app.core.redis_client import get_async_redis_client
 from app.notifications.firewall import assert_no_pii_in_template_vars, assert_no_pii_in_text
 from app.notifications.templates import render_template
-from app.shared.clock import get_now, get_redis_client
+from app.shared.clock import get_now
 from app.shared.enums import UrgencyTier
 from app.shared.notification_dto import (
     NotificationRequestDTO,
@@ -86,8 +87,9 @@ class LiveNotificationDispatcher:
         assert_no_pii_in_text(masked_body, field_name="rendered_body")
 
         now_utc = get_now()
-        demo_mode = os.getenv("ENV", "demo").lower() == "demo"
-        mock_sms = os.getenv("MOCK_SMS", "true").lower() == "true"
+        settings = get_settings()
+        demo_mode = settings.env == "demo"
+        mock_sms = settings.mock_sms
         delivery_status = "MOCK_SENT" if (demo_mode and mock_sms) else "DISPATCHED"
 
         if db is not None:
@@ -137,9 +139,9 @@ class LiveNotificationDispatcher:
             }
             _DEMO_OUTBOX.appendleft(preview)
             try:
-                client = get_redis_client()
-                client.lpush(_MOCK_SMS_OUTBOX_KEY, json.dumps(preview))
-                client.expire(_MOCK_SMS_OUTBOX_KEY, _MOCK_SMS_TTL_SECONDS)
+                client = get_async_redis_client()
+                await client.lpush(_MOCK_SMS_OUTBOX_KEY, json.dumps(preview))
+                await client.expire(_MOCK_SMS_OUTBOX_KEY, _MOCK_SMS_TTL_SECONDS)
             except Exception as exc:
                 logger.warning("Demo SMS outbox Redis push skipped (%s).", exc)
 

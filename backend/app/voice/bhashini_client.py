@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import logging
-import os
 
 import httpx
 
+from app.core.config import get_settings
 from app.voice.clinical_voice_parser import (
     VoiceTriageRequest,
     VoiceTriageResponse,
@@ -18,8 +18,9 @@ _BHASHINI_PIPELINE_URL = "https://dhruva-api.bhashini.gov.in/services/inference/
 
 async def run_voice_triage(request: VoiceTriageRequest) -> VoiceTriageResponse:
     """Invoke Bhashini ASR/NMT/TTS when configured, or fall back cleanly to offline clinical parser."""
-    api_key = os.getenv("BHASHINI_API_KEY", "").strip()
-    user_id = os.getenv("BHASHINI_USER_ID", "").strip()
+    settings = get_settings()
+    api_key = settings.bhashini_api_key.strip()
+    user_id = settings.bhashini_user_id.strip()
 
     if not api_key or not user_id or not request.audio_base64:
         return parse_clinical_voice(request, mode="offline_fallback")

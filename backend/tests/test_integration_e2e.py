@@ -191,9 +191,9 @@ async def test_e2e_flow_a_poshan_csv_encryption_express_lane_time_warp_and_audit
     reset_local_mo_caps()
 
     prefix = f"e2ea-{uuid4().hex[:6]}"
-    block_id = f"BLK-{prefix}"
-    sector_id = f"SEC-{prefix}"
-    awc_id = f"AWC-{prefix}"
+    block_id = "GDC-BLK-12"
+    sector_id = "GDC-SEC-24"
+    awc_id = "AWC-GDC-150"
     cdpo_uid = f"{prefix}-cdpo"
     source_ref = f"POS-{prefix}"
     child_name = f"Aarav E2E {prefix}"
@@ -205,7 +205,7 @@ async def test_e2e_flow_a_poshan_csv_encryption_express_lane_time_warp_and_audit
     created_batches: list[str] = []
 
     try:
-        # Seed a block CDPO user so +2h escalation resolves an active CDPO owner cleanly.
+        # Seed a block CDPO user so upload auth and +2h escalation resolve cleanly.
         async with AsyncSessionLocal() as db:
             await set_system_rls_context(db)
             mpin_hash, mpin_salt = hash_mpin("4321")
@@ -227,7 +227,7 @@ async def test_e2e_flow_a_poshan_csv_encryption_express_lane_time_warp_and_audit
             "awc_id,village_lgd_code,sector_id,block_id,district_id,"
             "source_child_ref,child_name,mother_name,sex,dob,measurement_date,"
             "weight_kg,height_cm,posture,muac_cm,oedema_grade,danger_signs,guardian_phone\n"
-            f"{awc_id},538401,{sector_id},{block_id},GDC,"
+            f"{awc_id},539513,{sector_id},{block_id},GDC,"
             f"{source_ref},{child_name},{mother_name},M,2025-09-15,{today_iso},"
             f"6.9,75.0,RECUMBENT,11.1,++,LETHARGY,{phone}\n"
         ).encode("utf-8")
@@ -235,8 +235,16 @@ async def test_e2e_flow_a_poshan_csv_encryption_express_lane_time_warp_and_audit
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver"
         ) as client:
+            cdpo_login = await client.post(
+                "/api/v1/auth/login",
+                json={"phone_or_login": cdpo_uid, "mpin": "4321"},
+            )
+            assert cdpo_login.status_code == 200
+            cdpo_hdr = {"Authorization": f"Bearer {cdpo_login.json()['access_token']}"}
+
             ingest_resp = await client.post(
                 "/api/v1/ingest/poshan-csv",
+                headers=cdpo_hdr,
                 files={"file": ("poshan_e2e.csv", csv_body, "text/csv")},
             )
             assert ingest_resp.status_code == 200, ingest_resp.text
@@ -369,7 +377,7 @@ async def test_e2e_flow_a_poshan_csv_encryption_express_lane_time_warp_and_audit
             created_pids,
             created_batches,
             [cdpo_uid],
-            [block_id],
+            [],
         )
 
 
@@ -377,10 +385,13 @@ async def test_e2e_flow_a_poshan_csv_encryption_express_lane_time_warp_and_audit
 async def test_e2e_flow_b_rch_fhir_bundle_persists_maternal_birth_and_express_cases(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("AUTH_STUB_MODE", "false")
+    monkeypatch.setenv("ENV", "demo")
     monkeypatch.setenv("MO_DAILY_URGENT_CAP", "10")
     reset_local_mo_caps()
 
     prefix = f"e2eb-{uuid4().hex[:6]}"
+    aww_uid = f"{prefix}-aww"
     mother_ref = f"RCH-E2E-M-{prefix}"
     newborn_ref = f"UWIN-E2E-NB-{prefix}"
     mother_name = f"Kavita E2E {prefix}"
@@ -494,10 +505,40 @@ async def test_e2e_flow_b_rch_fhir_bundle_persists_maternal_birth_and_express_ca
     created_batches: list[str] = []
 
     try:
+        async with AsyncSessionLocal() as db:
+            await set_system_rls_context(db)
+            mpin_hash, mpin_salt = hash_mpin("1234")
+            db.add(
+                User(
+                    user_id=aww_uid,
+                    phone_or_login=aww_uid,
+                    mpin_hash=mpin_hash,
+                    mpin_salt=mpin_salt,
+                    role=Role.AWW.value,
+                    awc_id="AWC-GDC-001",
+                    village_lgd_code="538401",
+                    sector_id="GDC-SEC-01",
+                    block_id="GDC-BLK-01",
+                    district_id="GDC",
+                    is_active=True,
+                )
+            )
+            await db.commit()
+
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            resp = await client.post("/api/v1/ingest/rch-uwin", json=rch_bundle)
+            login_resp = await client.post(
+                "/api/v1/auth/login",
+                json={"phone_or_login": aww_uid, "mpin": "1234"},
+            )
+            assert login_resp.status_code == 200
+            aww_hdr = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+            resp = await client.post(
+                "/api/v1/ingest/rch-uwin",
+                headers=aww_hdr,
+                json=rch_bundle,
+            )
             assert resp.status_code == 200, resp.text
             receipt = resp.json()
             created_batches.append(receipt["batch_id"])
@@ -565,6 +606,6 @@ async def test_e2e_flow_b_rch_fhir_bundle_persists_maternal_birth_and_express_ca
         await _cleanup_e2e(
             created_pids,
             created_batches,
-            [],
+            [aww_uid],
             [],
         )

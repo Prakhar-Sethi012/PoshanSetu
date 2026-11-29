@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date, datetime
 import json
 from typing import Any
 
@@ -9,6 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.consent.service import get_active_phc_consent_map
 from app.ingestion.fingerprints import DEFAULT_FINGERPRINT_REGISTRY
+from app.ingestion.parsers import (
+    MAX_UPLOAD_BYTES,
+    UploadFormatError,
+    UploadTooLargeError,
+)
 from app.ingestion.pipeline import (
     ingest_poshan_file,
     ingest_rch_fhir_bundle,
@@ -18,56 +24,59 @@ from app.ingestion.schemas import (
     IngestionReceiptDTO,
     MeasurementHistoryItem,
     MeasurementListResponse,
+    RegisterBulkRequest,
 )
 from app.shared.auth_stub import (
-    Principal,
+    ClinicalCarePrincipal,
+    IngestReadPrincipal,
+    IngestWritePrincipal,
+    RequireAnyAuthenticated,
     apply_rls_context,
-    require_role,
     set_system_rls_context,
 )
 from app.shared.db import get_db
 from app.shared.enums import QualityStatus, Role
+from app.shared.pagination import decode_keyset_cursor, encode_keyset_cursor
 
 router = APIRouter(tags=["ingestion"])
 measurements_router = APIRouter(tags=["measurements"])
 
 
-@router.get("/status")
+@router.get("/status", dependencies=[RequireAnyAuthenticated])
 async def ingest_status() -> dict[str, str]:
-    return {"module": "ingestion", "status": "ok"}
+    return {"status": "ok", "module": "ingestion"}
 
 
-@measurements_router.get("/status")
+@measurements_router.get("/status", dependencies=[RequireAnyAuthenticated])
 async def measurements_status() -> dict[str, str]:
-    return {"module": "measurements", "status": "ok"}
+    return {"status": "ok", "module": "measurements"}
 
 
 @measurements_router.get("", response_model=MeasurementListResponse)
 async def list_measurements(
+    principal: ClinicalCarePrincipal,
     pseudonym_id: str | None = Query(default=None),
     awc_id: str | None = Query(default=None),
     quality_status: QualityStatus | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    principal: Principal = Depends(
-        require_role(Role.AWW, Role.ASHA, Role.SUPERVISOR, Role.CDPO, Role.PHC_MO)
-    ),
+    cursor: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> MeasurementListResponse:
     await apply_rls_context(db, principal)
-    where_clauses: list[str] = ["1=1"]
-    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    base_clauses: list[str] = ["1=1"]
+    params: dict[str, Any] = {"fetch_limit": limit + 1}
     if pseudonym_id:
-        where_clauses.append("m.pseudonym_id = :pseudonym_id")
+        base_clauses.append("m.pseudonym_id = :pseudonym_id")
         params["pseudonym_id"] = pseudonym_id.strip()
     if awc_id:
-        where_clauses.append("m.awc_id = :awc_id")
+        base_clauses.append("m.awc_id = :awc_id")
         params["awc_id"] = awc_id.strip()
     if quality_status is not None:
-        where_clauses.append("m.quality_status = :quality_status")
+        base_clauses.append("m.quality_status = :quality_status")
         params["quality_status"] = quality_status.value
 
-    where_sql = " AND ".join(where_clauses)
+    base_where_sql = " AND ".join(base_clauses)
     total = int(
         (
             await db.scalar(
@@ -76,7 +85,7 @@ async def list_measurements(
                     SELECT COUNT(*)
                     FROM clinical_core.measurements m
                     JOIN clinical_core.beneficiaries b ON b.pseudonym_id = m.pseudonym_id
-                    WHERE {where_sql}
+                    WHERE {base_where_sql}
                     """
                 ),
                 params,
@@ -84,6 +93,34 @@ async def list_measurements(
         )
         or 0
     )
+
+    page_clauses = list(base_clauses)
+    effective_offset = offset
+    pagination_sql = "LIMIT :fetch_limit OFFSET :offset"
+    if cursor is not None:
+        cur = decode_keyset_cursor(cursor)
+        try:
+            c_date = date.fromisoformat(str(cur["d"]))
+            c_ingested = datetime.fromisoformat(str(cur["t"]))
+            c_id = str(cur["id"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid pagination cursor") from exc
+        page_clauses.append(
+            "(m.measurement_date < :c_date OR "
+            "(m.measurement_date = :c_date AND ("
+            "m.ingested_at < :c_ingested OR "
+            "(m.ingested_at = :c_ingested AND m.measurement_id < :c_id)"
+            ")))"
+        )
+        params["c_date"] = c_date
+        params["c_ingested"] = c_ingested
+        params["c_id"] = c_id
+        effective_offset = 0
+        pagination_sql = "LIMIT :fetch_limit"
+    else:
+        params["offset"] = offset
+
+    page_where_sql = " AND ".join(page_clauses)
     rows = (
         await db.execute(
             text(
@@ -94,14 +131,27 @@ async def list_measurements(
                        m.whz, m.waz, m.haz, m.baz, m.quality_status, m.source, m.client_event_id
                 FROM clinical_core.measurements m
                 JOIN clinical_core.beneficiaries b ON b.pseudonym_id = m.pseudonym_id
-                WHERE {where_sql}
-                ORDER BY m.measurement_date DESC, m.ingested_at DESC
-                LIMIT :limit OFFSET :offset
+                WHERE {page_where_sql}
+                ORDER BY m.measurement_date DESC, m.ingested_at DESC, m.measurement_id DESC
+                {pagination_sql}
                 """
             ),
             params,
         )
     ).mappings().all()
+
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    next_cursor: str | None = None
+    if has_more and rows:
+        last_row = rows[-1]
+        next_cursor = encode_keyset_cursor(
+            {
+                "d": last_row["measurement_date"].isoformat(),
+                "t": last_row["ingested_at"].isoformat(),
+                "id": str(last_row["measurement_id"]),
+            }
+        )
 
     consented_pids: set[str] | None = None
     if principal.role == Role.PHC_MO and rows:
@@ -144,78 +194,122 @@ async def list_measurements(
             )
         )
 
-    return MeasurementListResponse(items=items, total=total, limit=limit, offset=offset)
+    return MeasurementListResponse(
+        items=items,
+        total=total,
+        limit=limit,
+        offset=effective_offset,
+        next_cursor=next_cursor,
+    )
 
 
 @router.post("/poshan-csv", response_model=IngestionReceiptDTO)
 async def upload_poshan_csv(
+    principal: IngestWritePrincipal,
     file: UploadFile = File(...),
-    db: AsyncSession | None = Depends(get_db),
+    db: AsyncSession = Depends(get_db),
 ) -> IngestionReceiptDTO:
-    raw_bytes = await file.read()
+    chunks: list[bytes] = []
+    total_bytes = 0
+    while True:
+        chunk = await file.read(65536)
+        if not chunk:
+            break
+        total_bytes += len(chunk)
+        if total_bytes > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded file exceeds maximum allowed size ({MAX_UPLOAD_BYTES} bytes)",
+            )
+        chunks.append(chunk)
+    raw_bytes = b"".join(chunks)
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
-    session = db if isinstance(db, AsyncSession) else None
-    return await ingest_poshan_file(
-        raw_bytes=raw_bytes,
-        filename=file.filename or "poshan_export.csv",
-        db=session,
-    )
+    try:
+        return await ingest_poshan_file(
+            raw_bytes=raw_bytes,
+            filename=file.filename or "poshan_export.csv",
+            db=db,
+            uploaded_by=principal.user_id,
+        )
+    except UploadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except (UploadFormatError, ValueError, KeyError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/rch-uwin", response_model=IngestionReceiptDTO)
 async def ingest_rch_uwin(
+    principal: ClinicalCarePrincipal,
     bundle_json: dict[str, Any] = Body(...),
-    db: AsyncSession | None = Depends(get_db),
+    db: AsyncSession = Depends(get_db),
 ) -> IngestionReceiptDTO:
-    session = db if isinstance(db, AsyncSession) else None
+    if not isinstance(bundle_json, dict) or bundle_json.get("resourceType") != "Bundle":
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid FHIR RCH bundle: resourceType must be 'Bundle'",
+        )
     try:
-        return await ingest_rch_fhir_bundle(bundle_json=bundle_json, db=session)
-    except ValueError as exc:
+        return await ingest_rch_fhir_bundle(
+            bundle_json=bundle_json,
+            db=db,
+            uploaded_by=principal.user_id,
+        )
+    except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=f"Invalid FHIR RCH bundle: {exc}") from exc
 
 
 @router.post("/register-bulk", response_model=IngestionReceiptDTO)
 async def ingest_register_bulk_endpoint(
-    payload: list[dict[str, Any]] | dict[str, Any] = Body(...),
-    db: AsyncSession | None = Depends(get_db),
+    payload: RegisterBulkRequest,
+    principal: IngestWritePrincipal,
+    db: AsyncSession = Depends(get_db),
 ) -> IngestionReceiptDTO:
-    rows = payload["rows"] if isinstance(payload, dict) else payload
-    session = db if isinstance(db, AsyncSession) else None
-    return await ingest_register_bulk(rows=rows, db=session)
+    rows = [row.model_dump(exclude_none=True) for row in payload.rows]
+    return await ingest_register_bulk(
+        rows=rows,
+        db=db,
+        uploaded_by=principal.user_id,
+    )
 
 
 @router.get("/batches", response_model=list[IngestionReceiptDTO])
 async def list_ingestion_batches(
-    db: AsyncSession | None = Depends(get_db),
+    principal: IngestReadPrincipal,
+    db: AsyncSession = Depends(get_db),
 ) -> list[IngestionReceiptDTO]:
-    session = db if isinstance(db, AsyncSession) else None
-    if session is not None:
-        await set_system_rls_context(session)
-        rows = (
-            await session.execute(
-                text(
-                    """
-                    SELECT batch_id, source_type, total_rows, new_rows,
-                           skipped_duplicates, routed_quality_guardian,
-                           routed_splink, row_errors_json, created_at
-                    FROM clinical_core.ingestion_batches
-                    ORDER BY created_at DESC
-                    LIMIT 50
-                    """
-                )
+    del principal
+    await set_system_rls_context(db)
+    rows = (
+        await db.execute(
+            text(
+                """
+                SELECT batch_id, source_type, total_rows, new_rows,
+                       skipped_duplicates, routed_quality_guardian,
+                       routed_splink, row_errors_json, created_at
+                FROM clinical_core.ingestion_batches
+                ORDER BY created_at DESC
+                LIMIT 50
+                """
             )
-        ).mappings().all()
-        if rows:
-            return [
+        )
+    ).mappings().all()
+    if rows:
+        receipts: list[IngestionReceiptDTO] = []
+        for row in rows:
+            new_rows = int(row["new_rows"] or 0)
+            routed_qg = int(row["routed_quality_guardian"] or 0)
+            receipts.append(
                 IngestionReceiptDTO(
                     batch_id=row["batch_id"],
                     source_type=row["source_type"],
-                    total_rows=row["total_rows"],
-                    new_rows=row["new_rows"],
-                    skipped_duplicates=row["skipped_duplicates"],
-                    routed_quality_guardian=row["routed_quality_guardian"],
-                    routed_splink=row["routed_splink"],
+                    total_rows=int(row["total_rows"] or 0),
+                    new_rows=new_rows,
+                    skipped_duplicates=int(row["skipped_duplicates"] or 0),
+                    routed_quality_guardian=routed_qg,
+                    routed_clinical_valid=max(0, new_rows - routed_qg),
+                    routed_express_lane=0,
+                    routed_splink=int(row["routed_splink"] or 0),
                     row_errors=(
                         json.loads(row["row_errors_json"])
                         if isinstance(row["row_errors_json"], str)
@@ -224,6 +318,6 @@ async def list_ingestion_batches(
                     evaluations=[],
                     created_at=row["created_at"],
                 )
-                for row in rows
-            ]
+            )
+        return receipts
     return list(reversed(DEFAULT_FINGERPRINT_REGISTRY.batches))

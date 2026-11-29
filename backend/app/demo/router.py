@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import require_demo_mode
 from app.demo.schemas import (
     DemoResetResponse,
     DemoSwitchRoleRequest,
@@ -11,14 +12,14 @@ from app.demo.schemas import (
 from app.demo.service import DemoService
 from app.shared.db import get_db
 
-router = APIRouter(tags=["demo"])
+router = APIRouter(tags=["demo"], dependencies=[Depends(require_demo_mode)])
 
 _demo_service = DemoService()
 
 
 @router.get("/status")
 async def demo_status() -> dict[str, str]:
-    return {"module": "demo", "status": "ready"}
+    return {"status": "ok", "module": "demo"}
 
 
 @router.post("/switch-role", response_model=DemoSwitchRoleResponse)

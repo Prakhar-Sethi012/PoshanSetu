@@ -1,13 +1,14 @@
 from datetime import datetime, timedelta
 import logging
-import os
 from uuid import uuid4
-import redis
+from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cases.fsm import TERMINAL_STATUSES
 from app.cases.models import BlockTriageState, CaseRecord, ShadowAlertLog
+from app.core.config import get_settings
+from app.core.redis_client import get_async_redis_client
 from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared.audit_stub import log_audit_event
 from app.shared.enums import CaseStatus, Role, UrgencyTier
@@ -16,57 +17,55 @@ from app.shared.notify_stub import NotificationDispatcherProtocol
 
 logger = logging.getLogger("poshan_setu.triage_controls")
 
-_REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-_TRIAGE_REDIS_POOL = redis.ConnectionPool.from_url(
-    _REDIS_URL,
-    max_connections=10,
-    socket_connect_timeout=0.15,
-    socket_timeout=0.15,
-)
-_TRIAGE_REDIS_CLIENT = redis.Redis(connection_pool=_TRIAGE_REDIS_POOL)
-
-# Process-local fallback for mo_urgent_cap:{mo_id}:{YYYY-MM-DD} when Redis is unreachable
+# Process-local fallback (non-production only) for mo_urgent_cap:{mo_id}:{YYYY-MM-DD}
 _LOCAL_MO_CAPS: dict[str, int] = {}
 
 
 def reset_local_mo_caps(mo_id: str | None = None, day_str: str | None = None) -> None:
-    """Test/reset helper to clear daily MO cap counters in local fallback and Redis."""
+    """Synchronous test/reset helper to clear in-process MO cap fallback counters."""
     if mo_id and day_str:
-        key = f"mo_urgent_cap:{mo_id}:{day_str}"
-        _LOCAL_MO_CAPS.pop(key, None)
-        try:
-            _TRIAGE_REDIS_CLIENT.delete(key)
-        except Exception:
-            pass
+        _LOCAL_MO_CAPS.pop(f"mo_urgent_cap:{mo_id}:{day_str}", None)
         return
-
     _LOCAL_MO_CAPS.clear()
+
+
+async def reset_mo_caps_async(mo_id: str | None = None, day_str: str | None = None) -> None:
+    """Async reset helper clearing both local fallback and Redis MO cap counters."""
+    reset_local_mo_caps(mo_id, day_str)
     try:
-        for k in _TRIAGE_REDIS_CLIENT.scan_iter("mo_urgent_cap:*"):
-            _TRIAGE_REDIS_CLIENT.delete(k)
+        client = get_async_redis_client()
+        if mo_id and day_str:
+            await client.delete(f"mo_urgent_cap:{mo_id}:{day_str}")
+        else:
+            keys = [k async for k in client.scan_iter("mo_urgent_cap:*")]
+            if keys:
+                await client.delete(*keys)
     except Exception:
         pass
 
 
 def get_mo_daily_cap_limit() -> int:
-    return int(os.getenv("MO_DAILY_URGENT_CAP", "5"))
+    return int(get_settings().mo_daily_urgent_cap)
 
 
 def _cap_key(mo_id: str, now: datetime) -> str:
     return f"mo_urgent_cap:{mo_id}:{now.strftime('%Y-%m-%d')}"
 
 
-def increment_mo_urgent_cap(mo_id: str, now: datetime) -> tuple[int, int]:
-    """Atomically increment mo_urgent_cap:{mo_id}:{YYYY-MM-DD} with 24h TTL."""
+async def increment_mo_urgent_cap(mo_id: str, now: datetime) -> tuple[int, int]:
+    """Atomically increment mo_urgent_cap:{mo_id}:{YYYY-MM-DD} with 24h TTL via async Redis."""
     cap = get_mo_daily_cap_limit()
     key = _cap_key(mo_id, now)
     try:
-        pipe = _TRIAGE_REDIS_CLIENT.pipeline()
-        pipe.incr(key)
-        pipe.expire(key, 86400)
-        count, _ = pipe.execute()
-        return int(count), cap
+        client = get_async_redis_client()
+        count = int(await client.incr(key))
+        if count == 1:
+            await client.expire(key, 86400)
+        return count, cap
     except Exception as exc:
+        if get_settings().env == "production":
+            logger.error("Redis unavailable incrementing MO daily cap in production: %s", exc)
+            raise HTTPException(status_code=503, detail="Triage cap service unavailable") from exc
         logger.warning(
             "Redis unavailable for MO daily cap (%s); using process-local counter fallback.",
             exc,
@@ -75,19 +74,22 @@ def increment_mo_urgent_cap(mo_id: str, now: datetime) -> tuple[int, int]:
         return _LOCAL_MO_CAPS[key], cap
 
 
-def get_mo_urgent_cap_count(mo_id: str, now: datetime) -> int:
+async def get_mo_urgent_cap_count(mo_id: str, now: datetime) -> int:
     key = _cap_key(mo_id, now)
     try:
-        raw = _TRIAGE_REDIS_CLIENT.get(key)
+        raw = await get_async_redis_client().get(key)
         return int(raw) if raw is not None else 0
-    except Exception:
+    except Exception as exc:
+        if get_settings().env == "production":
+            logger.error("Redis unavailable reading MO daily cap in production: %s", exc)
+            raise HTTPException(status_code=503, detail="Triage cap service unavailable") from exc
         return _LOCAL_MO_CAPS.get(key, 0)
 
 
 async def is_shadow_mode_active(
     db: AsyncSession, block_id: str, now: datetime
 ) -> bool:
-    if os.getenv("SHADOW_MODE", "false").lower() == "true":
+    if get_settings().shadow_mode:
         return True
     state = await db.scalar(
         select(BlockTriageState).where(BlockTriageState.block_id == block_id)
@@ -262,7 +264,7 @@ async def apply_express_lane_routing(
         )
         return "BATCH_TRIAGE"
 
-    count, cap = increment_mo_urgent_cap(mo_id, now)
+    count, cap = await increment_mo_urgent_cap(mo_id, now)
     case.is_express_lane = True
     case.owner_user_id = mo_id
     case.owner_role = Role.PHC_MO.value

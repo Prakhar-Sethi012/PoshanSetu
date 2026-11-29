@@ -1,8 +1,10 @@
-import os
-from fastapi import Header, HTTPException
+from typing import Annotated
+
+from fastapi import Depends, Header, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.config import get_settings
 from app.shared.enums import Role
 
 
@@ -83,7 +85,10 @@ def require_role(*allowed_roles: Role):
                 phc_id=claims.get("phc_id"),
                 district_id=claims.get("district_id"),
             )
-        elif os.getenv("AUTH_STUB_MODE", "true").lower() == "true":
+        elif (settings := get_settings()).auth_stub_mode and settings.env in {
+            "development",
+            "demo",
+        }:
             try:
                 role = Role(x_dev_role) if x_dev_role else Role.AWW
             except ValueError as exc:
@@ -106,3 +111,89 @@ def require_role(*allowed_roles: Role):
         return principal
 
     return _dep
+
+
+ROUTE_ROLE_POLICY: dict[str, tuple[Role, ...]] = {
+    "any_authenticated": (),
+    "field_staff": (Role.AWW, Role.ASHA, Role.SUPERVISOR),
+    "field_and_cdpo": (Role.AWW, Role.ASHA, Role.SUPERVISOR, Role.CDPO),
+    "field_and_phc_mo": (Role.AWW, Role.ASHA, Role.SUPERVISOR, Role.PHC_MO),
+    "clinical_care": (Role.AWW, Role.ASHA, Role.SUPERVISOR, Role.CDPO, Role.PHC_MO),
+    "all_domain_roles": (
+        Role.AWW,
+        Role.ASHA,
+        Role.SUPERVISOR,
+        Role.CDPO,
+        Role.PHC_MO,
+        Role.DPO,
+    ),
+    "ml_scoring": (Role.AWW, Role.SUPERVISOR, Role.PHC_MO, Role.CDPO),
+    "clinical_leadership": (Role.SUPERVISOR, Role.PHC_MO, Role.CDPO, Role.DPO),
+    "ingest_write": (Role.AWW, Role.SUPERVISOR, Role.CDPO),
+    "ingest_read": (Role.AWW, Role.SUPERVISOR, Role.CDPO, Role.DPO),
+    "phc_oversight": (Role.PHC_MO, Role.SUPERVISOR, Role.CDPO),
+    "phc_verification": (Role.PHC_MO, Role.SUPERVISOR),
+    "asha_oversight": (Role.ASHA, Role.SUPERVISOR),
+    "aww_oversight": (Role.AWW, Role.SUPERVISOR),
+    "linkage_oversight": (Role.SUPERVISOR, Role.CDPO),
+    "district_quality_alerts": (Role.SUPERVISOR, Role.CDPO, Role.DPO),
+    "quality_dashboard": (Role.AWW, Role.SUPERVISOR, Role.CDPO, Role.DPO),
+    "cdpo_only": (Role.CDPO,),
+    "district_executive": (Role.CDPO, Role.DPO),
+}
+
+AnyAuthenticatedPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["any_authenticated"]))
+]
+FieldStaffPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["field_staff"]))
+]
+FieldAndCdpoPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["field_and_cdpo"]))
+]
+FieldAndPhcMoPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["field_and_phc_mo"]))
+]
+ClinicalCarePrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["clinical_care"]))
+]
+IngestWritePrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["ingest_write"]))
+]
+IngestReadPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["ingest_read"]))
+]
+PhcOversightPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["phc_oversight"]))
+]
+PhcVerificationPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["phc_verification"]))
+]
+AshaOversightPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["asha_oversight"]))
+]
+AwwOversightPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["aww_oversight"]))
+]
+LinkageOversightPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["linkage_oversight"]))
+]
+DistrictQualityAlertsPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["district_quality_alerts"]))
+]
+QualityDashboardPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["quality_dashboard"]))
+]
+CdpoPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["cdpo_only"]))
+]
+DistrictExecutivePrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["district_executive"]))
+]
+
+RequireAnyAuthenticated = Depends(require_role(*ROUTE_ROLE_POLICY["any_authenticated"]))
+RequireClinicalCare = Depends(require_role(*ROUTE_ROLE_POLICY["clinical_care"]))
+RequireAllDomainRoles = Depends(require_role(*ROUTE_ROLE_POLICY["all_domain_roles"]))
+RequireMlScoring = Depends(require_role(*ROUTE_ROLE_POLICY["ml_scoring"]))
+RequireClinicalLeadership = Depends(require_role(*ROUTE_ROLE_POLICY["clinical_leadership"]))
+RequireFieldAndPhcMo = Depends(require_role(*ROUTE_ROLE_POLICY["field_and_phc_mo"]))

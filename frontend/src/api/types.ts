@@ -144,7 +144,66 @@ export interface MlRankResult {
   mode: "shadow_only" | "active" | "off" | string;
 }
 
+export type ProjectionView = "named" | "pseudonymised" | "phc_consented";
+
+export type SplinkView = "supervisor" | "pseudonymised";
+
+export interface ApiErrorBody {
+  code: string;
+  detail: unknown;
+  request_id: string;
+}
+
+export interface ModuleStatusResponse {
+  status: "ok";
+  module: string;
+}
+
+export interface HealthStatusResponse {
+  status: "ok" | "degraded";
+  now_utc: string;
+  env: string;
+  db: string;
+  redis: string;
+}
+
+export interface MlModelInfo {
+  model_version: string;
+  mode: "shadow_only" | "active" | "off" | string;
+  feature_names: string[];
+  artifact_exists: boolean;
+  training_rows: number | null;
+  training_seconds: number | null;
+}
+
+export interface MintedBeneficiaryResult {
+  pseudonym_id: string;
+  created_new: boolean;
+}
+
+export interface BeneficiaryDetailResponse {
+  view?: ProjectionView;
+  pseudonym_id: string;
+  source_child_ref?: string;
+  awc_id: string;
+  village_lgd_code: string;
+  sector_id: string;
+  block_id: string;
+  district_id?: string;
+  sex: string;
+  dob?: string | null;
+  dob_year?: number;
+  migration_status?: string;
+  school_going_flag?: boolean;
+  consent_active?: boolean;
+  child_name?: string | null;
+  mother_name?: string | null;
+  guardian_phone?: string | null;
+  clinical_summary?: string | null;
+}
+
 export interface CaseWorklistItem {
+  view?: ProjectionView;
   case_id: string;
   pseudonym_id: string;
   awc_id: string;
@@ -175,9 +234,11 @@ export interface CaseListResponse {
   total: number;
   limit: number;
   offset: number;
+  next_cursor?: string | null;
 }
 
 export interface CaseDetail {
+  view?: ProjectionView;
   case_id: string;
   pseudonym_id: string;
   awc_id: string;
@@ -359,11 +420,55 @@ export interface MeasurementListResponse {
   total: number;
   limit: number;
   offset: number;
+  next_cursor?: string | null;
+}
+
+export interface QualityZScoreSummary {
+  whz: number | null;
+  waz: number | null;
+  haz: number | null;
+  baz: number | null;
+  age_days: number;
+  adjusted_lenhei_cm: number | null;
+  posture_adjusted: boolean;
+  out_of_bounds: string[];
+}
+
+/**
+ * Response from POST /api/v1/quality/evaluate.
+ * Note: Unit traps / BIV / structural flags return HTTP 200 with
+ * `quality_status !== "VALID"` (`FLAGGED_*`) — UI must branch on `quality_status`.
+ */
+export interface QualityEvaluationResult {
+  quality_status: QualityStatus;
+  validation_error_codes: string[];
+  biv_root_cause: BivRootCause | null;
+  biv_action_hint: string | null;
+  longitudinal_flags: string[];
+  zscores: QualityZScoreSummary | null;
+}
+
+export interface AppetiteTestResponse {
+  required_min_dose_g: number;
+  passed: boolean;
+}
+
+export interface DispatchSafeResponse {
+  notif_id: string;
+  pseudonym_id: string;
+  rendered_body: string;
+  delivery_status: string;
+}
+
+export interface WhoLmsBundleResponse {
+  version: string;
+  boys: Record<string, unknown>;
+  girls: Record<string, unknown>;
 }
 
 export interface IngestionReceipt {
   batch_id: string;
-  source_type: "POSHAN_CSV" | "RCH_CSV" | "RCH_FHIR" | "REGISTER_BULK";
+  source_type: "POSHAN_CSV" | "POSHAN_EXPORT" | "RCH_CSV" | "RCH_FHIR" | "REGISTER_BULK";
   total_rows: number;
   new_rows: number;
   skipped_duplicates: number;
@@ -477,6 +582,7 @@ export interface QrVerifyResponse {
 }
 
 export interface SplinkCandidate {
+  view?: SplinkView;
   review_id: string;
   left_pseudonym_id: string;
   right_pseudonym_id: string;

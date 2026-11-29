@@ -4,7 +4,8 @@ import csv
 from datetime import date, datetime
 from functools import lru_cache
 import io
-from typing import Any
+from typing import Any, Literal
+from uuid import UUID
 
 from app.ingestion.schemas import ParsedChildRow
 from app.shared.enums import MeasurementSource
@@ -202,7 +203,11 @@ def parse_register_dicts(
                     source=default_source,
                     danger_signs=danger_signs,
                     appetite_test_passed=_parse_optional_bool(norm.get("appetite_test_passed")),
-                    client_event_id=(str(norm["client_event_id"]).strip() if norm.get("client_event_id") else None),
+                    client_event_id=(
+                        str(UUID(str(norm["client_event_id"]).strip()))
+                        if norm.get("client_event_id")
+                        else None
+                    ),
                 )
             )
         except Exception as exc:
@@ -211,24 +216,93 @@ def parse_register_dicts(
     return parsed, errors
 
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB hard upload cap
+MAX_UPLOAD_ROWS = 5000
+_ZIP_MAGIC = b"PK\x03\x04"
+
+
+class UploadTooLargeError(ValueError):
+    """Raised when uploaded file exceeds MAX_UPLOAD_BYTES."""
+
+
+class UploadFormatError(ValueError):
+    """Raised when uploaded file fails magic-byte, encoding, or row-cap validation."""
+
+
+def sniff_poshan_file_format(raw_bytes: bytes, filename: str = "") -> Literal["xlsx", "csv"]:
+    """Sniff file magic bytes (PK\\x03\\x04 for XLSX vs UTF-8 text CSV)."""
+    if not raw_bytes:
+        raise UploadFormatError("Uploaded file is empty")
+    lower_name = (filename or "").lower()
+    if raw_bytes.startswith(_ZIP_MAGIC):
+        return "xlsx"
+    if lower_name.endswith((".xlsx", ".xlsm")):
+        raise UploadFormatError(
+            "File has Excel extension but lacks valid XLSX ZIP magic bytes (PK\\x03\\x04)"
+        )
+    if b"\x00" in raw_bytes[:4096]:
+        raise UploadFormatError("Binary non-CSV file uploaded; expected UTF-8 CSV or XLSX")
+    try:
+        raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise UploadFormatError(f"CSV file must be valid UTF-8 text: {exc}") from exc
+    return "csv"
+
+
 def parse_poshan_csv_bytes(
     raw_bytes: bytes,
     default_source: MeasurementSource = MeasurementSource.POSHAN_EXPORT,
 ) -> tuple[list[ParsedChildRow], list[dict[str, Any]]]:
-    text_data = raw_bytes.decode("utf-8-sig")
+    try:
+        text_data = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise UploadFormatError(f"CSV file must be valid UTF-8 text: {exc}") from exc
+    if not text_data.strip():
+        raise UploadFormatError("Uploaded CSV file is empty")
     reader = csv.DictReader(io.StringIO(text_data))
-    return parse_register_dicts(list(reader), default_source=default_source)
+    rows: list[dict[Any, Any]] = []
+    for row in reader:
+        rows.append(row)
+        if len(rows) > MAX_UPLOAD_ROWS:
+            raise UploadFormatError(
+                f"CSV exceeds maximum allowed row limit ({MAX_UPLOAD_ROWS} rows)"
+            )
+    if not rows:
+        raise UploadFormatError("Uploaded CSV contains no data rows")
+    return parse_register_dicts(rows, default_source=default_source)
 
 
 def parse_poshan_xlsx_bytes(
     raw_bytes: bytes,
     default_source: MeasurementSource = MeasurementSource.POSHAN_EXPORT,
 ) -> tuple[list[ParsedChildRow], list[dict[str, Any]]]:
+    import zipfile
     import openpyxl
 
-    wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
-    ws = wb.active
-    rows_iter = ws.iter_rows(values_only=True)
-    headers = [str(h).strip() if h is not None else "" for h in next(rows_iter, ())]
-    dict_rows = [dict(zip(headers, row)) for row in rows_iter]
+    if not raw_bytes.startswith(_ZIP_MAGIC):
+        raise UploadFormatError("Invalid XLSX magic bytes")
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+    except (zipfile.BadZipFile, KeyError, ValueError, OSError) as exc:
+        raise UploadFormatError(f"Corrupt or invalid XLSX workbook: {exc}") from exc
+
+    try:
+        ws = wb.active
+        if ws is None:
+            raise UploadFormatError("XLSX workbook contains no active worksheet")
+        rows_iter = ws.iter_rows(values_only=True)
+        headers = [str(h).strip() if h is not None else "" for h in next(rows_iter, ())]
+        if not any(headers):
+            raise UploadFormatError("XLSX header row is empty")
+        dict_rows: list[dict[Any, Any]] = []
+        for row in rows_iter:
+            dict_rows.append(dict(zip(headers, row)))
+            if len(dict_rows) > MAX_UPLOAD_ROWS:
+                raise UploadFormatError(
+                    f"XLSX exceeds maximum allowed row limit ({MAX_UPLOAD_ROWS} rows)"
+                )
+        if not dict_rows:
+            raise UploadFormatError("XLSX contains no data rows")
+    finally:
+        wb.close()
     return parse_register_dicts(dict_rows, default_source=default_source)

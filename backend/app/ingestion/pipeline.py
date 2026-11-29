@@ -24,9 +24,11 @@ from app.ingestion.fingerprints import (
     compute_row_sha256,
 )
 from app.ingestion.parsers import (
+    UploadFormatError,
     parse_poshan_csv_bytes,
     parse_poshan_xlsx_bytes,
     parse_register_dicts,
+    sniff_poshan_file_format,
 )
 from app.ingestion.schemas import IngestionReceiptDTO, ParsedChildRow
 from app.ml_ranker.features import extract_features_from_history
@@ -393,8 +395,8 @@ async def ingest_poshan_file(
     auto_commit: bool = True,
 ) -> IngestionReceiptDTO:
     """Ingest a Poshan Tracker CSV or XLSX file through the wired Dev A + Dev B pipeline."""
-    is_xlsx = filename.lower().endswith((".xlsx", ".xlsm"))
-    if is_xlsx:
+    fmt = sniff_poshan_file_format(raw_bytes, filename)
+    if fmt == "xlsx":
         parsed_rows, row_errors = parse_poshan_xlsx_bytes(raw_bytes, default_source=MeasurementSource.POSHAN_EXPORT)
     else:
         parsed_rows, row_errors = parse_poshan_csv_bytes(raw_bytes, default_source=MeasurementSource.POSHAN_EXPORT)
@@ -455,6 +457,8 @@ async def ingest_rch_fhir_bundle(
     auto_commit: bool = True,
 ) -> IngestionReceiptDTO:
     """Parse an RCH/U-WIN FHIR Bundle via FhirRchParser and route MATERNAL/BIRTH records."""
+    if not isinstance(bundle_json, dict) or bundle_json.get("resourceType") != "Bundle":
+        raise ValueError("Payload must be a FHIR Bundle with resourceType='Bundle'")
     now_utc = get_now()
     batch_id = f"BATCH-FHIR-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6].upper()}"
     active_parser = _select_rch_parser(bundle_json, db, fhir_parser)

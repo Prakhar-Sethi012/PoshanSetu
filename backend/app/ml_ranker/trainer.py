@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date
 from functools import lru_cache
+import hashlib
+import hmac
 from pathlib import Path
 import random
 import time
@@ -24,6 +26,18 @@ MODEL_ARTIFACT_PATH = Path(__file__).resolve().parents[2] / "data" / "models" / 
 
 def _sigmoid(x: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-np.clip(x, -20.0, 20.0)))
+
+
+def _sha256_sidecar_path(artifact_path: Path) -> Path:
+    return artifact_path.with_name(f"{artifact_path.name}.sha256")
+
+
+def _compute_file_sha256(file_path: Path) -> str:
+    h = hashlib.sha256()
+    with file_path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def train_and_save_tier2_models(
@@ -139,15 +153,25 @@ def train_and_save_tier2_models(
         "training_rows": int(len(X)),
         "training_seconds": elapsed,
     }
-
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(bundle, artifact_path)
+    _sha256_sidecar_path(artifact_path).write_text(
+        f"{_compute_file_sha256(artifact_path)}  {artifact_path.name}\n",
+        encoding="utf-8",
+    )
     return bundle
 
 
 @lru_cache(maxsize=1)
 def load_or_train_tier2_bundle(artifact_path: Path = MODEL_ARTIFACT_PATH) -> dict[str, Any]:
-    """Load cached LightGBM bundle or train deterministically on first run."""
-    if artifact_path.exists():
+    """Load cached LightGBM bundle after SHA-256 verification, or train deterministically."""
+    sha_path = _sha256_sidecar_path(artifact_path)
+    if artifact_path.exists() and sha_path.exists():
+        expected = sha_path.read_text(encoding="utf-8").strip().split()[0].lower()
+        actual = _compute_file_sha256(artifact_path).lower()
+        if not hmac.compare_digest(actual, expected):
+            raise RuntimeError(
+                f"Security check failed: SHA-256 mismatch for ML artifact {artifact_path.name}"
+            )
         return joblib.load(artifact_path)
     return train_and_save_tier2_models(artifact_path=artifact_path, seed=42)

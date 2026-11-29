@@ -1,22 +1,18 @@
 from collections.abc import AsyncGenerator
-import os
-from pathlib import Path
-from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import declarative_base
+from app.core.config import get_settings
 
-_ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
-if _ROOT_ENV.exists():
-    load_dotenv(_ROOT_ENV, override=False)
-else:
-    load_dotenv(override=False)
+DATABASE_URL = get_settings().database_url
 
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql+asyncpg://poshan:poshan_dev@localhost:5432/poshan_setu",
+engine = create_async_engine(
+    DATABASE_URL,
+    echo=False,
+    pool_pre_ping=True,
+    pool_size=10,
+    max_overflow=20,
+    pool_timeout=30,
 )
-
-engine = create_async_engine(DATABASE_URL, echo=False, pool_pre_ping=True)
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
     class_=AsyncSession,

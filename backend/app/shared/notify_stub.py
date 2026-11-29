@@ -1,9 +1,9 @@
 import json
 import logging
-import os
 from typing import Protocol
 from uuid import uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.config import get_settings
 from app.shared.clock import get_now, get_redis_client
 from app.shared.notification_dto import NotificationRequestDTO, mask_otp_in_body
 
@@ -32,10 +32,8 @@ class StubNotificationDispatcher:
 
         logger.info("NOTIFY_STUB %s %s", notif_id, masked_body)
 
-        if (
-            os.getenv("ENV", "demo").lower() == "demo"
-            and os.getenv("MOCK_SMS", "true").lower() == "true"
-        ):
+        settings = get_settings()
+        if settings.env == "demo" and settings.mock_sms:
             preview_payload = json.dumps(
                 {
                     "notif_id": notif_id,

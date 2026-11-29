@@ -392,7 +392,7 @@ def test_seeded_gadchiroli_continuity_hooks_and_router() -> None:
     assert nrc_hook.pseudonym_id == hooks[HOOK_NRC_DISCHARGE_REF]
 
     # Router wiring checks
-    route_paths = {getattr(r, "path", None) for r in app.routes}
+    route_paths = set(app.openapi()["paths"].keys())
     assert "/api/v1/clinical/evaluate" in route_paths
     assert "/api/v1/clinical/evaluate-maternal" in route_paths
     assert "/api/v1/clinical/evaluate-birth" in route_paths

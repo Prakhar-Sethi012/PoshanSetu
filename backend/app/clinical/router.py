@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
 
-from app.clinical.engine import ClinicalMeasurementRequest, evaluate_clinical_measurement
+from app.clinical.engine import (
+    ClinicalEvaluateApiRequest,
+    evaluate_clinical_measurement,
+)
 from app.clinical.maternal_newborn import (
     MaternalAncInput,
     NewbornBirthInput,
@@ -11,15 +14,16 @@ from app.clinical.maternal_newborn import (
     evaluate_newborn_birth,
 )
 from app.clinical.protocol_2023 import evaluate_appetite_test
+from app.shared.auth_stub import RequireAnyAuthenticated, RequireClinicalCare
 from app.shared.clinical_dto import EvaluatedMeasurementDTO
 
 router = APIRouter(tags=["clinical"])
 
 
 class AppetiteTestRequest(BaseModel):
-    weight_kg: float
-    age_months: float
-    consumed_g: float
+    weight_kg: float = Field(ge=0.3, le=60.0)
+    age_months: float = Field(ge=0.0, le=72.0)
+    consumed_g: float = Field(ge=0.0, le=500.0)
 
 
 class AppetiteTestResponse(BaseModel):
@@ -27,27 +31,43 @@ class AppetiteTestResponse(BaseModel):
     passed: bool
 
 
-@router.get("/status")
+@router.get("/status", dependencies=[RequireAnyAuthenticated])
 async def clinical_status() -> dict[str, str]:
-    return {"module": "clinical", "status": "ok"}
+    return {"status": "ok", "module": "clinical"}
 
 
-@router.post("/evaluate", response_model=EvaluatedMeasurementDTO)
-async def evaluate_measurement(payload: ClinicalMeasurementRequest) -> EvaluatedMeasurementDTO:
+@router.post(
+    "/evaluate",
+    response_model=EvaluatedMeasurementDTO,
+    dependencies=[RequireClinicalCare],
+)
+async def evaluate_measurement(payload: ClinicalEvaluateApiRequest) -> EvaluatedMeasurementDTO:
     return evaluate_clinical_measurement(payload)
 
 
-@router.post("/evaluate-maternal", response_model=EvaluatedMeasurementDTO)
+@router.post(
+    "/evaluate-maternal",
+    response_model=EvaluatedMeasurementDTO,
+    dependencies=[RequireClinicalCare],
+)
 async def evaluate_maternal(payload: MaternalAncInput) -> EvaluatedMeasurementDTO:
     return evaluate_maternal_anc(payload)
 
 
-@router.post("/evaluate-birth", response_model=EvaluatedMeasurementDTO)
+@router.post(
+    "/evaluate-birth",
+    response_model=EvaluatedMeasurementDTO,
+    dependencies=[RequireClinicalCare],
+)
 async def evaluate_birth(payload: NewbornBirthInput) -> EvaluatedMeasurementDTO:
     return evaluate_newborn_birth(payload)
 
 
-@router.post("/appetite-test", response_model=AppetiteTestResponse)
+@router.post(
+    "/appetite-test",
+    response_model=AppetiteTestResponse,
+    dependencies=[RequireClinicalCare],
+)
 async def check_appetite_test(payload: AppetiteTestRequest) -> AppetiteTestResponse:
     min_dose, passed = evaluate_appetite_test(
         weight_kg=payload.weight_kg,

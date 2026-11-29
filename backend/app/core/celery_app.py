@@ -1,8 +1,8 @@
-import os
 from celery import Celery
 from celery.schedules import crontab
+from app.core.config import get_settings
 
-REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+REDIS_URL = get_settings().redis_url
 
 celery_app = Celery(
     "poshan_setu",
