@@ -295,23 +295,29 @@ async def list_ingestion_batches(
         )
     ).mappings().all()
     if rows:
-        return [
-            IngestionReceiptDTO(
-                batch_id=row["batch_id"],
-                source_type=row["source_type"],
-                total_rows=row["total_rows"],
-                new_rows=row["new_rows"],
-                skipped_duplicates=row["skipped_duplicates"],
-                routed_quality_guardian=row["routed_quality_guardian"],
-                routed_splink=row["routed_splink"],
-                row_errors=(
-                    json.loads(row["row_errors_json"])
-                    if isinstance(row["row_errors_json"], str)
-                    else (row["row_errors_json"] or [])
-                ),
-                evaluations=[],
-                created_at=row["created_at"],
+        receipts: list[IngestionReceiptDTO] = []
+        for row in rows:
+            new_rows = int(row["new_rows"] or 0)
+            routed_qg = int(row["routed_quality_guardian"] or 0)
+            receipts.append(
+                IngestionReceiptDTO(
+                    batch_id=row["batch_id"],
+                    source_type=row["source_type"],
+                    total_rows=int(row["total_rows"] or 0),
+                    new_rows=new_rows,
+                    skipped_duplicates=int(row["skipped_duplicates"] or 0),
+                    routed_quality_guardian=routed_qg,
+                    routed_clinical_valid=max(0, new_rows - routed_qg),
+                    routed_express_lane=0,
+                    routed_splink=int(row["routed_splink"] or 0),
+                    row_errors=(
+                        json.loads(row["row_errors_json"])
+                        if isinstance(row["row_errors_json"], str)
+                        else (row["row_errors_json"] or [])
+                    ),
+                    evaluations=[],
+                    created_at=row["created_at"],
+                )
             )
-            for row in rows
-        ]
+        return receipts
     return list(reversed(DEFAULT_FINGERPRINT_REGISTRY.batches))

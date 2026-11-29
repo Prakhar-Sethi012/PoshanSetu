@@ -65,7 +65,7 @@ class RegisterBulkRequest(BaseModel):
 
 class IngestionReceiptDTO(BaseModel):
     batch_id: str
-    source_type: Literal["POSHAN_CSV", "RCH_CSV", "RCH_FHIR", "REGISTER_BULK"]
+    source_type: Literal["POSHAN_CSV", "POSHAN_EXPORT", "RCH_CSV", "RCH_FHIR", "REGISTER_BULK"]
     total_rows: int
     new_rows: int
     skipped_duplicates: int
