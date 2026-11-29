@@ -69,6 +69,7 @@ def project_splink_queue_item(
     scores = _sanitise_comparison_payload(dict(row.comparison_payload_json or {}))
     if principal.role == Role.CDPO:
         return SplinkQueuePseudonymisedItem(
+            view="pseudonymised",
             review_id=row.review_id,
             left_pseudonym_id=row.left_pseudonym_id,
             right_pseudonym_id=row.right_pseudonym_id,
@@ -79,6 +80,7 @@ def project_splink_queue_item(
             resolved_at=row.resolved_at,
         )
     return SplinkQueueSupervisorItem(
+        view="supervisor",
         review_id=row.review_id,
         left_pseudonym_id=row.left_pseudonym_id,
         right_pseudonym_id=row.right_pseudonym_id,
@@ -764,7 +766,7 @@ class SplinkService:
                 "left_pseudonym_id": item.left_pseudonym_id,
                 "right_pseudonym_id": item.right_pseudonym_id,
                 "canonical_pseudonym_id": canonical_id,
-                "merged_pseudonym_id": merged_id,
+                "merged_duplicate_pseudonym_id": merged_id,
                 "notes": req.notes,
             },
         )
@@ -774,8 +776,8 @@ class SplinkService:
             left_pseudonym_id=item.left_pseudonym_id,
             right_pseudonym_id=item.right_pseudonym_id,
             status=item.status,
-            merged_into_pseudonym_id=merged_id,
             canonical_pseudonym_id=canonical_id,
+            merged_duplicate_pseudonym_id=merged_id,
             resolved_by=principal.user_id,
             resolved_at=now,
         )

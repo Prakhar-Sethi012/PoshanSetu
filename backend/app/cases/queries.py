@@ -99,9 +99,17 @@ class CaseQueryService:
         awc_id: str | None = None,
         pseudonym_id: str | None = None,
         limit: int = 50,
-        offset: int = 0,
+        offset: int | None = None,
         cursor: str | None = None,
     ) -> CaseListResponse:
+        if cursor is not None and offset is not None:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Cannot specify both 'cursor' and 'offset'; choose either keyset "
+                    "pagination (cursor) or offset pagination (offset)."
+                ),
+            )
         await apply_rls_context(db, principal)
         filters = []
         if status is not None:
@@ -118,14 +126,14 @@ class CaseQueryService:
         )
 
         page_filters = list(filters)
-        effective_offset = offset
+        effective_offset = offset if offset is not None else 0
         stmt = select(CaseRecord)
         if cursor is not None:
             cur = decode_keyset_cursor(cursor)
             page_filters.append(_build_case_cursor_filter(cur))
             effective_offset = 0
         else:
-            stmt = stmt.offset(offset)
+            stmt = stmt.offset(effective_offset)
 
         stmt = (
             stmt.where(*page_filters)

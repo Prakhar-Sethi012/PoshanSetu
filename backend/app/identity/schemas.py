@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.quality.validators import WHO_DAYS_PER_MONTH
 from app.shared.clock import get_now
@@ -9,6 +9,13 @@ from app.shared.identity_stub import BeneficiaryMintDTO
 _ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
 _PHONE_PATTERN = r"^(?:(?:\+91)?[6-9]\d{9}|\+[1-9]\d{7,14})$"
 _ABHA_PATTERN = r"^(?:\d{14}|\d{2}-\d{4}-\d{4}-\d{4}|\d{2}\s\d{4}\s\d{4}\s\d{4})$"
+
+
+def _require_view_in_schema(schema: dict[str, Any]) -> None:
+    req = list(schema.get("required") or [])
+    if "view" not in req:
+        req.append("view")
+    schema["required"] = req
 
 
 class IdentityMintRequest(BeneficiaryMintDTO):
@@ -39,7 +46,12 @@ class IdentityMintRequest(BeneficiaryMintDTO):
 
 
 class BeneficiaryDetailNamedResponse(BaseModel):
-    view: Literal["named"] = "named"
+    model_config = ConfigDict(json_schema_extra=_require_view_in_schema)
+
+    view: Literal["named"] = Field(
+        default="named",
+        description="Role-projected discriminator always emitted in JSON responses.",
+    )
     pseudonym_id: str
     source_child_ref: str
     awc_id: str
@@ -59,7 +71,12 @@ class BeneficiaryDetailNamedResponse(BaseModel):
 class BeneficiaryDetailPseudonymisedResponse(BaseModel):
     """CDPO view: zero PII attributes permitted on model."""
 
-    view: Literal["pseudonymised"] = "pseudonymised"
+    model_config = ConfigDict(json_schema_extra=_require_view_in_schema)
+
+    view: Literal["pseudonymised"] = Field(
+        default="pseudonymised",
+        description="Role-projected discriminator always emitted in JSON responses.",
+    )
     pseudonym_id: str
     awc_id: str
     village_lgd_code: str
@@ -73,7 +90,12 @@ class BeneficiaryDetailPseudonymisedResponse(BaseModel):
 
 
 class BeneficiaryPhcConsentedResponse(BaseModel):
-    view: Literal["phc_consented"] = "phc_consented"
+    model_config = ConfigDict(json_schema_extra=_require_view_in_schema)
+
+    view: Literal["phc_consented"] = Field(
+        default="phc_consented",
+        description="Role-projected discriminator always emitted in JSON responses.",
+    )
     pseudonym_id: str
     awc_id: str
     village_lgd_code: str
@@ -136,7 +158,12 @@ class SplinkRunResponse(BaseModel):
 class SplinkQueuePseudonymisedItem(BaseModel):
     """CDPO view: zero PII permitted."""
 
-    view: Literal["pseudonymised"] = "pseudonymised"
+    model_config = ConfigDict(json_schema_extra=_require_view_in_schema)
+
+    view: Literal["pseudonymised"] = Field(
+        default="pseudonymised",
+        description="Role-projected discriminator always emitted in JSON responses.",
+    )
     review_id: str
     left_pseudonym_id: str
     right_pseudonym_id: str
@@ -150,7 +177,12 @@ class SplinkQueuePseudonymisedItem(BaseModel):
 class SplinkQueueSupervisorItem(BaseModel):
     """Supervisor RLS-scoped decrypted comparison view."""
 
-    view: Literal["supervisor"] = "supervisor"
+    model_config = ConfigDict(json_schema_extra=_require_view_in_schema)
+
+    view: Literal["supervisor"] = Field(
+        default="supervisor",
+        description="Role-projected discriminator always emitted in JSON responses.",
+    )
     review_id: str
     left_pseudonym_id: str
     right_pseudonym_id: str
@@ -194,7 +226,13 @@ class SplinkResolveResponse(BaseModel):
     left_pseudonym_id: str
     right_pseudonym_id: str
     status: str
-    merged_into_pseudonym_id: str | None = None
-    canonical_pseudonym_id: str | None = None
+    canonical_pseudonym_id: str | None = Field(
+        default=None,
+        description="Surviving canonical beneficiary pseudonym_id retained after merge.",
+    )
+    merged_duplicate_pseudonym_id: str | None = Field(
+        default=None,
+        description="Retired duplicate beneficiary pseudonym_id that was merged into canonical_pseudonym_id.",
+    )
     resolved_by: str
     resolved_at: datetime

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cases.schemas import (
@@ -52,10 +52,25 @@ async def list_cases(
     awc_id: str | None = Query(default=None),
     pseudonym_id: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    cursor: str | None = Query(default=None),
+    offset: int | None = Query(
+        default=None,
+        ge=0,
+        description="Offset pagination (mutually exclusive with cursor).",
+    ),
+    cursor: str | None = Query(
+        default=None,
+        description="Keyset pagination cursor from previous next_cursor (mutually exclusive with offset).",
+    ),
     db: AsyncSession = Depends(get_db),
 ) -> CaseListResponse:
+    if cursor is not None and offset is not None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Cannot specify both 'cursor' and 'offset'; choose either keyset "
+                "pagination (cursor) or offset pagination (offset)."
+            ),
+        )
     return await _case_service.list_cases(
         db,
         principal,

@@ -59,10 +59,25 @@ async def list_measurements(
     awc_id: str | None = Query(default=None),
     quality_status: QualityStatus | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    cursor: str | None = Query(default=None),
+    offset: int | None = Query(
+        default=None,
+        ge=0,
+        description="Offset pagination (mutually exclusive with cursor).",
+    ),
+    cursor: str | None = Query(
+        default=None,
+        description="Keyset pagination cursor from previous next_cursor (mutually exclusive with offset).",
+    ),
     db: AsyncSession = Depends(get_db),
 ) -> MeasurementListResponse:
+    if cursor is not None and offset is not None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Cannot specify both 'cursor' and 'offset'; choose either keyset "
+                "pagination (cursor) or offset pagination (offset)."
+            ),
+        )
     await apply_rls_context(db, principal)
     base_clauses: list[str] = ["1=1"]
     params: dict[str, Any] = {"fetch_limit": limit + 1}
@@ -95,7 +110,7 @@ async def list_measurements(
     )
 
     page_clauses = list(base_clauses)
-    effective_offset = offset
+    effective_offset = offset if offset is not None else 0
     pagination_sql = "LIMIT :fetch_limit OFFSET :offset"
     if cursor is not None:
         cur = decode_keyset_cursor(cursor)
@@ -118,7 +133,7 @@ async def list_measurements(
         effective_offset = 0
         pagination_sql = "LIMIT :fetch_limit"
     else:
-        params["offset"] = offset
+        params["offset"] = effective_offset
 
     page_where_sql = " AND ".join(page_clauses)
     rows = (

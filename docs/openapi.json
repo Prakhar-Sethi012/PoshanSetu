@@ -81,7 +81,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -274,7 +273,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           },
@@ -393,7 +391,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -475,7 +472,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -561,7 +557,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -653,7 +648,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -739,7 +733,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -840,7 +833,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -941,7 +933,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -1027,7 +1018,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -1137,7 +1127,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -1228,7 +1217,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -1320,7 +1308,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -1406,7 +1393,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -1498,7 +1484,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -1590,7 +1575,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -1691,7 +1675,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -1782,7 +1765,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -1864,7 +1846,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -1959,7 +1940,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -2052,7 +2032,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -2136,7 +2115,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -2234,7 +2212,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -2356,11 +2333,19 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Offset pagination (mutually exclusive with cursor).",
               "title": "Offset"
-            }
+            },
+            "description": "Offset pagination (mutually exclusive with cursor)."
           },
           {
             "name": "cursor",
@@ -2375,8 +2360,10 @@
                   "type": "null"
                 }
               ],
+              "description": "Keyset pagination cursor from previous next_cursor (mutually exclusive with offset).",
               "title": "Cursor"
-            }
+            },
+            "description": "Keyset pagination cursor from previous next_cursor (mutually exclusive with offset)."
           },
           {
             "name": "authorization",
@@ -2423,7 +2410,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -2514,7 +2500,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -2624,7 +2609,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -2744,7 +2728,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -2864,7 +2847,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -2984,7 +2966,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -3075,7 +3056,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -3176,7 +3156,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -3296,7 +3275,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -3387,7 +3365,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -3479,7 +3456,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -3636,7 +3612,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -3718,7 +3693,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -3810,7 +3784,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -3901,7 +3874,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -3993,7 +3965,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -4085,7 +4056,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -4177,7 +4147,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -4355,7 +4324,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -4441,7 +4409,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -4533,7 +4500,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -4625,7 +4591,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -4717,7 +4682,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -4803,7 +4767,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -4885,7 +4848,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -4971,7 +4933,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -5063,7 +5024,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -5155,7 +5115,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -5241,7 +5200,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -5353,7 +5311,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -5433,7 +5390,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -5519,7 +5475,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -5611,7 +5566,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -5705,7 +5659,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -5797,7 +5750,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -5883,7 +5835,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -5989,11 +5940,19 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Offset pagination (mutually exclusive with cursor).",
               "title": "Offset"
-            }
+            },
+            "description": "Offset pagination (mutually exclusive with cursor)."
           },
           {
             "name": "cursor",
@@ -6008,8 +5967,10 @@
                   "type": "null"
                 }
               ],
+              "description": "Keyset pagination cursor from previous next_cursor (mutually exclusive with offset).",
               "title": "Cursor"
-            }
+            },
+            "description": "Keyset pagination cursor from previous next_cursor (mutually exclusive with offset)."
           },
           {
             "name": "authorization",
@@ -6056,7 +6017,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -6138,7 +6098,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -6224,7 +6183,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -6308,7 +6266,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -6400,7 +6357,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -6486,7 +6442,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -6572,7 +6527,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -6658,7 +6612,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -6750,7 +6703,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -6842,7 +6794,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -6934,7 +6885,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -7026,7 +6976,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -7112,7 +7061,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -7204,7 +7152,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -7306,7 +7253,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -7390,7 +7336,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -7476,7 +7421,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -7565,7 +7509,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -7657,7 +7600,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -7743,7 +7685,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -7832,7 +7773,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -7926,7 +7866,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -8012,7 +7951,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -8094,7 +8032,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -8180,7 +8117,6 @@
                   "type": "null"
                 }
               ],
-              "default": "GDC-BLK-01",
               "title": "X-Dev-Scope-Id"
             }
           }
@@ -8603,6 +8539,7 @@
             "type": "string",
             "const": "named",
             "title": "View",
+            "description": "Role-projected discriminator always emitted in JSON responses.",
             "default": "named"
           },
           "pseudonym_id": {
@@ -8684,7 +8621,8 @@
           "migration_status",
           "school_going_flag",
           "child_name",
-          "mother_name"
+          "mother_name",
+          "view"
         ],
         "title": "BeneficiaryDetailNamedResponse"
       },
@@ -8694,6 +8632,7 @@
             "type": "string",
             "const": "pseudonymised",
             "title": "View",
+            "description": "Role-projected discriminator always emitted in JSON responses.",
             "default": "pseudonymised"
           },
           "pseudonym_id": {
@@ -8748,7 +8687,8 @@
           "sex",
           "dob_year",
           "migration_status",
-          "school_going_flag"
+          "school_going_flag",
+          "view"
         ],
         "title": "BeneficiaryDetailPseudonymisedResponse",
         "description": "CDPO view: zero PII attributes permitted on model."
@@ -8759,6 +8699,7 @@
             "type": "string",
             "const": "phc_consented",
             "title": "View",
+            "description": "Role-projected discriminator always emitted in JSON responses.",
             "default": "phc_consented"
           },
           "pseudonym_id": {
@@ -8854,7 +8795,8 @@
           "sector_id",
           "block_id",
           "sex",
-          "consent_active"
+          "consent_active",
+          "view"
         ],
         "title": "BeneficiaryPhcConsentedResponse"
       },
@@ -9230,6 +9172,7 @@
             "type": "string",
             "const": "named",
             "title": "View",
+            "description": "Role-projected discriminator always emitted in JSON responses.",
             "default": "named"
           },
           "case_id": {
@@ -9379,7 +9322,8 @@
           "tier1_primary_flag",
           "care_level",
           "is_express_lane",
-          "created_at"
+          "created_at",
+          "view"
         ],
         "title": "CaseNamedListItem"
       },
@@ -9389,6 +9333,7 @@
             "type": "string",
             "const": "named",
             "title": "View",
+            "description": "Role-projected discriminator always emitted in JSON responses.",
             "default": "named"
           },
           "case_id": {
@@ -9593,7 +9538,8 @@
           "tier1_primary_flag",
           "care_level",
           "is_express_lane",
-          "escalation_level"
+          "escalation_level",
+          "view"
         ],
         "title": "CaseNamedResponse"
       },
@@ -9603,6 +9549,7 @@
             "type": "string",
             "const": "phc_consented",
             "title": "View",
+            "description": "Role-projected discriminator always emitted in JSON responses.",
             "default": "phc_consented"
           },
           "case_id": {
@@ -9731,7 +9678,8 @@
           "tier1_primary_flag",
           "care_level",
           "is_express_lane",
-          "created_at"
+          "created_at",
+          "view"
         ],
         "title": "CasePhcConsentedListItem"
       },
@@ -9741,6 +9689,7 @@
             "type": "string",
             "const": "phc_consented",
             "title": "View",
+            "description": "Role-projected discriminator always emitted in JSON responses.",
             "default": "phc_consented"
           },
           "case_id": {
@@ -9913,7 +9862,8 @@
           "status",
           "tier1_primary_flag",
           "care_level",
-          "is_express_lane"
+          "is_express_lane",
+          "view"
         ],
         "title": "CasePhcConsentedResponse"
       },
@@ -9923,6 +9873,7 @@
             "type": "string",
             "const": "pseudonymised",
             "title": "View",
+            "description": "Role-projected discriminator always emitted in JSON responses.",
             "default": "pseudonymised"
           },
           "case_id": {
@@ -10050,7 +10001,8 @@
           "tier1_primary_flag",
           "care_level",
           "is_express_lane",
-          "created_at"
+          "created_at",
+          "view"
         ],
         "title": "CasePseudonymisedListItem",
         "description": "CDPO list item: zero PII attributes permitted."
@@ -10061,6 +10013,7 @@
             "type": "string",
             "const": "pseudonymised",
             "title": "View",
+            "description": "Role-projected discriminator always emitted in JSON responses.",
             "default": "pseudonymised"
           },
           "case_id": {
@@ -10210,7 +10163,8 @@
           "tier1_primary_flag",
           "care_level",
           "is_express_lane",
-          "escalation_level"
+          "escalation_level",
+          "view"
         ],
         "title": "CasePseudonymisedResponse",
         "description": "CDPO view: zero PII fields permitted."
@@ -15024,6 +14978,7 @@
             "type": "string",
             "const": "pseudonymised",
             "title": "View",
+            "description": "Role-projected discriminator always emitted in JSON responses.",
             "default": "pseudonymised"
           },
           "review_id": {
@@ -15082,7 +15037,8 @@
           "right_pseudonym_id",
           "match_probability",
           "comparison_scores",
-          "status"
+          "status",
+          "view"
         ],
         "title": "SplinkQueuePseudonymisedItem",
         "description": "CDPO view: zero PII permitted."
@@ -15128,6 +15084,7 @@
             "type": "string",
             "const": "supervisor",
             "title": "View",
+            "description": "Role-projected discriminator always emitted in JSON responses.",
             "default": "supervisor"
           },
           "review_id": {
@@ -15254,7 +15211,8 @@
           "right_pseudonym_id",
           "match_probability",
           "comparison_scores",
-          "status"
+          "status",
+          "view"
         ],
         "title": "SplinkQueueSupervisorItem",
         "description": "Supervisor RLS-scoped decrypted comparison view."
@@ -15321,17 +15279,6 @@
             "type": "string",
             "title": "Status"
           },
-          "merged_into_pseudonym_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Merged Into Pseudonym Id"
-          },
           "canonical_pseudonym_id": {
             "anyOf": [
               {
@@ -15341,7 +15288,20 @@
                 "type": "null"
               }
             ],
-            "title": "Canonical Pseudonym Id"
+            "title": "Canonical Pseudonym Id",
+            "description": "Surviving canonical beneficiary pseudonym_id retained after merge."
+          },
+          "merged_duplicate_pseudonym_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged Duplicate Pseudonym Id",
+            "description": "Retired duplicate beneficiary pseudonym_id that was merged into canonical_pseudonym_id."
           },
           "resolved_by": {
             "type": "string",

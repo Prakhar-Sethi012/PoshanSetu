@@ -8,6 +8,8 @@ from sqlalchemy import delete, select
 from app.auth.models import AuthSession, User
 from app.auth.security import hash_mpin
 from app.cases.models import CaseEvent, CaseRecord
+from app.demo.service import _DEMO_PERSONAS
+from app.identity.lgd_registry import get_lgd_hierarchy_map
 from app.identity.models import Beneficiary
 from app.main import app, create_app
 from app.shared import clock
@@ -36,7 +38,17 @@ async def test_demo_switch_role_all_six_roles_time_warp_reset_and_prod_guard(
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://testserver"
         ) as client:
-            # 1. Switch across all 6 roles and verify /auth/me authenticates each issued JWT
+            # 1. Switch across all 6 roles, verify /auth/me authenticates each issued JWT,
+            # and verify default _DEMO_PERSONAS scopes align with canonical gadchiroli_lgd_hierarchy.csv
+            canonical_row0 = get_lgd_hierarchy_map()["AWC-GDC-001"]
+            expected_scopes = {
+                Role.AWW: ("awc_id", canonical_row0.awc_id),
+                Role.ASHA: ("village_lgd_code", canonical_row0.village_lgd_code),
+                Role.SUPERVISOR: ("sector_id", canonical_row0.sector_id),
+                Role.CDPO: ("block_id", canonical_row0.block_id),
+                Role.PHC_MO: ("phc_id", canonical_row0.phc_id),
+                Role.DPO: ("district_id", canonical_row0.district_id),
+            }
             for role in (
                 Role.AWW,
                 Role.ASHA,
@@ -45,6 +57,10 @@ async def test_demo_switch_role_all_six_roles_time_warp_reset_and_prod_guard(
                 Role.PHC_MO,
                 Role.DPO,
             ):
+                _uid, persona_field, persona_scope = _DEMO_PERSONAS[role]
+                exp_field, exp_scope = expected_scopes[role]
+                assert (persona_field, persona_scope) == (exp_field, exp_scope)
+
                 sw = await client.post(
                     "/api/v1/demo/switch-role",
                     json={"role": role.value},
@@ -52,6 +68,7 @@ async def test_demo_switch_role_all_six_roles_time_warp_reset_and_prod_guard(
                 assert sw.status_code == 200
                 sw_data = sw.json()
                 assert sw_data["principal"]["role"] == role.value
+                assert sw_data["principal"][exp_field] == exp_scope
 
                 me = await client.get(
                     "/api/v1/auth/me",
@@ -59,6 +76,7 @@ async def test_demo_switch_role_all_six_roles_time_warp_reset_and_prod_guard(
                 )
                 assert me.status_code == 200
                 assert me.json()["role"] == role.value
+                assert me.json()[exp_field] == exp_scope
 
             # 2. Create unacknowledged Express Lane case and trigger +2h Time-Warp -> CDPO L2 escalation
             async with AsyncSessionLocal() as db:
@@ -186,11 +204,12 @@ async def test_demo_switch_role_all_six_roles_time_warp_reset_and_prod_guard(
             assert outbox_404.status_code == 404
     finally:
         clock.reset_time_offset()
+        cleanup_uids = list({*extra_user_ids, *(uid for uid, _, _ in _DEMO_PERSONAS.values())})
         async with AsyncSessionLocal() as db:
             await set_system_rls_context(db)
             await db.execute(delete(CaseEvent).where(CaseEvent.case_id == case_id))
             await db.execute(delete(CaseRecord).where(CaseRecord.case_id == case_id))
             await db.execute(delete(Beneficiary).where(Beneficiary.pseudonym_id == pid))
-            await db.execute(delete(AuthSession).where(AuthSession.user_id.in_(extra_user_ids)))
-            await db.execute(delete(User).where(User.user_id.in_(extra_user_ids)))
+            await db.execute(delete(AuthSession).where(AuthSession.user_id.in_(cleanup_uids)))
+            await db.execute(delete(User).where(User.user_id.in_(cleanup_uids)))
             await db.commit()

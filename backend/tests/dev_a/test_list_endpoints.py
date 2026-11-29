@@ -352,6 +352,15 @@ async def test_role_scoped_list_endpoints_cases_handovers_and_measurements(
             assert c_filtered.status_code == 200
             assert c_filtered.json()["total"] == 1
             assert c_filtered.json()["items"][0]["case_id"] == case_express_urgent
+            assert c_aww_data["items"][0]["view"] == "named"
+            assert c_cdpo_data["items"][0]["view"] == "pseudonymised"
+            assert c_phc_items[case_express_urgent]["view"] == "phc_consented"
+
+            # Mutually exclusive cursor + offset -> HTTP 422 on /cases
+            c_both = await client.get(
+                "/api/v1/cases?cursor=opaque-cursor&offset=0", headers=cdpo_h
+            )
+            assert c_both.status_code == 422
 
             assert (await client.get("/api/v1/cases", headers=dpo_h)).status_code == 403
 
@@ -410,6 +419,12 @@ async def test_role_scoped_list_endpoints_cases_handovers_and_measurements(
             assert m_phc_map[meas_u2]["waz"] is None
             assert m_phc_map[meas_u2]["haz"] is None
             assert m_phc_map[meas_u2]["baz"] is None
+
+            # Mutually exclusive cursor + offset -> HTTP 422 on /measurements
+            m_both = await client.get(
+                "/api/v1/measurements?cursor=opaque-cursor&offset=0", headers=aww_h
+            )
+            assert m_both.status_code == 422
 
             assert (await client.get("/api/v1/measurements", headers=dpo_h)).status_code == 403
     finally:

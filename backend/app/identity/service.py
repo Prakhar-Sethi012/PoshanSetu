@@ -63,6 +63,7 @@ def project_beneficiary_detail(
     """Project beneficiary detail according to the caller's RBAC role and PHC consent."""
     if principal.role == Role.CDPO:
         return BeneficiaryDetailPseudonymisedResponse(
+            view="pseudonymised",
             pseudonym_id=beneficiary.pseudonym_id,
             awc_id=beneficiary.awc_id,
             village_lgd_code=beneficiary.village_lgd_code,
@@ -77,6 +78,7 @@ def project_beneficiary_detail(
     if principal.role == Role.PHC_MO:
         if not consent_active or pii_row is None:
             return BeneficiaryPhcConsentedResponse(
+                view="phc_consented",
                 pseudonym_id=beneficiary.pseudonym_id,
                 awc_id=beneficiary.awc_id,
                 village_lgd_code=beneficiary.village_lgd_code,
@@ -91,6 +93,7 @@ def project_beneficiary_detail(
                 clinical_summary="REDACTED",
             )
         return BeneficiaryPhcConsentedResponse(
+            view="phc_consented",
             pseudonym_id=beneficiary.pseudonym_id,
             awc_id=beneficiary.awc_id,
             village_lgd_code=beneficiary.village_lgd_code,
@@ -107,6 +110,7 @@ def project_beneficiary_detail(
     if pii_row is None:
         raise HTTPException(status_code=404, detail="Beneficiary PII not found")
     return BeneficiaryDetailNamedResponse(
+        view="named",
         pseudonym_id=beneficiary.pseudonym_id,
         source_child_ref=beneficiary.source_child_ref,
         awc_id=beneficiary.awc_id,

@@ -408,12 +408,14 @@ async def test_splink_three_tier_auto_merge_queue_rbac_resolve_and_mother_child(
             sup_q = await client.get("/api/v1/splink/queue", headers=sup_hdr)
             assert sup_q.status_code == 200
             sup_item = next(i for i in sup_q.json()["items"] if i["review_id"] == review_id)
+            assert sup_item["view"] == "supervisor"
             assert sup_item["left_child_name"] is not None
             assert sup_item["right_child_name"] is not None
 
             cdpo_q = await client.get("/api/v1/splink/queue", headers=cdpo_hdr)
             assert cdpo_q.status_code == 200
             cdpo_item = next(i for i in cdpo_q.json()["items"] if i["review_id"] == review_id)
+            assert cdpo_item["view"] == "pseudonymised"
             for pii_field in (
                 "left_child_name",
                 "right_child_name",
@@ -432,7 +434,9 @@ async def test_splink_three_tier_auto_merge_queue_rbac_resolve_and_mother_child(
             )
             assert resolve_resp.status_code == 200
             assert resolve_resp.json()["status"] == "CONFIRMED_MERGE"
-            assert resolve_resp.json()["merged_into_pseudonym_id"] == p_grey
+            assert resolve_resp.json()["canonical_pseudonym_id"] == p1
+            assert resolve_resp.json()["merged_duplicate_pseudonym_id"] == p_grey
+            assert "merged_into_pseudonym_id" not in resolve_resp.json()
 
             replay_resolve = await client.post(
                 f"/api/v1/splink/{review_id}/resolve",
@@ -517,7 +521,7 @@ async def test_splink_resolve_keep_separate_preserves_records(
             )
             assert keep_resp.status_code == 200
             assert keep_resp.json()["status"] == "KEPT_SEPARATE"
-            assert keep_resp.json()["merged_into_pseudonym_id"] is None
+            assert keep_resp.json()["merged_duplicate_pseudonym_id"] is None
 
         async with AsyncSessionLocal() as db:
             await set_system_rls_context(db)

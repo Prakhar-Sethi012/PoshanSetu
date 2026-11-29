@@ -1,10 +1,12 @@
 import type {
   AppetiteTestResponse,
   AuditVerifyResult,
-  BeneficiaryDetailResponse,
+  BeneficiaryDetailNamedResponse,
   BlockTriageStateResponse,
   CaseDetail,
   CaseListResponse,
+  CaseNamedListItem,
+  CaseNamedResponse,
   CaseReferralQrResponse,
   CaseVerifyArrivalResponse,
   CaseWorklistItem,
@@ -90,7 +92,7 @@ export const MOCK_TOKEN_RESPONSE: TokenResponse = {
 };
 
 // Storyboard Flows 1-5 + 3 Continuity Hooks
-export const MOCK_CASES: CaseWorklistItem[] = [
+export const MOCK_CASES: CaseNamedListItem[] = [
   {
     view: "named",
     case_id: "CASE-GDC-001",
@@ -100,7 +102,6 @@ export const MOCK_CASES: CaseWorklistItem[] = [
     sector_id: "GDC-SEC-01",
     block_id: "GDC-BLK-01",
     phc_id: "PHC-GDC-01",
-    consent_active: true,
     status: "REFERRED",
     tier1_primary_flag: "SAM_COMPLICATED",
     care_level: "EXPRESS_LANE_NRC",
@@ -147,7 +148,6 @@ export const MOCK_CASES: CaseWorklistItem[] = [
     sector_id: "GDC-SEC-01",
     block_id: "GDC-BLK-01",
     phc_id: "PHC-GDC-02",
-    consent_active: true,
     status: "POST_DISCHARGE_FOLLOWUP",
     tier1_primary_flag: "SAM_COMPLICATED",
     care_level: "EXPRESS_LANE_NRC",
@@ -171,7 +171,6 @@ export const MOCK_CASES: CaseWorklistItem[] = [
     sector_id: "GDC-SEC-01",
     block_id: "GDC-BLK-01",
     phc_id: "PHC-GDC-01",
-    consent_active: false,
     status: "FLAGGED",
     tier1_primary_flag: "DAY1_FACILITY_CARE_LBW",
     care_level: "SNCU_FACILITY_REFERRAL",
@@ -242,7 +241,7 @@ export const MOCK_PHC_INBOX: PhcInboxResponse = {
   batch_triage_active: false,
 };
 
-export const MOCK_CASE_DETAIL: CaseDetail = {
+export const MOCK_CASE_DETAIL: CaseNamedResponse = {
   view: "named",
   case_id: "CASE-GDC-001",
   pseudonym_id: "PS-GDC-104A2B",
@@ -251,7 +250,6 @@ export const MOCK_CASE_DETAIL: CaseDetail = {
   sector_id: "GDC-SEC-01",
   block_id: "GDC-BLK-01",
   phc_id: "PHC-GDC-01",
-  consent_active: true,
   status: "REFERRED",
   tier1_primary_flag: "SAM_COMPLICATED",
   care_level: "EXPRESS_LANE_NRC",
@@ -373,7 +371,7 @@ export const MOCK_BENEFICIARY_MINT: MintedBeneficiaryResult = {
   created_new: true,
 };
 
-export const MOCK_BENEFICIARY_DETAIL: BeneficiaryDetailResponse = {
+export const MOCK_BENEFICIARY_DETAIL: BeneficiaryDetailNamedResponse = {
   view: "named",
   pseudonym_id: "PS-GDC-104A2B",
   source_child_ref: "PT-AWC001-0042",
@@ -384,7 +382,6 @@ export const MOCK_BENEFICIARY_DETAIL: BeneficiaryDetailResponse = {
   district_id: "GDC",
   sex: "M",
   dob: "2025-09-15",
-  dob_year: 2025,
   migration_status: "RESIDENT",
   school_going_flag: false,
   child_name: "Aarav Madavi",
@@ -742,8 +739,8 @@ export const MOCK_SPLINK_RESOLVE: SplinkResolveResponse = {
   left_pseudonym_id: "PS-GDC-512B01",
   right_pseudonym_id: "PS-GDC-887E11",
   status: "CONFIRMED_MERGE",
-  merged_into_pseudonym_id: "PS-GDC-887E11",
   canonical_pseudonym_id: "PS-GDC-512B01",
+  merged_duplicate_pseudonym_id: "PS-GDC-887E11",
   resolved_by: "demo-sup-01",
   resolved_at: "2026-11-28T11:30:00Z",
 };
@@ -1003,15 +1000,51 @@ export const MOCK_DISPATCH_SAFE: DispatchSafeResponse = {
   delivery_status: "MOCK_SENT",
 };
 
-function projectCaseDetailForRole(detail: CaseDetail, role?: Role): CaseDetail {
+function projectCaseDetailForRole(detail: CaseNamedResponse, role?: Role): CaseDetail {
   if (role === "CDPO") {
-    const { child_name: _cn, mother_name: _mn, ...rest } = detail;
+    const {
+      view: _v,
+      child_name: _cn,
+      mother_name: _mn,
+      admission_weight_kg: _aw,
+      discharge_weight_kg: _dw,
+      target_weight_kg: _tw,
+      ...rest
+    } = detail;
     return { ...rest, view: "pseudonymised" };
   }
   if (role === "PHC_MO") {
-    return { ...detail, view: "phc_consented", consent_active: true };
+    const {
+      view: _v,
+      village_lgd_code: _vlg,
+      sector_id: _sec,
+      block_id: _blk,
+      owner_user_id: _oui,
+      owner_role: _or,
+      ...rest
+    } = detail;
+    return { ...rest, view: "phc_consented", consent_active: true };
   }
   return { ...detail, view: "named" };
+}
+
+function projectCaseListItemForRole(item: CaseNamedListItem, role?: Role): CaseWorklistItem {
+  if (role === "CDPO") {
+    const { view: _v, child_name: _cn, mother_name: _mn, ...rest } = item;
+    return { ...rest, view: "pseudonymised" };
+  }
+  if (role === "PHC_MO") {
+    const {
+      view: _v,
+      village_lgd_code: _vlg,
+      sector_id: _sec,
+      block_id: _blk,
+      owner_user_id: _oui,
+      ...rest
+    } = item;
+    return { ...rest, view: "phc_consented", consent_active: true };
+  }
+  return item;
 }
 
 export function getMockFixture<T>(
@@ -1093,7 +1126,7 @@ export function getMockFixture<T>(
         block_id: MOCK_BENEFICIARY_DETAIL.block_id,
         district_id: MOCK_BENEFICIARY_DETAIL.district_id,
         sex: MOCK_BENEFICIARY_DETAIL.sex,
-        dob_year: MOCK_BENEFICIARY_DETAIL.dob_year,
+        dob_year: Number(MOCK_BENEFICIARY_DETAIL.dob.slice(0, 4)),
         migration_status: MOCK_BENEFICIARY_DETAIL.migration_status,
         school_going_flag: MOCK_BENEFICIARY_DETAIL.school_going_flag,
       } as T;
@@ -1203,7 +1236,10 @@ export function getMockFixture<T>(
 
   // Cases, PHC & CDPO (strict sub-routes matched before /api/v1/cases/{id})
   if (m === "GET" && normalized === "/api/v1/cases") {
-    return MOCK_CASE_LIST as T;
+    return {
+      ...MOCK_CASE_LIST,
+      items: MOCK_CASES.map((item) => projectCaseListItemForRole(item, effectiveRole)),
+    } as T;
   }
   if (m === "GET" && normalized === "/api/v1/phc/inbox") {
     return MOCK_PHC_INBOX as T;
