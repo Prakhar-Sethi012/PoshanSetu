@@ -1,0 +1,221 @@
+import { useRef, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
+import { apiClient } from "../../../api/client";
+import { usePrincipal } from "../../../core/auth/AuthContext";
+import { errorKey } from "../../../core/errors";
+import { Icon } from "../../../core/ui/Icon";
+import { FieldError, Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
+import { isPhone, normalizeLoginId } from "../../entry/loginRules";
+import { childCategory, toDateKey } from "./dates";
+
+interface MintResult {
+  pseudonym_id: string;
+  created_new: boolean;
+}
+
+type Field = "child" | "mother" | "dob" | "sex" | "phone" | "form";
+
+/** One reference per form, so pressing Save again after a lost reply cannot add the child twice. */
+function newReference(): string {
+  const random = crypto.getRandomValues(new Uint32Array(2));
+  return `APP-${Array.from(random, (part) => part.toString(16).padStart(8, "0")).join("")}`;
+}
+
+export default function AddBeneficiaryPage() {
+  const { t } = useTranslation(["common", "errors"]);
+  const navigate = useNavigate();
+  const principal = usePrincipal();
+  const reference = useRef(newReference());
+  const [child, setChild] = useState("");
+  const [mother, setMother] = useState("");
+  const [dob, setDob] = useState("");
+  const [sex, setSex] = useState<"F" | "M" | null>(null);
+  const [phone, setPhone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ field: Field; key: string } | null>(null);
+  const [result, setResult] = useState<MintResult | null>(null);
+
+  const today = toDateKey(new Date());
+  const category = childCategory(dob, today);
+
+  const fail = (field: Field, key: string) => setError({ field, key });
+  const message = (field: Field) =>
+    error?.field === field ? t(error.key, { ns: "errors" }) : null;
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    if (!child.trim()) return fail("child", "name");
+    if (!mother.trim()) return fail("mother", "name");
+    if (!category) return fail("dob", "dob");
+    if (!sex) return fail("sex", "sex");
+    if (phone.trim() && !isPhone(phone)) return fail("phone", "phone");
+    const { awc_id, village_lgd_code, sector_id, block_id, district_id } = principal;
+    if (!awc_id || !village_lgd_code || !sector_id || !block_id || !district_id) {
+      return fail("form", "scope");
+    }
+    setBusy(true);
+    try {
+      setResult(
+        await apiClient.post<MintResult>("/api/v1/identity/mint", {
+          source_child_ref: reference.current,
+          awc_id,
+          village_lgd_code,
+          sector_id,
+          block_id,
+          district_id,
+          sex,
+          dob,
+          child_name: child.trim(),
+          mother_name: mother.trim(),
+          guardian_phone: phone.trim() ? `+91${normalizeLoginId(phone)}` : null,
+        }),
+      );
+    } catch (err) {
+      fail("form", errorKey(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reset = () => {
+    reference.current = newReference();
+    setChild("");
+    setMother("");
+    setDob("");
+    setSex(null);
+    setPhone("");
+    setResult(null);
+  };
+
+  if (result) {
+    return (
+      <Screen>
+        <Header title={t("add.title")} backTo="/beneficiaries" action={<LanguageSelect />} />
+        <Main>
+          <div role="status" className="card flex flex-col items-center gap-3 p-6 text-center">
+            <span className="rounded-full bg-ok-soft p-4 text-ok">
+              <Icon name="check" size={40} />
+            </span>
+            <p className="text-lg font-bold">
+              {t(result.created_new ? "add.saved" : "add.exists", { id: result.pseudonym_id })}
+            </p>
+            {apiClient.getMode() === "mock" && (
+              <p className="rounded-xl bg-warn-soft p-3 font-semibold text-warn">
+                {t("add.saved_demo")}
+              </p>
+            )}
+          </div>
+          <button type="button" className="btn-primary" onClick={reset}>
+            <Icon name="plus" />
+            {t("add.another")}
+          </button>
+          <button type="button" className="btn-outline" onClick={() => navigate("/beneficiaries")}>
+            {t("ben.title")}
+          </button>
+        </Main>
+      </Screen>
+    );
+  }
+
+  const sexButton = (value: "F" | "M", label: string) => (
+    <button
+      type="button"
+      aria-pressed={sex === value}
+      className={`min-h-[64px] rounded-xl border-2 text-lg font-bold ${
+        sex === value ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
+      }`}
+      onClick={() => setSex(value)}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <Screen>
+      <Header title={t("add.title")} backTo="/beneficiaries" action={<LanguageSelect />} />
+      <Main>
+        <p className="rounded-xl bg-brand-soft p-3">{t("add.child_only")}</p>
+        <form onSubmit={(event) => void submit(event)} noValidate className="card flex flex-col gap-4 p-5">
+          <div>
+            <label htmlFor="child" className="mb-2 block font-semibold">
+              {t("add.child_name")}
+            </label>
+            <input
+              id="child"
+              className="field"
+              autoComplete="off"
+              maxLength={80}
+              value={child}
+              onChange={(event) => setChild(event.target.value)}
+            />
+            <FieldError id="child-error">{message("child")}</FieldError>
+          </div>
+          <div>
+            <label htmlFor="mother" className="mb-2 block font-semibold">
+              {t("add.mother_name")}
+            </label>
+            <input
+              id="mother"
+              className="field"
+              autoComplete="off"
+              maxLength={80}
+              value={mother}
+              onChange={(event) => setMother(event.target.value)}
+            />
+            <FieldError id="mother-error">{message("mother")}</FieldError>
+          </div>
+          <div>
+            <label htmlFor="dob" className="mb-2 block font-semibold">
+              {t("add.dob")}
+            </label>
+            <input
+              id="dob"
+              type="date"
+              className="field"
+              max={today}
+              value={dob}
+              onChange={(event) => setDob(event.target.value)}
+            />
+            {category && (
+              <p className="mt-2 font-semibold">
+                {t("add.category", { name: t(`cat.${category}`) })}
+              </p>
+            )}
+            <FieldError id="dob-error">{message("dob")}</FieldError>
+          </div>
+          <div role="group" aria-labelledby="sex-label">
+            <p id="sex-label" className="mb-2 font-semibold">
+              {t("add.sex")}
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              {sexButton("F", t("add.girl"))}
+              {sexButton("M", t("add.boy"))}
+            </div>
+            <FieldError id="sex-error">{message("sex")}</FieldError>
+          </div>
+          <div>
+            <label htmlFor="family-phone" className="mb-2 block font-semibold">
+              {t("add.phone")}
+            </label>
+            <input
+              id="family-phone"
+              className="field"
+              inputMode="tel"
+              autoComplete="off"
+              value={phone}
+              onChange={(event) => setPhone(event.target.value)}
+            />
+            <FieldError id="phone-error">{message("phone")}</FieldError>
+          </div>
+          <p className="text-muted">{t("add.no_aadhaar")}</p>
+          <FieldError id="add-error">{message("form")}</FieldError>
+          <button type="submit" className="btn-primary" disabled={busy}>
+            {t(busy ? "ui.loading" : "add.save")}
+          </button>
+        </form>
+      </Main>
+    </Screen>
+  );
+}

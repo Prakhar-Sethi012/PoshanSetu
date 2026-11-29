@@ -72,10 +72,11 @@ export class ApiError extends Error {
 const isDemoFrontendEnv = (): boolean => import.meta.env.VITE_ENV === "demo";
 
 const DEFAULT_CONFIG: ApiClientConfig = {
-  mode: (import.meta.env.VITE_API_MODE as ApiMode) === "live" ? "live" : "mock",
-  baseUrl: import.meta.env.VITE_API_BASE_URL || "http://localhost:8000",
-  devRole: "AWW",
-  devScopeId: "GDC-BLK-01",
+  mode: API_MODE,
+  // In dev an empty base URL goes through the Vite /api proxy, so the refresh cookie is same-origin.
+  baseUrl: import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? "" : "http://localhost:8000"),
+  // Stub role headers are mock-only: in live mode a signed-out user must never be treated as an AWW.
+  devRole: API_MODE === "mock" ? "AWW" : undefined,
   locale: "mr",
 };
 

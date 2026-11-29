@@ -2,5 +2,18 @@
   "network_offline": "Device offline — saved to local outbox.",
   "biv_remeasure": "Biologically implausible value detected. Please re-measure.",
   "unauthorized": "You do not have permission for this portal scope.",
-  "audit_tamper": "Audit log integrity verification failed."
+  "audit_tamper": "Audit log integrity verification failed.",
+  "login_id": "Enter your mobile number or user ID.",
+  "mpin": "Enter all 4 digits.",
+  "bad_login": "Number or password is wrong.",
+  "no_server": "Cannot reach the server. Check the internet and try again.",
+  "generic": "Something went wrong. Try again.",
+  "phone": "Enter a 10-digit mobile number.",
+  "otp": "The OTP is wrong.",
+  "mismatch": "The two passwords are not the same.",
+  "name": "Enter the name.",
+  "dob": "Choose a date of birth for a child up to 6 years.",
+  "sex": "Choose girl or boy.",
+  "scope": "Your account has no village or sector, so the server cannot accept a new child.",
+  "storage": "Could not save on this phone."
 }
