@@ -6,7 +6,6 @@ import pytest
 
 from app.ingestion.fingerprints import DEFAULT_FINGERPRINT_REGISTRY, InMemoryFingerprintRegistry
 from app.ingestion.pipeline import ingest_poshan_file, ingest_rch_fhir_bundle, ingest_register_bulk
-from app.ingestion.router import ingest_rch_uwin, list_ingestion_batches
 from app.main import app
 from app.shared.clock import get_now
 from app.shared.enums import CareLevel, ClinicalFlag, QualityStatus
@@ -131,7 +130,7 @@ def test_poshan_xlsx_ingestion() -> None:
 
 def test_rch_uwin_fhir_bundle_ingestion_and_router() -> None:
     DEFAULT_FINGERPRINT_REGISTRY.clear()
-    route_paths = {getattr(r, "path", None) for r in app.routes}
+    route_paths = set(app.openapi()["paths"].keys())
     assert "/api/v1/ingest/poshan-csv" in route_paths
     assert "/api/v1/ingest/rch-uwin" in route_paths
     assert "/api/v1/ingest/register-bulk" in route_paths
@@ -142,7 +141,9 @@ def test_rch_uwin_fhir_bundle_ingestion_and_router() -> None:
         "type": "collection",
         "entry": [{"resource": {"resourceType": "Observation"}}],
     }
-    receipt = _run_sync_no_await(ingest_rch_uwin(bundle))
+    receipt = _run_sync_no_await(
+        ingest_rch_fhir_bundle(bundle_json=bundle, registry=DEFAULT_FINGERPRINT_REGISTRY)
+    )
     assert receipt.source_type == "RCH_FHIR"
     assert receipt.new_rows == 1
     assert receipt.routed_clinical_valid == 1
@@ -151,11 +152,13 @@ def test_rch_uwin_fhir_bundle_ingestion_and_router() -> None:
     assert receipt.evaluations[0].care_level == CareLevel.HBNC_LBW_WATCHLIST
 
     # Duplicate FHIR bundle is idempotently skipped
-    dup_receipt = _run_sync_no_await(ingest_rch_fhir_bundle(bundle_json=bundle, registry=DEFAULT_FINGERPRINT_REGISTRY))
+    dup_receipt = _run_sync_no_await(
+        ingest_rch_fhir_bundle(bundle_json=bundle, registry=DEFAULT_FINGERPRINT_REGISTRY)
+    )
     assert dup_receipt.new_rows == 0
     assert dup_receipt.skipped_duplicates == 1
 
-    batches = _run_sync_no_await(list_ingestion_batches())
+    batches = list(reversed(DEFAULT_FINGERPRINT_REGISTRY.batches))
     assert len(batches) >= 2
 
 

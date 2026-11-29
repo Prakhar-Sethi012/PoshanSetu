@@ -1,107 +1,104 @@
+from __future__ import annotations
+
 import hashlib
 import hmac
 import json
 import logging
-import os
 import time
 from typing import Any
-import redis
-from app.shared import clock
+
+from fastapi import HTTPException
+
+from app.core.config import get_settings
+from app.core.rate_limit import increment_counter, reset_counter
+from app.core.redis_client import get_async_redis_client
 
 logger = logging.getLogger("poshan_setu.handover_otp")
 
 HANDOVER_OTP_TTL_SECONDS = 900
-_LOCAL_HANDOVER_OTP: dict[str, tuple[float, str]] = {}
+MAX_HANDOVER_OTP_ATTEMPTS = 5
+_HANDOVER_OTP_RL_PREFIX = "rl:handover_otp:"
 
-_REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-_OTP_REDIS_POOL = redis.ConnectionPool.from_url(
-    _REDIS_URL,
-    max_connections=10,
-    socket_connect_timeout=0.15,
-    socket_timeout=0.15,
-)
-_OTP_REDIS_CLIENT = redis.Redis(connection_pool=_OTP_REDIS_POOL)
+# Process-local fallback (non-production only): handover_id -> (expires_at_epoch, payload)
+_LOCAL_HANDOVER_OTP: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
-def _otp_key(handover_id: str) -> str:
-    return f"handover:otp:{handover_id}"
-
-
-def hash_handover_otp(handover_id: str, otp_code: str) -> str:
-    secret = os.getenv("JWT_SECRET", "dev-change-in-prod-jwt-secret").encode("utf-8")
-    msg = f"{handover_id}:{otp_code.strip()}".encode("utf-8")
+def hash_handover_otp(handover_id: str, otp: str) -> str:
+    """Compute domain-separated keyed HMAC-SHA256 digest for a THR handover OTP."""
+    secret = get_settings().otp_hmac_secret.encode("utf-8")
+    msg = f"handover:{handover_id}:{otp}".encode("utf-8")
     return hmac.new(secret, msg, hashlib.sha256).hexdigest()
 
 
-def verify_handover_otp_hash(handover_id: str, otp_code: str, expected_hash: str) -> bool:
-    candidate = hash_handover_otp(handover_id, otp_code)
-    return hmac.compare_digest(candidate, expected_hash)
+def verify_handover_otp_hash(handover_id: str, otp: str, expected_hash: str) -> bool:
+    computed = hash_handover_otp(handover_id, otp)
+    return hmac.compare_digest(computed, expected_hash)
 
 
 class HandoverOtpStore:
-    """Stores hashed 4-digit handover OTPs in Redis (15-min TTL) with process-local fallback."""
+    def _key(self, handover_id: str) -> str:
+        return f"handover:otp:{handover_id}"
 
     async def set_otp(
         self,
         handover_id: str,
         otp_hash: str,
-        *,
         ttl_seconds: int = HANDOVER_OTP_TTL_SECONDS,
     ) -> None:
-        key = _otp_key(handover_id)
-        now_ts = clock.get_now().timestamp()
-        serialized = json.dumps(
-            {
-                "otp_hash": otp_hash,
-                "expires_at_epoch": now_ts + ttl_seconds,
-            }
-        )
+        await reset_counter(f"{_HANDOVER_OTP_RL_PREFIX}{handover_id}")
+        payload = {"otp_hash": otp_hash}
         try:
-            _OTP_REDIS_CLIENT.setex(key, ttl_seconds, serialized)
-            return
+            await get_async_redis_client().setex(
+                self._key(handover_id),
+                ttl_seconds,
+                json.dumps(payload),
+            )
         except Exception as exc:
+            if get_settings().env == "production":
+                logger.error("Redis unavailable storing handover OTP in production: %s", exc)
+                raise HTTPException(status_code=503, detail="OTP store unavailable") from exc
             logger.warning(
-                "Redis unavailable for handover OTP storage (%s); using process-local TTL fallback.",
+                "Redis unavailable for handover OTP store (%s); using process-local fallback.",
                 exc,
             )
-            _LOCAL_HANDOVER_OTP[key] = (time.monotonic() + ttl_seconds, serialized)
+            _LOCAL_HANDOVER_OTP[handover_id] = (time.time() + ttl_seconds, payload)
 
     async def get_otp(self, handover_id: str) -> dict[str, Any] | None:
-        key = _otp_key(handover_id)
-        payload: dict[str, Any] | None = None
         try:
-            raw = _OTP_REDIS_CLIENT.get(key)
+            raw = await get_async_redis_client().get(self._key(handover_id))
             if raw is not None:
-                payload = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+                return json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+            return None
         except Exception as exc:
+            if get_settings().env == "production":
+                logger.error("Redis unavailable retrieving handover OTP in production: %s", exc)
+                raise HTTPException(status_code=503, detail="OTP store unavailable") from exc
             logger.warning(
-                "Redis unavailable for handover OTP read (%s); reading process-local TTL fallback.",
+                "Redis unavailable for handover OTP lookup (%s); checking process-local fallback.",
                 exc,
             )
-            entry = _LOCAL_HANDOVER_OTP.get(key)
-            if entry is not None:
-                expires_mono, serialized = entry
-                if time.monotonic() > expires_mono:
-                    _LOCAL_HANDOVER_OTP.pop(key, None)
-                    return None
-                payload = json.loads(serialized)
-
-        if payload is None:
+        local = _LOCAL_HANDOVER_OTP.get(handover_id)
+        if local is None:
             return None
-
-        exp_epoch = float(payload.get("expires_at_epoch", 0))
-        if exp_epoch and clock.get_now().timestamp() > exp_epoch:
-            await self.delete_otp(handover_id)
+        expires_at, payload = local
+        if time.time() > expires_at:
+            _LOCAL_HANDOVER_OTP.pop(handover_id, None)
             return None
         return payload
 
+    async def record_failed_attempt(self, handover_id: str) -> int:
+        count, _ = await increment_counter(
+            f"{_HANDOVER_OTP_RL_PREFIX}{handover_id}",
+            HANDOVER_OTP_TTL_SECONDS,
+        )
+        if count >= MAX_HANDOVER_OTP_ATTEMPTS:
+            await self.delete_otp(handover_id)
+        return count
+
     async def delete_otp(self, handover_id: str) -> None:
-        key = _otp_key(handover_id)
-        _LOCAL_HANDOVER_OTP.pop(key, None)
+        _LOCAL_HANDOVER_OTP.pop(handover_id, None)
+        await reset_counter(f"{_HANDOVER_OTP_RL_PREFIX}{handover_id}")
         try:
-            _OTP_REDIS_CLIENT.delete(key)
-        except Exception as exc:
-            logger.warning(
-                "Redis unavailable for handover OTP deletion (%s); cleared local fallback.",
-                exc,
-            )
+            await get_async_redis_client().delete(self._key(handover_id))
+        except Exception:
+            pass

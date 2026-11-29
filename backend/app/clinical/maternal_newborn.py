@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 from app.shared.clinical_dto import EvaluatedMeasurementDTO
 from app.shared.clock import get_now
@@ -16,30 +16,50 @@ from app.shared.enums import (
     VLBW_THRESHOLD_KG,
 )
 
+_ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
+
 
 class NewbornBirthInput(BaseModel):
-    pseudonym_id: str
-    source_record_id: str
-    awc_id: str
-    village_lgd_code: str
+    pseudonym_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
+    source_record_id: str = Field(min_length=2, max_length=64, pattern=_ID_PATTERN)
+    awc_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
+    village_lgd_code: str = Field(min_length=3, max_length=32, pattern=_ID_PATTERN)
     delivery_date: date
-    birth_weight_kg: float
-    gestational_age_weeks: int | None = None
-    facility_id: str | None = None
+    birth_weight_kg: float = Field(ge=0.3, le=7.0)
+    gestational_age_weeks: int | None = Field(default=None, ge=20, le=45)
+    facility_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
+
+    @model_validator(mode="after")
+    def _validate_delivery_date(self) -> "NewbornBirthInput":
+        if self.delivery_date > get_now().date():
+            raise ValueError("delivery_date cannot be in the future")
+        return self
 
 
 class MaternalAncInput(BaseModel):
-    mother_pseudonym_id: str
-    source_record_id: str
-    awc_id: str
-    village_lgd_code: str
+    mother_pseudonym_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
+    source_record_id: str = Field(min_length=2, max_length=64, pattern=_ID_PATTERN)
+    awc_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
+    village_lgd_code: str = Field(min_length=3, max_length=32, pattern=_ID_PATTERN)
     visit_date: date
-    gestational_week: int | None = None
-    hb_g_dl: float | None = None
-    anc_weight_kg: float | None = None
-    prior_anc_weight_kg: float | None = None
+    gestational_week: int | None = Field(default=None, ge=1, le=45)
+    hb_g_dl: float | None = Field(default=None, ge=1.0, le=25.0)
+    anc_weight_kg: float | None = Field(default=None, ge=20.0, le=200.0)
+    prior_anc_weight_kg: float | None = Field(default=None, ge=20.0, le=200.0)
     prior_visit_date: date | None = None
+    lmp_date: date | None = None
     ifa_compliant: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_anc_dates(self) -> "MaternalAncInput":
+        today = get_now().date()
+        if self.visit_date > today:
+            raise ValueError("visit_date cannot be in the future")
+        if self.lmp_date is not None and self.lmp_date > today:
+            raise ValueError("lmp_date cannot be in the future")
+        if self.prior_visit_date is not None and self.prior_visit_date > today:
+            raise ValueError("prior_visit_date cannot be in the future")
+        return self
 
 
 def build_hbnc_schedule(delivery_date: date) -> list[tuple[int, date]]:

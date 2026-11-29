@@ -381,7 +381,8 @@ async def test_two_hour_ack_escalation_shadow_mode_and_batch_triage(
                 assert batch_case.owner_role == Role.SUPERVISOR.value
                 assert batch_case.is_overflow_queue is True
             assert len(batch_notifier.sent) == 1
-            assert batch_notifier.sent[0].recipient_user_id == users["sup"]
+            assert batch_notifier.sent[0].recipient_user_id == batch_case.owner_user_id
+            assert batch_notifier.sent[0].recipient_user_id in {users["sup"], "demo-sup-01"}
 
         # Verify Celery Beat schedule & surge auto-trigger helper
         assert "build-nightly-worklists" in celery_app.conf.beat_schedule

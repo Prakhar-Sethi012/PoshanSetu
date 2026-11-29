@@ -130,7 +130,7 @@ def test_tier2_feature_flag_modes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_ml_ranker_router_endpoints_and_zero_sql(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TIER2_MODEL_ENABLED", "active")
-    route_paths = {getattr(r, "path", None) for r in app.routes}
+    route_paths = set(app.openapi()["paths"].keys())
     assert "/api/v1/ml/score" in route_paths
     assert "/api/v1/ml/batch-score" in route_paths
     assert "/api/v1/ml/model-info" in route_paths

@@ -23,6 +23,7 @@ from app.identity.schemas import (
     MotherChildLinkResultItem,
     SplinkAutoMergeItem,
     SplinkQueueCreatedItem,
+    SplinkQueueItemProjection,
     SplinkQueuePseudonymisedItem,
     SplinkQueueResponse,
     SplinkQueueSupervisorItem,
@@ -53,6 +54,48 @@ _PII_FORBIDDEN_KEYS = frozenset(
         "right_mother_name",
     }
 )
+
+
+def project_splink_queue_item(
+    principal: Principal,
+    row: SplinkReviewQueue,
+    *,
+    left_ben: Beneficiary | None = None,
+    right_ben: Beneficiary | None = None,
+    left_pii: BeneficiaryPii | None = None,
+    right_pii: BeneficiaryPii | None = None,
+) -> SplinkQueueItemProjection:
+    """Project a Splink review queue entry strictly according to caller RBAC role."""
+    scores = _sanitise_comparison_payload(dict(row.comparison_payload_json or {}))
+    if principal.role == Role.CDPO:
+        return SplinkQueuePseudonymisedItem(
+            view="pseudonymised",
+            review_id=row.review_id,
+            left_pseudonym_id=row.left_pseudonym_id,
+            right_pseudonym_id=row.right_pseudonym_id,
+            match_probability=row.match_probability,
+            comparison_scores=scores,
+            status=row.status,
+            resolved_by=row.resolved_by,
+            resolved_at=row.resolved_at,
+        )
+    return SplinkQueueSupervisorItem(
+        view="supervisor",
+        review_id=row.review_id,
+        left_pseudonym_id=row.left_pseudonym_id,
+        right_pseudonym_id=row.right_pseudonym_id,
+        match_probability=row.match_probability,
+        comparison_scores=scores,
+        status=row.status,
+        resolved_by=row.resolved_by,
+        resolved_at=row.resolved_at,
+        left_child_name=decrypt_pii(left_pii.child_name_enc) if left_pii else None,
+        left_mother_name=decrypt_pii(left_pii.mother_name_enc) if left_pii else None,
+        left_dob=left_ben.dob if left_ben else None,
+        right_child_name=decrypt_pii(right_pii.child_name_enc) if right_pii else None,
+        right_mother_name=decrypt_pii(right_pii.mother_name_enc) if right_pii else None,
+        right_dob=right_ben.dob if right_ben else None,
+    )
 
 
 def _normalize_text(val: str | None) -> str:
@@ -597,20 +640,8 @@ class SplinkService:
         queue_rows = (await db.scalars(q_stmt)).all()
 
         if principal.role == Role.CDPO:
-            cdpo_items = [
-                SplinkQueuePseudonymisedItem(
-                    review_id=row.review_id,
-                    left_pseudonym_id=row.left_pseudonym_id,
-                    right_pseudonym_id=row.right_pseudonym_id,
-                    match_probability=row.match_probability,
-                    comparison_scores=_sanitise_comparison_payload(
-                        dict(row.comparison_payload_json or {})
-                    ),
-                    status=row.status,
-                    resolved_by=row.resolved_by,
-                    resolved_at=row.resolved_at,
-                )
-                for row in queue_rows
+            cdpo_items: list[SplinkQueueItemProjection] = [
+                project_splink_queue_item(principal, row) for row in queue_rows
             ]
             return SplinkQueueResponse(items=cdpo_items, total=len(cdpo_items))
 
@@ -639,7 +670,7 @@ class SplinkService:
             ).all()
         }
 
-        sup_items: list[SplinkQueueSupervisorItem] = []
+        sup_items: list[SplinkQueueItemProjection] = []
         for row in queue_rows:
             left_ben = ben_map.get(row.left_pseudonym_id)
             right_ben = ben_map.get(row.right_pseudonym_id)
@@ -653,23 +684,13 @@ class SplinkService:
             left_pii = pii_map.get(row.left_pseudonym_id)
             right_pii = pii_map.get(row.right_pseudonym_id)
             sup_items.append(
-                SplinkQueueSupervisorItem(
-                    review_id=row.review_id,
-                    left_pseudonym_id=row.left_pseudonym_id,
-                    right_pseudonym_id=row.right_pseudonym_id,
-                    match_probability=row.match_probability,
-                    comparison_scores=_sanitise_comparison_payload(
-                        dict(row.comparison_payload_json or {})
-                    ),
-                    status=row.status,
-                    resolved_by=row.resolved_by,
-                    resolved_at=row.resolved_at,
-                    left_child_name=decrypt_pii(left_pii.child_name_enc) if left_pii else None,
-                    left_mother_name=decrypt_pii(left_pii.mother_name_enc) if left_pii else None,
-                    left_dob=left_ben.dob,
-                    right_child_name=decrypt_pii(right_pii.child_name_enc) if right_pii else None,
-                    right_mother_name=decrypt_pii(right_pii.mother_name_enc) if right_pii else None,
-                    right_dob=right_ben.dob,
+                project_splink_queue_item(
+                    principal,
+                    row,
+                    left_ben=left_ben,
+                    right_ben=right_ben,
+                    left_pii=left_pii,
+                    right_pii=right_pii,
                 )
             )
         return SplinkQueueResponse(items=sup_items, total=len(sup_items))
@@ -745,7 +766,7 @@ class SplinkService:
                 "left_pseudonym_id": item.left_pseudonym_id,
                 "right_pseudonym_id": item.right_pseudonym_id,
                 "canonical_pseudonym_id": canonical_id,
-                "merged_pseudonym_id": merged_id,
+                "merged_duplicate_pseudonym_id": merged_id,
                 "notes": req.notes,
             },
         )
@@ -755,8 +776,8 @@ class SplinkService:
             left_pseudonym_id=item.left_pseudonym_id,
             right_pseudonym_id=item.right_pseudonym_id,
             status=item.status,
-            merged_into_pseudonym_id=merged_id,
             canonical_pseudonym_id=canonical_id,
+            merged_duplicate_pseudonym_id=merged_id,
             resolved_by=principal.user_id,
             resolved_at=now,
         )

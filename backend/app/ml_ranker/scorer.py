@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from functools import lru_cache
-import os
 from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, Field
+
+from app.core.config import get_settings
 
 try:
     import shap  # type: ignore[import-untyped]
@@ -27,7 +28,7 @@ class MlRankResult(BaseModel):
 
 
 def get_tier2_mode() -> Literal["off", "shadow_only", "active"]:
-    raw = os.getenv("TIER2_MODEL_ENABLED", "shadow_only").strip().lower()
+    raw = get_settings().tier2_model_enabled.strip().lower()
     if raw in {"off", "false", "0", "disabled"}:
         return "off"
     if raw in {"active", "true", "1", "on"}:

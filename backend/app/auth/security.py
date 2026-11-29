@@ -1,11 +1,11 @@
 from datetime import datetime
 import hashlib
 import hmac
-import os
 import secrets
 from typing import Any
 from fastapi import HTTPException
 import jwt
+from app.core.config import get_settings
 from app.shared.clock import get_now
 from app.shared.enums import Role
 
@@ -16,7 +16,7 @@ REFRESH_TOKEN_TTL_DAYS = 7
 
 
 def _get_jwt_secret() -> str:
-    return os.getenv("JWT_SECRET", "dev-change-in-prod-jwt-secret")
+    return get_settings().jwt_secret
 
 
 def hash_mpin(mpin: str, salt_hex: str | None = None) -> tuple[str, str]:

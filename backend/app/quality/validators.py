@@ -28,10 +28,16 @@ class MeasurementInput(BaseModel):
     source: MeasurementSource = MeasurementSource.POSHAN_EXPORT
 
 
-class QualityEvaluateApiRequest(MeasurementInput):
-    """API-facing request model enforcing age-gated MUAC (< 6m) rejection with HTTP 422."""
+class PriorMeasurement(BaseModel):
+    measurement_date: date
+    weight_kg: float = Field(gt=0, le=60.0)
+    height_cm: float | None = Field(default=None, ge=30.0, le=150.0)
 
-    prior_valid_measurements: list[dict] = Field(default_factory=list)
+
+class QualityEvaluateApiRequest(MeasurementInput):
+    """API-facing request model enforcing age-gated MUAC (< 6m) and typed prior measurements."""
+
+    prior_valid_measurements: list[PriorMeasurement] = Field(default_factory=list, max_length=120)
 
     @model_validator(mode="after")
     def _enforce_infant_muac_gate(self) -> "QualityEvaluateApiRequest":

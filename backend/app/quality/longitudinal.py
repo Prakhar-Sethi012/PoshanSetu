@@ -4,13 +4,7 @@ from collections.abc import Sequence
 from datetime import date
 from pydantic import BaseModel, Field
 
-from app.quality.validators import MeasurementInput
-
-
-class PriorMeasurement(BaseModel):
-    measurement_date: date
-    weight_kg: float
-    height_cm: float | None = None
+from app.quality.validators import MeasurementInput, PriorMeasurement
 
 
 class LongitudinalAssessment(BaseModel):

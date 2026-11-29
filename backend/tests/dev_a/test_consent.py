@@ -127,6 +127,10 @@ async def test_identity_mint_abha_optional_dedup_and_pii_encryption_at_rest() ->
                 assert raw_row.phonetic_surname == "K650"
 
             # 2. Mint WITH abha_raw must deduplicate across formatted variants via abha_hmac_token
+            abha_digits = f"91{int(uuid4().hex[:12], 16) % 10**12:012d}"
+            abha_hyphenated = f"{abha_digits[:2]}-{abha_digits[2:6]}-{abha_digits[6:10]}-{abha_digits[10:]}"
+            abha_spaced = f"{abha_digits[:2]} {abha_digits[2:6]} {abha_digits[6:10]} {abha_digits[10:]}"
+
             abha_first = await client.post(
                 "/api/v1/identity/mint",
                 headers=headers,
@@ -141,7 +145,7 @@ async def test_identity_mint_abha_optional_dedup_and_pii_encryption_at_rest() ->
                     "dob": "2025-03-15",
                     "child_name": "Arjun Kumre",
                     "mother_name": "Manda Kumre",
-                    "abha_raw": f"91-{prefix}-1234",
+                    "abha_raw": abha_hyphenated,
                 },
             )
             assert abha_first.status_code == 200
@@ -163,7 +167,7 @@ async def test_identity_mint_abha_optional_dedup_and_pii_encryption_at_rest() ->
                     "dob": "2025-03-15",
                     "child_name": "Arjun Kumre",
                     "mother_name": "Manda Kumre",
-                    "abha_raw": f"91 {prefix} 1234",
+                    "abha_raw": abha_spaced,
                 },
             )
             assert abha_dup.status_code == 200

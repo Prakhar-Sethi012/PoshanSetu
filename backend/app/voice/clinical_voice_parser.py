@@ -2,15 +2,27 @@ from __future__ import annotations
 
 import re
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+_ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
 
 
 class VoiceTriageRequest(BaseModel):
-    pseudonym_id: str
-    awc_id: str
+    pseudonym_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
+    awc_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
     language: Literal["en", "hi", "mr", "gon"] = "mr"
-    transcript_text: str | None = None
-    audio_base64: str | None = None
+    transcript_text: str | None = Field(default=None, max_length=4000)
+    audio_base64: str | None = Field(default=None, max_length=7_000_000)
+
+    @model_validator(mode="after")
+    def _require_transcript_or_audio(self) -> "VoiceTriageRequest":
+        has_transcript = bool(self.transcript_text and self.transcript_text.strip())
+        has_audio = bool(self.audio_base64 and self.audio_base64.strip())
+        if not has_transcript and not has_audio:
+            raise ValueError(
+                "At least one of non-blank transcript_text or audio_base64 must be provided"
+            )
+        return self
 
 
 class VoiceTriageResponse(BaseModel):

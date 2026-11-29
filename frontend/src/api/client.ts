@@ -1,38 +1,75 @@
 import { getMockFixture } from "./mocks";
-import type { LocaleCode, Role } from "./types";
+import type { ApiErrorBody, LocaleCode, Principal, Role, TokenResponse } from "./types";
 
 export type ApiMode = "mock" | "live";
+
+export type KnownHttpErrorStatus =
+  | 400
+  | 401
+  | 403
+  | 404
+  | 409
+  | 413
+  | 422
+  | 429
+  | 500
+  | 503;
 
 export interface ApiClientConfig {
   mode: ApiMode;
   baseUrl: string;
   jwtToken?: string;
+  refreshToken?: string;
   devRole?: Role;
   devScopeId?: string;
   locale?: LocaleCode;
 }
 
+export interface ApiErrorOptions {
+  message?: string;
+  code?: string;
+  request_id?: string | null;
+  retryAfterSeconds?: number | null;
+}
+
 export class ApiError extends Error {
-  public readonly status: number;
+  public readonly status: KnownHttpErrorStatus | number;
   public readonly detail: unknown;
   public readonly path: string;
+  public readonly code: string;
+  public readonly request_id: string | null;
+  public readonly retryAfterSeconds: number | null;
 
-  constructor(status: number, detail: unknown, path: string, message?: string) {
+  constructor(
+    status: number,
+    detail: unknown,
+    path: string,
+    optionsOrMessage?: string | ApiErrorOptions,
+  ) {
+    const opts: ApiErrorOptions =
+      typeof optionsOrMessage === "string"
+        ? { message: optionsOrMessage }
+        : (optionsOrMessage ?? {});
+    const code = opts.code ?? `HTTP_${status}`;
+    const request_id = opts.request_id ?? null;
+    const retryAfterSeconds = opts.retryAfterSeconds ?? null;
     const rendered =
-      message ??
-      `API ${status} (${path}): ${typeof detail === "string" ? detail : JSON.stringify(detail)}`;
+      opts.message ??
+      `API ${status} [${code}] (${path}): ${
+        typeof detail === "string" ? detail : JSON.stringify(detail)
+      }`;
     super(rendered);
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
     this.path = path;
+    this.code = code;
+    this.request_id = request_id;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
-const API_MODE: ApiMode = import.meta.env.VITE_API_MODE === "live" ? "live" : "mock";
-
-/** Endpoints where a 401 is the answer itself, so a silent refresh must not be attempted. */
-const NO_REFRESH_PATHS = ["/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout"];
+const isDemoFrontendEnv = (): boolean => import.meta.env.VITE_ENV === "demo";
 
 const DEFAULT_CONFIG: ApiClientConfig = {
   mode: API_MODE,
@@ -43,10 +80,14 @@ const DEFAULT_CONFIG: ApiClientConfig = {
   locale: "mr",
 };
 
+interface InternalRequestOptions {
+  skipAuthRefresh?: boolean;
+}
+
 export class PoshanApiClient {
   private config: ApiClientConfig;
-  private refreshHandler: (() => Promise<boolean>) | null = null;
-  private refreshInFlight: Promise<boolean> | null = null;
+  private principal: Principal | null = null;
+  private inFlightRefresh: Promise<TokenResponse> | null = null;
 
   constructor(overrides: Partial<ApiClientConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...overrides };
@@ -54,6 +95,10 @@ export class PoshanApiClient {
 
   public getMode(): ApiMode {
     return this.config.mode;
+  }
+
+  public getPrincipal(): Principal | null {
+    return this.principal;
   }
 
   public updateConfig(overrides: Partial<ApiClientConfig>): void {
@@ -64,6 +109,10 @@ export class PoshanApiClient {
     this.config = { ...this.config, jwtToken };
   }
 
+  public setRefreshToken(refreshToken?: string): void {
+    this.config = { ...this.config, refreshToken };
+  }
+
   public setDevRoleHeaders(devRole?: Role, devScopeId?: string): void {
     this.config = { ...this.config, devRole, devScopeId };
   }
@@ -72,76 +121,186 @@ export class PoshanApiClient {
     this.config = { ...this.config, locale };
   }
 
-  /** The handler must resolve true when a new access token is in place. */
-  public setRefreshHandler(handler: (() => Promise<boolean>) | null): void {
-    this.refreshHandler = handler;
+  public clearSession(): void {
+    this.config = { ...this.config, jwtToken: undefined, refreshToken: undefined };
+    this.principal = null;
   }
 
-  /** Single-flight: refresh tokens are one-time, so two parallel refreshes would revoke the session. */
-  public refresh(): Promise<boolean> {
-    if (!this.refreshHandler) return Promise.resolve(false);
-    this.refreshInFlight ??= this.refreshHandler().finally(() => {
-      this.refreshInFlight = null;
-    });
-    return this.refreshInFlight;
+  public async login(phoneOrLogin: string, mpin: string): Promise<TokenResponse> {
+    const tokenRes = await this.executeRequest<TokenResponse>(
+      "/api/v1/auth/login",
+      {
+        method: "POST",
+        body: JSON.stringify({ phone_or_login: phoneOrLogin, mpin }),
+      },
+      { skipAuthRefresh: true },
+    );
+    this.applyTokenResponse(tokenRes);
+    return tokenRes;
   }
 
-  public async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    try {
-      return await this.send<T>(path, init);
-    } catch (error) {
-      const expired = error instanceof ApiError && error.status === 401;
-      if (!expired || NO_REFRESH_PATHS.includes(path) || !(await this.refresh())) throw error;
-      return this.send<T>(path, init);
+  public async refresh(): Promise<TokenResponse> {
+    if (this.inFlightRefresh !== null) {
+      return this.inFlightRefresh;
     }
-  }
-
-  private async send<T>(path: string, init: RequestInit): Promise<T> {
-    if (this.config.mode === "mock") {
-      const fixture = getMockFixture<T>(path, this.config.devRole, this.config.locale, init);
-      if (fixture !== null) {
-        return fixture;
+    const refreshPromise = (async () => {
+      try {
+        const body = this.config.refreshToken
+          ? JSON.stringify({ refresh_token: this.config.refreshToken })
+          : undefined;
+        const tokenRes = await this.executeRequest<TokenResponse>(
+          "/api/v1/auth/refresh",
+          {
+            method: "POST",
+            body,
+          },
+          { skipAuthRefresh: true },
+        );
+        this.applyTokenResponse(tokenRes);
+        return tokenRes;
+      } catch (err) {
+        this.clearSession();
+        if (err instanceof ApiError) {
+          throw err;
+        }
+        throw new ApiError(401, "Session refresh failed", "/api/v1/auth/refresh", {
+          code: "UNAUTHORIZED",
+        });
+      } finally {
+        this.inFlightRefresh = null;
       }
-      throw new ApiError(404, `No mock fixture registered for path: ${path}`, path);
-    }
+    })();
 
-    const headers = new Headers(init.headers);
-    const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
+    this.inFlightRefresh = refreshPromise;
+    return refreshPromise;
+  }
+
+  public async logout(): Promise<{ status: string }> {
+    const body = this.config.refreshToken
+      ? JSON.stringify({ refresh_token: this.config.refreshToken })
+      : undefined;
+    try {
+      return await this.executeRequest<{ status: string }>(
+        "/api/v1/auth/logout",
+        {
+          method: "POST",
+          body,
+        },
+        { skipAuthRefresh: true },
+      );
+    } finally {
+      this.clearSession();
+    }
+  }
+
+  private applyTokenResponse(res: TokenResponse): void {
+    this.config = {
+      ...this.config,
+      jwtToken: res.access_token,
+      refreshToken: res.refresh_token,
+    };
+    this.principal = res.principal;
+  }
+
+  private buildHeaders(initHeaders?: HeadersInit, body?: BodyInit | null): Headers {
+    const headers = new Headers(initHeaders);
+    const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
 
     if (isFormData) {
       headers.delete("Content-Type");
-    } else if (!headers.has("Content-Type") && init.body !== undefined) {
+    } else if (!headers.has("Content-Type") && body !== undefined) {
       headers.set("Content-Type", "application/json");
     }
 
     if (this.config.jwtToken) {
       headers.set("Authorization", `Bearer ${this.config.jwtToken}`);
-    } else if (this.config.devRole) {
-      headers.set("X-Dev-Role", this.config.devRole);
-      if (this.config.devScopeId) {
-        headers.set("X-Dev-Scope-Id", this.config.devScopeId);
+    } else {
+      headers.delete("Authorization");
+      if (isDemoFrontendEnv() && this.config.devRole) {
+        headers.set("X-Dev-Role", this.config.devRole);
+        if (this.config.devScopeId) {
+          headers.set("X-Dev-Scope-Id", this.config.devScopeId);
+        }
       }
     }
+    return headers;
+  }
+
+  private async executeRequest<T>(
+    path: string,
+    init: RequestInit = {},
+    internalOpts: InternalRequestOptions = {},
+  ): Promise<T> {
+    const method = (init.method ?? "GET").toUpperCase();
+    if (this.config.mode === "mock") {
+      const fixture = getMockFixture<T>(path, method, this.config.devRole, this.config.locale);
+      if (fixture !== null) {
+        return fixture;
+      }
+      throw new ApiError(404, `No mock fixture registered for ${method} ${path}`, path, {
+        code: "NOT_FOUND",
+      });
+    }
+
+    const normalizedPath = path.split("?")[0].replace(/\/+$/, "") || "/";
+    const isAuthLifecyclePath =
+      normalizedPath === "/api/v1/auth/login" || normalizedPath === "/api/v1/auth/refresh";
 
     const url = `${this.config.baseUrl.replace(/\/$/, "")}${path}`;
     const response = await fetch(url, {
       ...init,
-      headers,
+      headers: this.buildHeaders(init.headers, init.body),
       credentials: "include",
     });
 
+    if (
+      response.status === 401 &&
+      !internalOpts.skipAuthRefresh &&
+      !isAuthLifecyclePath
+    ) {
+      await this.refresh();
+      const retried = await fetch(url, {
+        ...init,
+        headers: this.buildHeaders(init.headers, init.body),
+        credentials: "include",
+      });
+      return this.parseResponse<T>(retried, path);
+    }
+
+    return this.parseResponse<T>(response, path);
+  }
+
+  private async parseResponse<T>(response: Response, path: string): Promise<T> {
     if (!response.ok) {
       const rawText = await response.text();
       let detail: unknown = rawText;
+      let code: string | undefined;
+      let requestId: string | null = response.headers.get("X-Request-ID");
+
       if (rawText) {
         try {
-          const parsed = JSON.parse(rawText) as { detail?: unknown };
+          const parsed = JSON.parse(rawText) as Partial<ApiErrorBody>;
+          if (typeof parsed.code === "string") {
+            code = parsed.code;
+          }
+          if (typeof parsed.request_id === "string") {
+            requestId = parsed.request_id;
+          }
           detail = parsed.detail !== undefined ? parsed.detail : parsed;
         } catch {
           detail = rawText;
         }
       }
-      throw new ApiError(response.status, detail, path);
+
+      const retryRaw = response.headers.get("Retry-After");
+      const retryParsed = retryRaw ? Number.parseInt(retryRaw, 10) : Number.NaN;
+      const retryAfterSeconds = Number.isFinite(retryParsed) ? retryParsed : null;
+
+      throw new ApiError(response.status, detail, path, {
+        code,
+        request_id: requestId,
+        retryAfterSeconds,
+      });
     }
 
     if (response.status === 204) {
@@ -168,6 +327,10 @@ export class PoshanApiClient {
     } catch {
       return fallbackText as T;
     }
+  }
+
+  public request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    return this.executeRequest<T>(path, init);
   }
 
   public get<T>(path: string, init: Omit<RequestInit, "method" | "body"> = {}): Promise<T> {

@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from datetime import date
 import hashlib
-from pydantic import BaseModel
+from typing import Literal
+from pydantic import BaseModel, Field
+
+_ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
 
 FEATURE_NAMES: tuple[str, ...] = (
     "whz",
@@ -27,23 +30,23 @@ FEATURE_NAMES: tuple[str, ...] = (
 class ChildMlFeatures(BaseModel):
     """Strictly non-PII numeric/categorical feature vector for Tier 2 LightGBM + SHAP."""
 
-    pseudonym_id: str
-    whz: float
-    waz: float
-    haz: float
-    age_months: float
-    sex_binary: int
-    whz_velocity_30d: float = 0.0
-    weight_velocity_30d: float = 0.0
-    consecutive_faltering_months: int = 0
-    prior_missed_followups: int = 0
-    prior_nrc_discharge_flag: int = 0
-    birth_lbw_flag: int = 0
-    maternal_anaemia_flag: int = 0
-    is_migrant_flag: int = 0
-    awc_quality_score: float = 85.0
-    distance_to_phc_km: float = 5.0
-    monsoon_season_flag: int = 0
+    pseudonym_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
+    whz: float = Field(ge=-10.0, le=10.0)
+    waz: float = Field(ge=-10.0, le=10.0)
+    haz: float = Field(ge=-10.0, le=10.0)
+    age_months: float = Field(ge=0.0, le=72.0)
+    sex_binary: Literal[0, 1]
+    whz_velocity_30d: float = Field(default=0.0, ge=-10.0, le=10.0)
+    weight_velocity_30d: float = Field(default=0.0, ge=-20.0, le=20.0)
+    consecutive_faltering_months: int = Field(default=0, ge=0, le=72)
+    prior_missed_followups: int = Field(default=0, ge=0, le=100)
+    prior_nrc_discharge_flag: Literal[0, 1] = 0
+    birth_lbw_flag: Literal[0, 1] = 0
+    maternal_anaemia_flag: Literal[0, 1] = 0
+    is_migrant_flag: Literal[0, 1] = 0
+    awc_quality_score: float = Field(default=85.0, ge=0.0, le=100.0)
+    distance_to_phc_km: float = Field(default=5.0, ge=0.0, le=500.0)
+    monsoon_season_flag: Literal[0, 1] = 0
 
     def to_feature_vector(self) -> list[float]:
         return [float(getattr(self, name)) for name in FEATURE_NAMES]

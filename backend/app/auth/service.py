@@ -22,12 +22,21 @@ from app.auth.security import (
     refresh_expiry_from_now,
     verify_mpin,
 )
+from app.core.rate_limit import (
+    assert_not_locked_out,
+    increment_counter,
+    reset_counter,
+)
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import Principal, apply_rls_context
 from app.shared.clock import get_now
 from app.shared.enums import Role
 
 REFRESH_COOKIE_NAME = "poshan_refresh_token"
+_LOGIN_WINDOW_SECONDS = 15 * 60
+_LOGIN_MAX_FAILURES = 5
+_DUMMY_MPIN_SALT = "00112233445566778899aabbccddeeff"
+_DUMMY_MPIN_HASH = "0" * 64
 
 
 def _user_to_principal_prefs(user: User) -> PrincipalWithPrefs:
@@ -46,13 +55,35 @@ def _user_to_principal_prefs(user: User) -> PrincipalWithPrefs:
 
 class AuthService:
     async def login(
-        self, db: AsyncSession, phone_or_login: str, mpin: str
+        self,
+        db: AsyncSession,
+        phone_or_login: str,
+        mpin: str,
+        *,
+        client_ip: str = "unknown",
     ) -> TokenResponse:
+        normalized_login = phone_or_login.strip().lower()
+        rl_key = f"rl:login:{normalized_login}:{client_ip}"
+        await assert_not_locked_out(
+            rl_key,
+            max_failures=_LOGIN_MAX_FAILURES,
+            detail="Too many failed login attempts; please retry after 15 minutes",
+        )
+
         user = await db.scalar(
             select(User).where(User.phone_or_login == phone_or_login)
         )
-        if not user or not user.is_active or not verify_mpin(mpin, user.mpin_hash, user.mpin_salt):
+        # Constant-time mitigation: always perform full 100k PBKDF2-SHA256 verification.
+        mpin_ok = verify_mpin(
+            mpin,
+            user.mpin_hash if user is not None else _DUMMY_MPIN_HASH,
+            user.mpin_salt if user is not None else _DUMMY_MPIN_SALT,
+        )
+        if not user or not user.is_active or not mpin_ok:
+            await increment_counter(rl_key, _LOGIN_WINDOW_SECONDS)
             raise HTTPException(status_code=401, detail="Invalid login or MPIN")
+
+        await reset_counter(rl_key)
 
         role = Role(user.role)
         raw_refresh = generate_refresh_token()
