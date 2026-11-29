@@ -71,6 +71,8 @@ export class ApiError extends Error {
 
 const isDemoFrontendEnv = (): boolean => import.meta.env.VITE_ENV === "demo";
 
+const API_MODE: ApiMode = import.meta.env.VITE_API_MODE === "live" ? "live" : "mock";
+
 const DEFAULT_CONFIG: ApiClientConfig = {
   mode: API_MODE,
   // In dev an empty base URL goes through the Vite /api proxy, so the refresh cookie is same-origin.
@@ -80,6 +82,14 @@ const DEFAULT_CONFIG: ApiClientConfig = {
   locale: "mr",
 };
 
+/** Lets the app follow silent refreshes. Demo sessions have no refresh token, so they renew themselves. */
+export interface SessionHooks {
+  /** Returns null when the normal refresh token should be used. */
+  renewDemo: () => Promise<Pick<TokenResponse, "access_token" | "principal">> | null;
+  onRefreshed: (principal: Principal) => void;
+  onRefreshFailed: (error: unknown) => void;
+}
+
 interface InternalRequestOptions {
   skipAuthRefresh?: boolean;
 }
@@ -87,7 +97,10 @@ interface InternalRequestOptions {
 export class PoshanApiClient {
   private config: ApiClientConfig;
   private principal: Principal | null = null;
-  private inFlightRefresh: Promise<TokenResponse> | null = null;
+  private inFlightRefresh: Promise<void> | null = null;
+  private sessionHooks: SessionHooks | null = null;
+  /** Changes on every sign-out or sign-in, so a late refresh cannot touch a newer session. */
+  private sessionEpoch = 0;
 
   constructor(overrides: Partial<ApiClientConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...overrides };
@@ -121,7 +134,13 @@ export class PoshanApiClient {
     this.config = { ...this.config, locale };
   }
 
+  public setSessionHooks(hooks: SessionHooks | null): void {
+    this.sessionHooks = hooks;
+  }
+
   public clearSession(): void {
+    this.sessionEpoch += 1;
+    this.inFlightRefresh = null;
     this.config = { ...this.config, jwtToken: undefined, refreshToken: undefined };
     this.principal = null;
   }
@@ -139,40 +158,50 @@ export class PoshanApiClient {
     return tokenRes;
   }
 
-  public async refresh(): Promise<TokenResponse> {
+  /** Single-flight: refresh tokens are one-time, so two parallel refreshes would end the session. */
+  public refresh(): Promise<void> {
     if (this.inFlightRefresh !== null) {
       return this.inFlightRefresh;
     }
-    const refreshPromise = (async () => {
-      try {
-        const body = this.config.refreshToken
-          ? JSON.stringify({ refresh_token: this.config.refreshToken })
-          : undefined;
-        const tokenRes = await this.executeRequest<TokenResponse>(
-          "/api/v1/auth/refresh",
-          {
-            method: "POST",
-            body,
-          },
-          { skipAuthRefresh: true },
-        );
-        this.applyTokenResponse(tokenRes);
-        return tokenRes;
-      } catch (err) {
-        this.clearSession();
-        if (err instanceof ApiError) {
-          throw err;
-        }
-        throw new ApiError(401, "Session refresh failed", "/api/v1/auth/refresh", {
-          code: "UNAUTHORIZED",
-        });
-      } finally {
+    const epoch = this.sessionEpoch;
+    const refreshPromise = this.runRefresh(epoch).finally(() => {
+      if (this.inFlightRefresh === refreshPromise) {
         this.inFlightRefresh = null;
       }
-    })();
-
+    });
     this.inFlightRefresh = refreshPromise;
     return refreshPromise;
+  }
+
+  private async runRefresh(epoch: number): Promise<void> {
+    const failed = () =>
+      new ApiError(401, "Session refresh failed", "/api/v1/auth/refresh", { code: "UNAUTHORIZED" });
+    try {
+      const demo = this.sessionHooks?.renewDemo();
+      const res: Pick<TokenResponse, "access_token" | "principal"> & { refresh_token?: string } = demo
+        ? await demo
+        : await this.executeRequest<TokenResponse>(
+            "/api/v1/auth/refresh",
+            {
+              method: "POST",
+              body: this.config.refreshToken
+                ? JSON.stringify({ refresh_token: this.config.refreshToken })
+                : undefined,
+            },
+            { skipAuthRefresh: true },
+          );
+      if (epoch !== this.sessionEpoch) {
+        throw failed();
+      }
+      this.applyTokenResponse(res);
+      this.sessionHooks?.onRefreshed(res.principal);
+    } catch (err) {
+      if (epoch === this.sessionEpoch) {
+        this.clearSession();
+        this.sessionHooks?.onRefreshFailed(err);
+      }
+      throw err instanceof ApiError ? err : failed();
+    }
   }
 
   public async logout(): Promise<{ status: string }> {
@@ -193,7 +222,9 @@ export class PoshanApiClient {
     }
   }
 
-  private applyTokenResponse(res: TokenResponse): void {
+  private applyTokenResponse(
+    res: Pick<TokenResponse, "access_token" | "principal"> & { refresh_token?: string },
+  ): void {
     this.config = {
       ...this.config,
       jwtToken: res.access_token,
@@ -233,7 +264,13 @@ export class PoshanApiClient {
   ): Promise<T> {
     const method = (init.method ?? "GET").toUpperCase();
     if (this.config.mode === "mock") {
-      const fixture = getMockFixture<T>(path, method, this.config.devRole, this.config.locale);
+      const fixture = getMockFixture<T>(
+        path,
+        method,
+        this.config.devRole,
+        this.config.locale,
+        init.body,
+      );
       if (fixture !== null) {
         return fixture;
       }
@@ -244,7 +281,10 @@ export class PoshanApiClient {
 
     const normalizedPath = path.split("?")[0].replace(/\/+$/, "") || "/";
     const isAuthLifecyclePath =
-      normalizedPath === "/api/v1/auth/login" || normalizedPath === "/api/v1/auth/refresh";
+      normalizedPath === "/api/v1/auth/login" ||
+      normalizedPath === "/api/v1/auth/refresh" ||
+      // Demo renewal runs inside a refresh, so refreshing again here would wait on itself.
+      normalizedPath === "/api/v1/demo/switch-role";
 
     const url = `${this.config.baseUrl.replace(/\/$/, "")}${path}`;
     const response = await fetch(url, {

@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, PoshanApiClient } from "./api/client";
-import { MOCK_CASE_LIST, MOCK_HANDOVER_KPI, MOCK_MEASUREMENT_LIST } from "./api/mocks";
+import { ApiError, PoshanApiClient, type SessionHooks } from "./api/client";
+import {
+  MOCK_CASE_LIST,
+  MOCK_HANDOVER_KPI,
+  MOCK_MEASUREMENT_LIST,
+  MOCK_PRINCIPAL,
+} from "./api/mocks";
 import { scopedKey } from "./core/storage";
 import { resources } from "./i18n";
 import { LANGUAGES, intlLocale, isTranslated } from "./i18n/languages";
@@ -124,30 +129,86 @@ describe("session safety", () => {
     );
   });
 
+  const principal = { ...MOCK_PRINCIPAL };
+  const token = { access_token: "new", refresh_token: "r2", principal };
+  const makeClient = (renewDemo: SessionHooks["renewDemo"] = () => null) => {
+    const client = new PoshanApiClient({ mode: "live", baseUrl: "" });
+    const session = { renewDemo, onRefreshed: vi.fn(), onRefreshFailed: vi.fn() };
+    client.setSessionHooks(session);
+    return { client, session };
+  };
+  const refreshCalls = (calls: unknown[][]) =>
+    calls.filter(([url]) => url === "/api/v1/auth/refresh").length;
+
   it("refreshes once for parallel 401s, then retries each call", async () => {
     let fresh = false;
-    vi.stubGlobal("fetch", vi.fn(async () => (fresh ? json(200, { ok: 1 }) : json(401, { detail: "expired" }))));
-    const client = new PoshanApiClient({ mode: "live", baseUrl: "" });
-    const refresh = vi.fn(async () => {
-      await Promise.resolve();
-      fresh = true;
-      return true;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/refresh") {
+        fresh = true;
+        return json(200, token);
+      }
+      return fresh ? json(200, { ok: 1 }) : json(401, { detail: "expired" });
     });
-    client.setRefreshHandler(refresh);
-    await Promise.all([client.get("/api/v1/cases"), client.get("/api/v1/handovers/kpi")]);
-    expect(refresh).toHaveBeenCalledTimes(1);
+    vi.stubGlobal("fetch", fetchMock);
+    const { client, session } = makeClient();
+    const results = await Promise.all([client.get("/api/v1/cases"), client.get("/api/v1/handovers/kpi")]);
+    expect(results).toEqual([{ ok: 1 }, { ok: 1 }]);
+    expect(refreshCalls(fetchMock.mock.calls)).toBe(1);
+    expect(session.onRefreshed).toHaveBeenCalledTimes(1);
+  });
+
+  it("renews a demo session without the refresh endpoint", async () => {
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) =>
+      new Headers(init.headers).get("Authorization") === "Bearer new"
+        ? json(200, { ok: 1 })
+        : json(401, { detail: "expired" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { client } = makeClient(() => Promise.resolve(token));
+    expect(await client.get("/api/v1/cases")).toEqual({ ok: 1 });
+    expect(refreshCalls(fetchMock.mock.calls)).toBe(0);
+  });
+
+  it("does not wait on itself when demo renewal is rejected", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json(401, { detail: "no" })));
+    const { client, session } = makeClient(() => client.post("/api/v1/demo/switch-role", {}));
+    await expect(client.get("/api/v1/cases")).rejects.toBeInstanceOf(ApiError);
+    expect(session.onRefreshFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a network failure during refresh as it is, not as a rejected session", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/v1/auth/refresh") throw new TypeError("offline");
+      return json(401, { detail: "expired" });
+    }));
+    const { client, session } = makeClient();
+    await expect(client.get("/api/v1/cases")).rejects.toThrow();
+    expect(session.onRefreshFailed.mock.calls[0][0]).toBeInstanceOf(TypeError);
+  });
+
+  it("ignores a refresh that finishes after signing out", async () => {
+    let finish: (response: Response) => void = () => undefined;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (finish = resolve))));
+    const { client, session } = makeClient();
+    const pending = client.refresh();
+    client.clearSession();
+    finish(json(200, token));
+    await expect(pending).rejects.toBeInstanceOf(ApiError);
+    expect(client.getPrincipal()).toBeNull();
+    expect(session.onRefreshed).not.toHaveBeenCalled();
+    expect(session.onRefreshFailed).not.toHaveBeenCalled();
   });
 
   it("does not loop when the retry is also rejected, or on a wrong password", async () => {
-    const fetchMock = vi.fn(async () => json(401, { detail: "no" }));
+    const fetchMock = vi.fn(async (url: string) =>
+      url === "/api/v1/auth/refresh" ? json(200, token) : json(401, { detail: "no" }),
+    );
     vi.stubGlobal("fetch", fetchMock);
-    const client = new PoshanApiClient({ mode: "live", baseUrl: "" });
-    const refresh = vi.fn(async () => true);
-    client.setRefreshHandler(refresh);
+    const { client } = makeClient();
     await expect(client.get("/api/v1/cases")).rejects.toBeInstanceOf(ApiError);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    await expect(client.post("/api/v1/auth/login", {})).rejects.toBeInstanceOf(ApiError);
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await expect(client.login("u", "0000")).rejects.toBeInstanceOf(ApiError);
+    expect(refreshCalls(fetchMock.mock.calls)).toBe(1);
   });
 
   it("sends no stub role header when signed out in live mode", async () => {

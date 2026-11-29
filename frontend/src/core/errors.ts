@@ -4,6 +4,10 @@ import { ApiError } from "../api/client";
 export function errorKey(error: unknown): string {
   if (!(error instanceof ApiError)) return "no_server";
   if (error.status === 403) return "unauthorized";
+  if (error.status === 404) return "not_found";
+  if (error.status === 409) return "conflict";
+  if (error.status === 422) return "invalid";
+  if (error.status === 429) return "too_many";
   // The Vite proxy answers 500 with no JSON when the backend is not running.
   if (error.status >= 502 || (error.status === 500 && error.detail === "")) return "no_server";
   return "generic";

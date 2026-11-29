@@ -598,6 +598,21 @@ export const MOCK_HANDOVERS: HandoverEvent[] = [
     verified_at: "2026-11-28T07:14:00Z",
     verified_by_user_id: "demo-asha-01",
   },
+  {
+    handover_id: "HO-GDC-002",
+    pseudonym_id: "PS-GDC-208C1F",
+    awc_id: "AWC-GDC-001",
+    aww_user_id: "demo-aww-01",
+    batch_id: "THR-2611-01",
+    item_type: "THR_ENERGIZED_MIX",
+    status: "PENDING_BENEFICIARY_ACK",
+    verification_path: null,
+    audio_played_flag: false,
+    captured_at_device_utc: "2026-11-28T09:20:00Z",
+    initiated_at: "2026-11-28T09:20:00Z",
+    verified_at: null,
+    verified_by_user_id: null,
+  },
 ];
 
 export const MOCK_HANDOVER_LIST: HandoverListResponse = {
@@ -1047,11 +1062,31 @@ function projectCaseListItemForRole(item: CaseNamedListItem, role?: Role): CaseW
   return item;
 }
 
+const MOCK_CHILD_AGE: Record<string, { sex: string; dob: string; school_going_flag: boolean }> = {
+  "PS-GDC-208C1F": { sex: "F", dob: "2025-10-20", school_going_flag: false },
+  "PS-GDC-309D4E": { sex: "M", dob: "2023-05-12", school_going_flag: true },
+  "PS-GDC-412F9A": { sex: "F", dob: "2026-11-27", school_going_flag: false },
+};
+
+/** Keeps the demo child's name and age the same on the list, the profile and the case. */
+function mockChild(pseudonymId: string): Partial<BeneficiaryDetailNamedResponse> {
+  const item = MOCK_CASES.find((entry) => entry.pseudonym_id === pseudonymId);
+  if (!item) return {};
+  return {
+    awc_id: item.awc_id,
+    village_lgd_code: item.village_lgd_code,
+    child_name: item.child_name ?? "",
+    mother_name: item.mother_name ?? "",
+    ...MOCK_CHILD_AGE[pseudonymId],
+  } as Partial<BeneficiaryDetailNamedResponse>;
+}
+
 export function getMockFixture<T>(
   path: string,
   method: string = "GET",
   role?: Role,
   locale?: LocaleCode,
+  body?: unknown,
 ): T | null {
   const [rawPath, queryString = ""] = path.split("?");
   const normalized = rawPath.replace(/\/+$/, "") || "/";
@@ -1148,7 +1183,7 @@ export function getMockFixture<T>(
         clinical_summary: "Consented referral record (RESIDENT)",
       } as T;
     }
-    return { ...MOCK_BENEFICIARY_DETAIL, view: "named", pseudonym_id: benMatch[1] } as T;
+    return { ...MOCK_BENEFICIARY_DETAIL, ...mockChild(benMatch[1]), pseudonym_id: benMatch[1] } as T;
   }
 
   if (m === "POST" && normalized === "/api/v1/splink/run") {
@@ -1323,7 +1358,11 @@ export function getMockFixture<T>(
   const caseDetailMatch = m === "GET" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)$/) : null;
   if (caseDetailMatch) {
     return projectCaseDetailForRole(
-      { ...MOCK_CASE_DETAIL, case_id: caseDetailMatch[1] },
+      {
+        ...MOCK_CASE_DETAIL,
+        ...MOCK_CASES.find((item) => item.case_id === caseDetailMatch[1]),
+        case_id: caseDetailMatch[1],
+      },
       effectiveRole,
     ) as T;
   }
@@ -1333,13 +1372,21 @@ export function getMockFixture<T>(
     return MOCK_QR_BATCH_SIGN as T;
   }
   if (m === "POST" && normalized === "/api/v1/qr/sign-child-card") {
-    return MOCK_QR_CHILD_SIGN as T;
+    const asked = typeof body === "string" ? (JSON.parse(body) as { pseudonym_id?: string }) : {};
+    const pseudonym_id = asked.pseudonym_id ?? MOCK_QR_CHILD_SIGN.pseudonym_id;
+    return {
+      ...MOCK_QR_CHILD_SIGN,
+      pseudonym_id,
+      qr_payload: MOCK_QR_CHILD_SIGN.qr_payload.replace(MOCK_QR_CHILD_SIGN.pseudonym_id, pseudonym_id),
+    } as T;
   }
   if (m === "POST" && normalized === "/api/v1/qr/verify") {
     return MOCK_QR_VERIFY as T;
   }
   if (m === "GET" && normalized === "/api/v1/handovers") {
-    return MOCK_HANDOVER_LIST as T;
+    const status = new URLSearchParams(queryString).get("status");
+    const items = MOCK_HANDOVERS.filter((item) => !status || item.status === status);
+    return { ...MOCK_HANDOVER_LIST, items, total: items.length } as T;
   }
   if (m === "GET" && normalized === "/api/v1/handovers/kpi") {
     return MOCK_HANDOVER_KPI as T;
@@ -1504,7 +1551,11 @@ export function getMockFixture<T>(
     const mockSwitch: DemoSwitchRoleResponse = {
       access_token: "mock-jwt-token",
       token_type: "bearer",
-      principal: { ...MOCK_PRINCIPAL, role: effectiveRole },
+      principal: {
+        ...MOCK_PRINCIPAL,
+        role: effectiveRole,
+        user_id: effectiveRole === "ASHA" ? "demo-asha-01" : MOCK_PRINCIPAL.user_id,
+      },
       now_utc: "2026-11-28T11:00:00+00:00",
     };
     return mockSwitch as T;

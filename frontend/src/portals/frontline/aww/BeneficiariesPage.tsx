@@ -3,19 +3,12 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Icon } from "../../../core/ui/Icon";
 import { DemoBadge, Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
-import { useToast } from "../../../core/ui/Toast";
 import { CATEGORIES, DEMO_TOTAL, type CategoryId } from "./categories";
 import { CategoryCard } from "./CategoryCard";
 
 export default function BeneficiariesPage() {
   const { t } = useTranslation("common");
-  const toast = useToast();
   const [menu, setMenu] = useState<CategoryId | null>(null);
-
-  const soon = () => {
-    setMenu(null);
-    toast(t("ui.coming_soon"));
-  };
 
   return (
     <Screen nav>
@@ -34,6 +27,11 @@ export default function BeneficiariesPage() {
               category={item}
               corner={
                 <>
+                  <Link
+                    to={`/beneficiaries/list/${item.id}`}
+                    className="absolute inset-0 rounded-2xl"
+                    aria-label={t(`cat.${item.id}`)}
+                  />
                   <button
                     type="button"
                     className="tap absolute right-0 top-0 text-muted"
@@ -45,21 +43,19 @@ export default function BeneficiariesPage() {
                   </button>
                   {menu === item.id && (
                     <div className="absolute inset-x-2 top-12 z-10 rounded-xl border border-line bg-card shadow-lg">
-                      <button
-                        type="button"
-                        className="min-h-[48px] w-full px-3 text-left"
-                        onClick={soon}
+                      <Link
+                        to={`/beneficiaries/list/${item.id}`}
+                        className="flex min-h-[48px] items-center px-3"
                       >
                         {t("ben.view_list")}
-                      </button>
+                      </Link>
                       {item.id === "pregnant" && (
-                        <button
-                          type="button"
-                          className="min-h-[48px] w-full border-t border-line px-3 text-left"
-                          onClick={soon}
+                        <Link
+                          to="/newborn"
+                          className="flex min-h-[48px] items-center border-t border-line px-3"
                         >
                           {t("ben.move_lactating")}
-                        </button>
+                        </Link>
                       )}
                     </div>
                   )}

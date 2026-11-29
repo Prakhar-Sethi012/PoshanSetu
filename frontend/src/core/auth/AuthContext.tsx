@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { ApiError, apiClient } from "../../api/client";
-import type { DemoSwitchRoleResponse, Principal, Role, TokenResponse } from "../../api/types";
+import type { DemoSwitchRoleResponse, Principal, Role } from "../../api/types";
 import { readJson, removeKey, writeJson } from "../storage";
 
 type SessionKind = "password" | "demo";
@@ -20,7 +20,7 @@ interface StoredSession {
   principal: Principal;
 }
 
-/** Seeded scopes: the backend's own demo defaults do not match the seeded Gadchiroli data. */
+/** Seeded Gadchiroli scopes for the demo roles. */
 const DEMO_SCOPE: Partial<Record<Role, string>> = {
   AWW: "AWC-GDC-001",
   ASHA: "538401",
@@ -41,6 +41,7 @@ interface AuthValue {
 const AuthContext = createContext<AuthValue | null>(null);
 
 function fetchDemoSession(role: Role): Promise<DemoSwitchRoleResponse> {
+  if (apiClient.getMode() === "mock") apiClient.setDevRoleHeaders(role);
   return apiClient.post<DemoSwitchRoleResponse>("/api/v1/demo/switch-role", {
     role,
     scope_id: DEMO_SCOPE[role],
@@ -54,9 +55,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const sessionRef = useRef(session);
 
-  const start = useCallback((kind: SessionKind, token: string, principal: Principal) => {
+  const start = useCallback((kind: SessionKind, principal: Principal) => {
     const next: StoredSession = { kind, principal };
-    apiClient.setAccessToken(token);
     sessionRef.current = next;
     writeJson(KEY, next);
     setSession(next);
@@ -64,54 +64,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const clear = useCallback(() => {
-    apiClient.setAccessToken(undefined);
+    apiClient.clearSession();
     sessionRef.current = null;
     removeKey(KEY);
     setSession(null);
   }, []);
 
-  /** Signs out only when the server rejects the session; a network failure keeps the person in. */
-  const renew = useCallback(async (): Promise<boolean> => {
-    const current = sessionRef.current;
-    if (!current) return false;
-    const { kind, principal } = current;
-    try {
-      if (apiClient.getMode() === "mock") apiClient.setDevRoleHeaders(principal.role);
-      const res =
-        kind === "demo"
-          ? await fetchDemoSession(principal.role)
-          : await apiClient.post<TokenResponse>("/api/v1/auth/refresh");
-      if (sessionRef.current !== current) return false; // Signed out while waiting.
-      start(kind, res.access_token, res.principal);
-      return true;
-    } catch (error) {
-      const rejected = error instanceof ApiError && [401, 403, 404].includes(error.status);
-      if (rejected && sessionRef.current === current) clear();
-      return false;
-    }
-  }, [clear, start]);
-
   useEffect(() => {
-    apiClient.setRefreshHandler(renew);
-    let active = true;
-    void apiClient.refresh().finally(() => {
-      if (active) setReady(true);
+    apiClient.setSessionHooks({
+      renewDemo: () => {
+        const current = sessionRef.current;
+        return current?.kind === "demo" ? fetchDemoSession(current.principal.role) : null;
+      },
+      onRefreshed: (principal) => {
+        if (sessionRef.current) start(sessionRef.current.kind, principal);
+      },
+      // Signs out only when the server rejects the session; a network failure keeps the person in.
+      onRefreshFailed: (error) => {
+        if (error instanceof ApiError && [401, 403, 404].includes(error.status)) clear();
+      },
     });
+    let active = true;
+    const current = sessionRef.current;
+    if (current && apiClient.getMode() === "mock") {
+      apiClient.setDevRoleHeaders(current.principal.role);
+    }
+    void (current ? apiClient.refresh() : Promise.resolve())
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setReady(true);
+      });
     return () => {
       active = false;
-      apiClient.setRefreshHandler(null);
+      apiClient.setSessionHooks(null);
     };
-  }, [renew]);
+  }, [clear, start]);
 
   const login = useCallback(
     async (loginId: string, mpin: string, mockRole: Role) => {
-      apiClient.setAccessToken(undefined);
+      apiClient.clearSession();
       if (apiClient.getMode() === "mock") apiClient.setDevRoleHeaders(mockRole);
-      const res = await apiClient.post<TokenResponse>("/api/v1/auth/login", {
-        phone_or_login: loginId,
-        mpin,
-      });
-      return start("password", res.access_token, res.principal);
+      const res = await apiClient.login(loginId, mpin);
+      return start("password", res.principal);
     },
     [start],
   );
@@ -119,14 +113,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const demoLogin = useCallback(
     async (role: Role) => {
       const res = await fetchDemoSession(role);
-      return start("demo", res.access_token, res.principal);
+      apiClient.clearSession();
+      apiClient.setAccessToken(res.access_token);
+      return start("demo", res.principal);
     },
     [start],
   );
 
   const logout = useCallback(async () => {
     try {
-      await apiClient.post("/api/v1/auth/logout");
+      await apiClient.logout();
     } catch {
       // Signing out on this phone must work even with no network.
     }

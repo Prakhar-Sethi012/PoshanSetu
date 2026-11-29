@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { NavLink, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { apiClient } from "../../api/client";
+import { useAuth } from "../auth/AuthContext";
+import { readOutbox } from "../outbox";
 import { LANGUAGES, isTranslated } from "../../i18n/languages";
 import { useSettings } from "../settings/SettingsContext";
 import { Icon, type IconName } from "./Icon";
@@ -92,7 +94,16 @@ export function LanguageSelect({ onHeader = true }: { onHeader?: boolean }) {
   );
 }
 
-const TABS: Array<{ to: string; key: string; icon: IconName }> = [
+type Tab = { to: string; key: string; icon: IconName };
+
+const ASHA_TABS: Tab[] = [
+  { to: "/home", key: "nav.home", icon: "home" },
+  { to: "/pregnant", key: "work.mother_baby", icon: "heart" },
+  { to: "/ration-check", key: "nav.ration", icon: "box" },
+  { to: "/profile", key: "nav.profile", icon: "user" },
+];
+
+const TABS: Tab[] = [
   { to: "/home", key: "nav.home", icon: "home" },
   { to: "/beneficiaries", key: "nav.beneficiaries", icon: "people" },
   { to: "/daily-track", key: "nav.daily", icon: "list" },
@@ -101,9 +112,11 @@ const TABS: Array<{ to: string; key: string; icon: IconName }> = [
 
 function BottomNav() {
   const { t } = useTranslation("common");
+  const { principal } = useAuth();
+  const tabs = principal?.role === "ASHA" ? ASHA_TABS : TABS;
   return (
     <nav className="sticky bottom-0 z-20 grid grid-cols-4 border-t border-line bg-card pb-[env(safe-area-inset-bottom,0px)]">
-      {TABS.map((tab) => (
+      {tabs.map((tab) => (
         <NavLink
           key={tab.to}
           to={tab.to}
@@ -189,10 +202,18 @@ export function useOnline(): boolean {
 export function OnlinePill() {
   const { t } = useTranslation("common");
   const online = useOnline();
+  const { principal } = useAuth();
+  const waiting = principal
+    ? readOutbox(principal).filter((item) => item.state === "waiting" || item.state === "problem").length
+    : 0;
   return (
-    <span className="inline-flex items-center gap-2 rounded-full border border-white px-3 py-1 text-sm">
+    <Link
+      to="/outbox"
+      className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-white px-3 py-1 text-sm"
+    >
       <span className={`h-2.5 w-2.5 rounded-full ${online ? "bg-green-400" : "bg-amber-400"}`} />
       {t(online ? "ui.online" : "ui.offline")}
-    </span>
+      {waiting > 0 && ` · ${t("outbox.waiting")}: ${waiting}`}
+    </Link>
   );
 }
