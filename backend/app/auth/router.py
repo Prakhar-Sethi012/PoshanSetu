@@ -17,9 +17,12 @@ from app.auth.service import (
 )
 from app.auth.security import REFRESH_TOKEN_TTL_DAYS
 from app.core.rate_limit import get_client_ip
-from app.shared.auth_stub import Principal, require_role
+from app.shared.auth_stub import (
+    AnyAuthenticatedPrincipal,
+    ClinicalCarePrincipal,
+    RequireAnyAuthenticated,
+)
 from app.shared.db import get_db
-from app.shared.enums import Role
 
 router = APIRouter(tags=["auth"])
 sync_router = APIRouter(tags=["sync"])
@@ -39,9 +42,9 @@ def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
     )
 
 
-@router.get("/status", dependencies=[Depends(require_role())])
+@router.get("/status", dependencies=[RequireAnyAuthenticated])
 async def auth_status() -> dict[str, str]:
-    return {"module": "auth", "status": "ready"}
+    return {"status": "ok", "module": "auth"}
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -84,9 +87,9 @@ async def refresh(
 async def logout(
     request: Request,
     response: Response,
+    principal: AnyAuthenticatedPrincipal,
     payload: LogoutRequest | None = Body(default=None),
     poshan_refresh_token: str | None = Cookie(default=None),
-    principal: Principal = Depends(require_role()),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
     raw_token = (
@@ -101,29 +104,21 @@ async def logout(
 
 @router.get("/me", response_model=PrincipalWithPrefs)
 async def me(
-    principal: Principal = Depends(require_role()),
+    principal: AnyAuthenticatedPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> PrincipalWithPrefs:
     return await _auth_service.get_me(db, principal)
 
 
-@sync_router.get("/status", dependencies=[Depends(require_role())])
+@sync_router.get("/status", dependencies=[RequireAnyAuthenticated])
 async def sync_status() -> dict[str, str]:
-    return {"module": "sync", "status": "ready"}
+    return {"status": "ok", "module": "sync"}
 
 
 @sync_router.post("/outbox", response_model=OutboxBatchResponse)
 async def process_sync_outbox(
     payload: OutboxBatchRequest,
-    principal: Principal = Depends(
-        require_role(
-            Role.AWW,
-            Role.ASHA,
-            Role.SUPERVISOR,
-            Role.CDPO,
-            Role.PHC_MO,
-        )
-    ),
+    principal: ClinicalCarePrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> OutboxBatchResponse:
     return await _sync_service.process_batch(db, principal, payload.events)

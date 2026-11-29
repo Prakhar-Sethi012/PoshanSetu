@@ -1,12 +1,12 @@
 from pathlib import Path
 import pytest
 
-from app.analytics.router import district_summary, supply_forecast
+from app.analytics.district_summary import compute_district_summary
 from app.analytics.supply_forecast import compute_supply_forecast
 from app.main import app
 from app.notifications.dispatcher import SafeNotificationPayload, render_and_dispatch_notification
 from app.notifications.firewall import assert_no_pii_in_template_vars
-from app.notifications.router import dispatch_safe_notification, list_notification_templates
+from app.notifications.router import list_notification_templates
 from app.shared.enums import UrgencyTier
 from app.shared.notify_stub import StubNotificationDispatcher
 from app.voice.clinical_voice_parser import VoiceTriageRequest, parse_clinical_voice
@@ -107,28 +107,28 @@ def test_notification_pii_firewall_and_multilingual_dispatch(
     assert "/api/v1/analytics/district-summary" in route_paths
     assert "/api/v1/analytics/supply-forecast" in route_paths
 
-    # Endpoint smoke check
-    ep_res = _run_sync_no_await(dispatch_safe_notification(valid_payload))
+    # Service-layer dispatch check (no DB seam on production router)
+    ep_res = _run_sync_no_await(render_and_dispatch_notification(None, valid_payload))
     assert ep_res["notif_id"].startswith("stub-notif-")
 
 
 def test_district_summary_and_supply_forecast() -> None:
-    kpi = _run_sync_no_await(district_summary())
+    from datetime import date
+
+    ds = generate_gadchiroli_dataset(reference_date=date(2026, 11, 27), seed=42)
+    kpi = compute_district_summary(ds)
     assert kpi.total_children == 6000
     assert 18.0 <= kpi.wasting_pct <= 22.0
     assert kpi.scale_drift_alerts == 2
     assert kpi.digit_heaping_alerts == 5
 
-    forecasts = _run_sync_no_await(supply_forecast())
+    forecasts = compute_supply_forecast(ds)
     assert len(forecasts) == 12
     assert sum(f.rutf_sachets_30d for f in forecasts) > 0
     assert sum(f.ifa_tablets_30d for f in forecasts) > 0
     assert any(f.rutf_stockout_alert for f in forecasts)
 
     # Explicit low-stock test (< 14 days)
-    from datetime import date
-
-    ds = generate_gadchiroli_dataset(reference_date=date(2026, 11, 27), seed=42)
     low_stock_fc = compute_supply_forecast(
         ds,
         current_rutf_stock_by_block={"GDC-BLK-01": 50},

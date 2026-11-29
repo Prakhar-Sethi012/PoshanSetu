@@ -1,10 +1,13 @@
 from datetime import date, datetime
-from typing import Any
+from typing import Annotated, Literal
 from pydantic import BaseModel, Field, model_validator
 from app.shared.enums import CaseStatus, ClosureOutcome, Role
 
+_ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
+
 
 class CaseNamedResponse(BaseModel):
+    view: Literal["named"] = "named"
     case_id: str
     pseudonym_id: str
     awc_id: str
@@ -35,6 +38,7 @@ class CaseNamedResponse(BaseModel):
 class CasePseudonymisedResponse(BaseModel):
     """CDPO view: zero PII fields permitted."""
 
+    view: Literal["pseudonymised"] = "pseudonymised"
     case_id: str
     pseudonym_id: str
     awc_id: str
@@ -58,6 +62,7 @@ class CasePseudonymisedResponse(BaseModel):
 
 
 class CasePhcConsentedResponse(BaseModel):
+    view: Literal["phc_consented"] = "phc_consented"
     case_id: str
     pseudonym_id: str
     awc_id: str
@@ -81,27 +86,41 @@ class CasePhcConsentedResponse(BaseModel):
     idempotent_replay: bool = False
 
 
+CaseDetailProjection = Annotated[
+    CaseNamedResponse | CasePseudonymisedResponse | CasePhcConsentedResponse,
+    Field(discriminator="view"),
+]
+
+
 class CaseTransitionRequest(BaseModel):
     to_status: CaseStatus
-    owner_user_id: str | None = None
+    owner_user_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
     owner_role: Role | None = None
     sla_due_at: datetime | None = None
-    admission_weight_kg: float | None = Field(default=None, gt=0)
-    notes: str | None = None
+    admission_weight_kg: float | None = Field(default=None, gt=0, le=50.0)
+    notes: str | None = Field(default=None, max_length=1000)
     transition_key: str | None = Field(default=None, max_length=128)
 
 
 class CaseAcknowledgeRequest(BaseModel):
-    notes: str | None = None
+    notes: str | None = Field(default=None, max_length=1000)
     transition_key: str | None = Field(default=None, max_length=128)
 
 
 class CaseDischargeRequest(BaseModel):
-    admission_weight_kg: float = Field(gt=0)
-    discharge_weight_kg: float = Field(gt=0)
-    target_weight_kg: float | None = Field(default=None, gt=0)
-    notes: str | None = None
+    admission_weight_kg: float = Field(gt=0, le=50.0)
+    discharge_weight_kg: float = Field(gt=0, le=50.0)
+    target_weight_kg: float | None = Field(default=None, gt=0, le=50.0)
+    notes: str | None = Field(default=None, max_length=1000)
     transition_key: str | None = Field(default=None, max_length=128)
+
+    @model_validator(mode="after")
+    def _validate_weight_progression(self) -> "CaseDischargeRequest":
+        if self.discharge_weight_kg < self.admission_weight_kg:
+            raise ValueError("discharge_weight_kg must be >= admission_weight_kg")
+        if self.target_weight_kg is not None and self.target_weight_kg < self.discharge_weight_kg:
+            raise ValueError("target_weight_kg must be >= discharge_weight_kg")
+        return self
 
 
 class PostDischargeTaskItem(BaseModel):
@@ -138,13 +157,13 @@ class PostDischargeTimelineResponse(BaseModel):
 
 
 class PostDischargeFollowupRequest(BaseModel):
-    task_id: str | None = None
-    day_offset: int | None = None
-    measurement_id: str | None = None
-    weight_kg: float = Field(gt=0)
-    whz: float | None = None
-    oedema_grade: str = "NONE"
-    danger_signs: list[str] = Field(default_factory=list)
+    task_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
+    day_offset: int | None = Field(default=None, ge=1, le=365)
+    measurement_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
+    weight_kg: float = Field(gt=0, le=50.0)
+    whz: float | None = Field(default=None, ge=-10.0, le=10.0)
+    oedema_grade: Literal["NONE", "+", "++", "+++"] = "NONE"
+    danger_signs: list[str] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="after")
     def _require_task_locator(self) -> "PostDischargeFollowupRequest":
@@ -162,19 +181,19 @@ class PostDischargeFollowupResponse(BaseModel):
 
 
 class ClosureProofPayload(BaseModel):
-    measurement_id: str | None = None
-    facility_id: str | None = None
-    location_note: str | None = None
+    measurement_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
+    facility_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
+    location_note: str | None = Field(default=None, max_length=500)
     outcome_date: date | None = None
-    verifier_id: str | None = None
-    counselling_notes: str | None = None
-    notes: str | None = None
+    verifier_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
+    counselling_notes: str | None = Field(default=None, max_length=1000)
+    notes: str | None = Field(default=None, max_length=1000)
 
 
 class CaseCloseRequest(BaseModel):
     closure_outcome: ClosureOutcome
     closure_proof: ClosureProofPayload
-    notes: str | None = None
+    notes: str | None = Field(default=None, max_length=1000)
     transition_key: str | None = Field(default=None, max_length=128)
 
     @model_validator(mode="after")
@@ -214,13 +233,13 @@ class PhcInboxResponse(BaseModel):
 
 
 class ShadowModeToggleRequest(BaseModel):
-    block_id: str | None = None
+    block_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
     enabled: bool
     duration_days: int = Field(default=14, ge=1, le=90)
 
 
 class BatchTriageToggleRequest(BaseModel):
-    block_id: str | None = None
+    block_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
     active: bool
     duration_hours: int = Field(default=24, ge=1, le=72)
 
@@ -244,8 +263,8 @@ class CaseReferralQrResponse(BaseModel):
 
 class CaseVerifyArrivalRequest(BaseModel):
     qr_payload: str | None = Field(default=None, min_length=5, max_length=256)
-    sig8: str | None = Field(default=None, min_length=8, max_length=8)
-    notes: str | None = None
+    sig8: str | None = Field(default=None, min_length=8, max_length=8, pattern=r"^[A-Fa-f0-9]{8}$")
+    notes: str | None = Field(default=None, max_length=1000)
     transition_key: str | None = Field(default=None, max_length=128)
 
     @model_validator(mode="after")
@@ -266,6 +285,7 @@ class CaseVerifyArrivalResponse(BaseModel):
 
 
 class CaseNamedListItem(BaseModel):
+    view: Literal["named"] = "named"
     case_id: str
     pseudonym_id: str
     awc_id: str
@@ -291,6 +311,7 @@ class CaseNamedListItem(BaseModel):
 class CasePseudonymisedListItem(BaseModel):
     """CDPO list item: zero PII attributes permitted."""
 
+    view: Literal["pseudonymised"] = "pseudonymised"
     case_id: str
     pseudonym_id: str
     awc_id: str
@@ -312,6 +333,7 @@ class CasePseudonymisedListItem(BaseModel):
 
 
 class CasePhcConsentedListItem(BaseModel):
+    view: Literal["phc_consented"] = "phc_consented"
     case_id: str
     pseudonym_id: str
     awc_id: str
@@ -331,10 +353,15 @@ class CasePhcConsentedListItem(BaseModel):
     mother_name: str | None = None
 
 
+CaseListItemProjection = Annotated[
+    CaseNamedListItem | CasePseudonymisedListItem | CasePhcConsentedListItem,
+    Field(discriminator="view"),
+]
+
+
 class CaseListResponse(BaseModel):
-    items: list[
-        CaseNamedListItem | CasePseudonymisedListItem | CasePhcConsentedListItem
-    ]
+    items: list[CaseListItemProjection]
     total: int
     limit: int
     offset: int
+    next_cursor: str | None = None

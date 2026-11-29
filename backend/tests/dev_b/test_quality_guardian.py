@@ -16,7 +16,8 @@ from app.quality.router import (
     router as quality_router,
 )
 from app.quality.validators import MeasurementInput, QualityEvaluateApiRequest
-from app.shared.enums import BivRootCause, QualityStatus
+from app.shared.auth_stub import Principal
+from app.shared.enums import BivRootCause, QualityStatus, Role
 from scripts.seed_gadchiroli import generate_gadchiroli_dataset
 
 REF_TODAY = date(2026, 11, 27)
@@ -203,7 +204,9 @@ def test_longitudinal_height_shrinkage_and_copy_paste_streak() -> None:
     assert "WARN_COPY_PASTE_STREAK" in cp_res.longitudinal_flags
 
 
-def test_centre_analytics_detects_all_5_heaping_and_2_drift_awcs_zero_false_alarms() -> None:
+def test_centre_analytics_detects_all_5_heaping_and_2_drift_awcs_zero_false_alarms(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     ds = generate_gadchiroli_dataset(reference_date=REF_TODAY, seed=42)
     awc_sector_map = {a.awc_id: a.sector_id for a in ds.awcs}
 
@@ -227,9 +230,13 @@ def test_centre_analytics_detects_all_5_heaping_and_2_drift_awcs_zero_false_alar
     assert len(clean_awcs) == 143
     assert all(not s.digit_heaping_alert and not s.scale_drift_alert for s in clean_awcs)
 
-    # Verify router endpoints return consistent results
-    router_scores = _run_sync_no_await(get_awc_scores())
-    router_drifts = _run_sync_no_await(get_scale_drift_alerts())
+    async def _fake_live_scores(_db, _principal, _today):
+        return scores
+
+    monkeypatch.setattr("app.quality.router.query_live_awc_quality_scores", _fake_live_scores)
+    cdpo = Principal(user_id="test-cdpo", role=Role.CDPO, block_id="GDC-BLK-01")
+    router_scores = _run_sync_no_await(get_awc_scores(principal=cdpo, db=object()))  # type: ignore[arg-type]
+    router_drifts = _run_sync_no_await(get_scale_drift_alerts(principal=cdpo, db=object()))  # type: ignore[arg-type]
     assert len(router_scores) == 150
     assert {s.awc_id for s in router_drifts} == {"AWC-GDC-006", "AWC-GDC-007"}
 

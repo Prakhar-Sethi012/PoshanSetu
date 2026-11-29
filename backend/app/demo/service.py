@@ -14,9 +14,10 @@ from app.auth.security import (
     refresh_expiry_from_now,
 )
 from app.cases.tasks import run_sla_watchdog
-from app.cases.triage_controls import reset_local_mo_caps
+from app.cases.triage_controls import reset_local_mo_caps, reset_mo_caps_async
 from app.consent import otp_store as consent_otp_store
 from app.core.rate_limit import reset_rate_limits
+from app.core.redis_client import get_async_redis_client
 from app.demo.schemas import (
     DemoResetResponse,
     DemoSwitchRoleRequest,
@@ -52,14 +53,15 @@ def reset_mo_cap_store() -> None:
     reset_local_mo_caps()
 
 
-def _clear_otp_stores() -> None:
+async def _clear_otp_stores() -> None:
     consent_otp_store._LOCAL_OTP_FALLBACK.clear()
     handover_otp_store._LOCAL_HANDOVER_OTP.clear()
     try:
-        client = clock.get_redis_client()
+        client = get_async_redis_client()
         for pattern in ("consent:otp:*", "handover:otp:*"):
-            for key in client.scan_iter(pattern):
-                client.delete(key)
+            keys = [k async for k in client.scan_iter(pattern)]
+            if keys:
+                await client.delete(*keys)
     except Exception:
         pass
 
@@ -191,9 +193,9 @@ class DemoService:
     async def reset_demo(self, db: AsyncSession) -> DemoResetResponse:
         await set_system_rls_context(db)
         clock.reset_time_offset()
-        reset_mo_cap_store()
-        _clear_otp_stores()
-        reset_rate_limits()
+        await reset_mo_caps_async()
+        await _clear_otp_stores()
+        await reset_rate_limits()
 
         seed_hook_invoked = False
         try:

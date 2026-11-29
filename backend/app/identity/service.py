@@ -26,6 +26,7 @@ from app.identity.models import (
 )
 from app.identity.schemas import (
     BeneficiaryDetailNamedResponse,
+    BeneficiaryDetailProjection,
     BeneficiaryDetailPseudonymisedResponse,
     BeneficiaryPhcConsentedResponse,
 )
@@ -49,6 +50,78 @@ def mint_keyed_pseudonym(block_id: str, awc_id: str, source_child_ref: str) -> s
         hashlib.sha256,
     ).hexdigest()[:12].upper()
     return f"{settings.pseudonym_prefix}{digest}"
+
+
+def project_beneficiary_detail(
+    principal: Principal,
+    beneficiary: Beneficiary,
+    *,
+    pii_row: BeneficiaryPii | None = None,
+    contact: GuardianContact | None = None,
+    consent_active: bool = False,
+) -> BeneficiaryDetailProjection:
+    """Project beneficiary detail according to the caller's RBAC role and PHC consent."""
+    if principal.role == Role.CDPO:
+        return BeneficiaryDetailPseudonymisedResponse(
+            pseudonym_id=beneficiary.pseudonym_id,
+            awc_id=beneficiary.awc_id,
+            village_lgd_code=beneficiary.village_lgd_code,
+            sector_id=beneficiary.sector_id,
+            block_id=beneficiary.block_id,
+            district_id=beneficiary.district_id,
+            sex=beneficiary.sex,
+            dob_year=beneficiary.dob.year,
+            migration_status=beneficiary.migration_status,
+            school_going_flag=beneficiary.school_going_flag,
+        )
+    if principal.role == Role.PHC_MO:
+        if not consent_active or pii_row is None:
+            return BeneficiaryPhcConsentedResponse(
+                pseudonym_id=beneficiary.pseudonym_id,
+                awc_id=beneficiary.awc_id,
+                village_lgd_code=beneficiary.village_lgd_code,
+                sector_id=beneficiary.sector_id,
+                block_id=beneficiary.block_id,
+                sex=beneficiary.sex,
+                consent_active=False,
+                child_name=None,
+                mother_name=None,
+                guardian_phone=None,
+                dob=None,
+                clinical_summary="REDACTED",
+            )
+        return BeneficiaryPhcConsentedResponse(
+            pseudonym_id=beneficiary.pseudonym_id,
+            awc_id=beneficiary.awc_id,
+            village_lgd_code=beneficiary.village_lgd_code,
+            sector_id=beneficiary.sector_id,
+            block_id=beneficiary.block_id,
+            sex=beneficiary.sex,
+            consent_active=True,
+            child_name=decrypt_pii(pii_row.child_name_enc),
+            mother_name=decrypt_pii(pii_row.mother_name_enc),
+            guardian_phone=decrypt_pii(contact.phone_enc) if contact else None,
+            dob=date.fromisoformat(decrypt_pii(pii_row.dob_enc)),
+            clinical_summary=f"Consented referral record ({beneficiary.migration_status})",
+        )
+    if pii_row is None:
+        raise HTTPException(status_code=404, detail="Beneficiary PII not found")
+    return BeneficiaryDetailNamedResponse(
+        pseudonym_id=beneficiary.pseudonym_id,
+        source_child_ref=beneficiary.source_child_ref,
+        awc_id=beneficiary.awc_id,
+        village_lgd_code=beneficiary.village_lgd_code,
+        sector_id=beneficiary.sector_id,
+        block_id=beneficiary.block_id,
+        district_id=beneficiary.district_id,
+        sex=beneficiary.sex,
+        dob=date.fromisoformat(decrypt_pii(pii_row.dob_enc)),
+        migration_status=beneficiary.migration_status,
+        school_going_flag=beneficiary.school_going_flag,
+        child_name=decrypt_pii(pii_row.child_name_enc),
+        mother_name=decrypt_pii(pii_row.mother_name_enc),
+        guardian_phone=decrypt_pii(contact.phone_enc) if contact else None,
+    )
 
 
 def _validate_mint_scope(principal: Principal, dto: BeneficiaryMintDTO) -> None:
@@ -235,11 +308,7 @@ class IdentityService:
         db: AsyncSession,
         principal: Principal,
         pseudonym_id: str,
-    ) -> (
-        BeneficiaryDetailNamedResponse
-        | BeneficiaryDetailPseudonymisedResponse
-        | BeneficiaryPhcConsentedResponse
-    ):
+    ) -> BeneficiaryDetailProjection:
         await apply_rls_context(db, principal)
         beneficiary = await db.scalar(
             select(Beneficiary).where(Beneficiary.pseudonym_id == pseudonym_id)
@@ -256,18 +325,7 @@ class IdentityService:
                 payload={"role": principal.role.value},
             )
             await db.commit()
-            return BeneficiaryDetailPseudonymisedResponse(
-                pseudonym_id=beneficiary.pseudonym_id,
-                awc_id=beneficiary.awc_id,
-                village_lgd_code=beneficiary.village_lgd_code,
-                sector_id=beneficiary.sector_id,
-                block_id=beneficiary.block_id,
-                district_id=beneficiary.district_id,
-                sex=beneficiary.sex,
-                dob_year=beneficiary.dob.year,
-                migration_status=beneficiary.migration_status,
-                school_going_flag=beneficiary.school_going_flag,
-            )
+            return project_beneficiary_detail(principal, beneficiary)
 
         if principal.role == Role.PHC_MO:
             consented_row = (
@@ -296,19 +354,8 @@ class IdentityService:
                     payload={"role": principal.role.value, "consent_active": False},
                 )
                 await db.commit()
-                return BeneficiaryPhcConsentedResponse(
-                    pseudonym_id=beneficiary.pseudonym_id,
-                    awc_id=beneficiary.awc_id,
-                    village_lgd_code=beneficiary.village_lgd_code,
-                    sector_id=beneficiary.sector_id,
-                    block_id=beneficiary.block_id,
-                    sex=beneficiary.sex,
-                    consent_active=False,
-                    child_name=None,
-                    mother_name=None,
-                    guardian_phone=None,
-                    dob=None,
-                    clinical_summary="REDACTED",
+                return project_beneficiary_detail(
+                    principal, beneficiary, consent_active=False
                 )
 
             pii_row, _grant = consented_row
@@ -323,19 +370,12 @@ class IdentityService:
                 payload={"role": principal.role.value, "consent_active": True},
             )
             await db.commit()
-            return BeneficiaryPhcConsentedResponse(
-                pseudonym_id=beneficiary.pseudonym_id,
-                awc_id=beneficiary.awc_id,
-                village_lgd_code=beneficiary.village_lgd_code,
-                sector_id=beneficiary.sector_id,
-                block_id=beneficiary.block_id,
-                sex=beneficiary.sex,
+            return project_beneficiary_detail(
+                principal,
+                beneficiary,
+                pii_row=pii_row,
+                contact=contact,
                 consent_active=True,
-                child_name=decrypt_pii(pii_row.child_name_enc),
-                mother_name=decrypt_pii(pii_row.mother_name_enc),
-                guardian_phone=decrypt_pii(contact.phone_enc) if contact else None,
-                dob=date.fromisoformat(decrypt_pii(pii_row.dob_enc)),
-                clinical_summary=f"Consented referral record ({beneficiary.migration_status})",
             )
 
         pii_row = await db.scalar(
@@ -354,21 +394,8 @@ class IdentityService:
             payload={"role": principal.role.value},
         )
         await db.commit()
-        return BeneficiaryDetailNamedResponse(
-            pseudonym_id=beneficiary.pseudonym_id,
-            source_child_ref=beneficiary.source_child_ref,
-            awc_id=beneficiary.awc_id,
-            village_lgd_code=beneficiary.village_lgd_code,
-            sector_id=beneficiary.sector_id,
-            block_id=beneficiary.block_id,
-            district_id=beneficiary.district_id,
-            sex=beneficiary.sex,
-            dob=date.fromisoformat(decrypt_pii(pii_row.dob_enc)),
-            migration_status=beneficiary.migration_status,
-            school_going_flag=beneficiary.school_going_flag,
-            child_name=decrypt_pii(pii_row.child_name_enc),
-            mother_name=decrypt_pii(pii_row.mother_name_enc),
-            guardian_phone=decrypt_pii(contact.phone_enc) if contact else None,
+        return project_beneficiary_detail(
+            principal, beneficiary, pii_row=pii_row, contact=contact
         )
 
     async def clear_vault_for_reseed(self, db: AsyncSession) -> None:

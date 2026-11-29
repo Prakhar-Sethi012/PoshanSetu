@@ -7,9 +7,11 @@ import logging
 import time
 from typing import Any
 
+from fastapi import HTTPException
+
 from app.core.config import get_settings
 from app.core.rate_limit import increment_counter, reset_counter
-from app.shared.clock import get_redis_client
+from app.core.redis_client import get_async_redis_client
 
 logger = logging.getLogger("poshan_setu.handover_otp")
 
@@ -17,7 +19,7 @@ HANDOVER_OTP_TTL_SECONDS = 900
 MAX_HANDOVER_OTP_ATTEMPTS = 5
 _HANDOVER_OTP_RL_PREFIX = "rl:handover_otp:"
 
-# Process-local fallback: handover_id -> (expires_at_epoch, payload)
+# Process-local fallback (non-production only): handover_id -> (expires_at_epoch, payload)
 _LOCAL_HANDOVER_OTP: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
@@ -43,12 +45,18 @@ class HandoverOtpStore:
         otp_hash: str,
         ttl_seconds: int = HANDOVER_OTP_TTL_SECONDS,
     ) -> None:
-        reset_counter(f"{_HANDOVER_OTP_RL_PREFIX}{handover_id}")
+        await reset_counter(f"{_HANDOVER_OTP_RL_PREFIX}{handover_id}")
         payload = {"otp_hash": otp_hash}
         try:
-            client = get_redis_client()
-            client.setex(self._key(handover_id), ttl_seconds, json.dumps(payload))
+            await get_async_redis_client().setex(
+                self._key(handover_id),
+                ttl_seconds,
+                json.dumps(payload),
+            )
         except Exception as exc:
+            if get_settings().env == "production":
+                logger.error("Redis unavailable storing handover OTP in production: %s", exc)
+                raise HTTPException(status_code=503, detail="OTP store unavailable") from exc
             logger.warning(
                 "Redis unavailable for handover OTP store (%s); using process-local fallback.",
                 exc,
@@ -57,11 +65,14 @@ class HandoverOtpStore:
 
     async def get_otp(self, handover_id: str) -> dict[str, Any] | None:
         try:
-            client = get_redis_client()
-            raw = client.get(self._key(handover_id))
+            raw = await get_async_redis_client().get(self._key(handover_id))
             if raw is not None:
                 return json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+            return None
         except Exception as exc:
+            if get_settings().env == "production":
+                logger.error("Redis unavailable retrieving handover OTP in production: %s", exc)
+                raise HTTPException(status_code=503, detail="OTP store unavailable") from exc
             logger.warning(
                 "Redis unavailable for handover OTP lookup (%s); checking process-local fallback.",
                 exc,
@@ -76,7 +87,7 @@ class HandoverOtpStore:
         return payload
 
     async def record_failed_attempt(self, handover_id: str) -> int:
-        count, _ = increment_counter(
+        count, _ = await increment_counter(
             f"{_HANDOVER_OTP_RL_PREFIX}{handover_id}",
             HANDOVER_OTP_TTL_SECONDS,
         )
@@ -86,8 +97,8 @@ class HandoverOtpStore:
 
     async def delete_otp(self, handover_id: str) -> None:
         _LOCAL_HANDOVER_OTP.pop(handover_id, None)
-        reset_counter(f"{_HANDOVER_OTP_RL_PREFIX}{handover_id}")
+        await reset_counter(f"{_HANDOVER_OTP_RL_PREFIX}{handover_id}")
         try:
-            get_redis_client().delete(self._key(handover_id))
+            await get_async_redis_client().delete(self._key(handover_id))
         except Exception:
             pass

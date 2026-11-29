@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+from uuid import UUID
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.shared.clinical_dto import EvaluatedMeasurementDTO
 from app.shared.enums import MeasurementSource
+
+_ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
 
 
 class ParsedChildRow(BaseModel):
@@ -34,6 +37,30 @@ class ParsedChildRow(BaseModel):
     danger_signs: list[str] = Field(default_factory=list)
     appetite_test_passed: bool | None = None
     client_event_id: str | None = None
+
+
+class RegisterBulkRow(BaseModel):
+    """Typed single row for POST /api/v1/ingest/register-bulk (preserves column alias compatibility)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    awc_id: str | None = Field(default=None, max_length=64)
+    source_child_ref: str | None = Field(default=None, max_length=64)
+    child_name: str | None = Field(default=None, max_length=120)
+    mother_name: str | None = Field(default=None, max_length=120)
+    sex: str | None = Field(default=None, max_length=8)
+    dob: date | str | None = None
+    measurement_date: date | str | None = None
+    weight_kg: float | str | None = None
+    height_cm: float | str | None = None
+    posture: str | None = Field(default=None, max_length=16)
+    muac_cm: float | str | None = None
+    oedema_grade: str | None = Field(default=None, max_length=8)
+    client_event_id: UUID | None = None
+
+
+class RegisterBulkRequest(BaseModel):
+    rows: list[RegisterBulkRow] = Field(..., min_length=1, max_length=5000)
 
 
 class IngestionReceiptDTO(BaseModel):
@@ -79,3 +106,4 @@ class MeasurementListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+    next_cursor: str | None = None

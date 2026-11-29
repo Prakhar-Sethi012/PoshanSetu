@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import require_demo_mode
+from app.core.redis_client import get_async_redis_client
 from app.notifications.dispatcher import (
     _MOCK_SMS_OUTBOX_KEY,
     SafeNotificationPayload,
@@ -16,10 +17,8 @@ from app.notifications.dispatcher import (
 )
 from app.notifications.templates import TEMPLATES
 from app.shared.audit_stub import log_audit_event
-from app.shared.auth_stub import Principal, require_role
-from app.shared.clock import get_redis_client
+from app.shared.auth_stub import ClinicalCarePrincipal, RequireAnyAuthenticated
 from app.shared.db import get_db
-from app.shared.enums import Role
 
 router = APIRouter(tags=["webhooks"])
 demo_outbox_router = APIRouter(
@@ -28,12 +27,12 @@ demo_outbox_router = APIRouter(
 )
 
 
-@router.get("/status", dependencies=[Depends(require_role())])
+@router.get("/status", dependencies=[RequireAnyAuthenticated])
 async def webhooks_status() -> dict[str, str]:
-    return {"module": "notifications", "status": "ok"}
+    return {"status": "ok", "module": "notifications"}
 
 
-@router.get("/templates", dependencies=[Depends(require_role())])
+@router.get("/templates", dependencies=[RequireAnyAuthenticated])
 async def list_notification_templates() -> dict[str, list[str]]:
     return {code: sorted(langs.keys()) for code, langs in TEMPLATES.items()}
 
@@ -41,24 +40,19 @@ async def list_notification_templates() -> dict[str, list[str]]:
 @router.post("/dispatch-safe")
 async def dispatch_safe_notification(
     payload: SafeNotificationPayload,
-    db: AsyncSession | None = Depends(get_db),
-    principal: Principal = Depends(
-        require_role(Role.AWW, Role.ASHA, Role.SUPERVISOR, Role.PHC_MO, Role.CDPO)
-    ),
+    principal: ClinicalCarePrincipal,
+    db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    session = db if isinstance(db, AsyncSession) else None
-    actor = principal.user_id if isinstance(principal, Principal) else "system-notifications"
     try:
-        res = await render_and_dispatch_notification(session, payload)
-        if session is not None:
-            await log_audit_event(
-                session,
-                actor_id=actor,
-                action="NOTIFICATION_DISPATCH_SAFE",
-                target_id=payload.pseudonym_id,
-                payload={"template_code": payload.template_code, "urgency": payload.urgency.value},
-            )
-            await session.commit()
+        res = await render_and_dispatch_notification(db, payload)
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="NOTIFICATION_DISPATCH_SAFE",
+            target_id=payload.pseudonym_id,
+            payload={"template_code": payload.template_code, "urgency": payload.urgency.value},
+        )
+        await db.commit()
         return res
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -66,16 +60,15 @@ async def dispatch_safe_notification(
 
 @demo_outbox_router.get("")
 async def mock_sms_outbox_list(
-    db: AsyncSession | None = Depends(get_db),
+    db: AsyncSession = Depends(get_db),
 ) -> dict[str, object]:
     """Return mock SMS previews + recent zero-PII notification_logs entries for demo mode."""
-    session = db if isinstance(db, AsyncSession) else None
     messages: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
 
     try:
-        client = get_redis_client()
-        raw_items = client.lrange(_MOCK_SMS_OUTBOX_KEY, 0, 49)
+        client = get_async_redis_client()
+        raw_items = await client.lrange(_MOCK_SMS_OUTBOX_KEY, 0, 49)
         for item in raw_items or []:
             parsed = json.loads(item.decode("utf-8") if isinstance(item, bytes) else item)
             nid = str(parsed.get("notif_id") or "")
@@ -91,9 +84,8 @@ async def mock_sms_outbox_list(
             seen_ids.add(nid)
             messages.append(item)
 
-    if session is not None:
-        db_rows = (
-            await session.execute(
+    db_rows = (
+        await db.execute(
                 text(
                     """
                     SELECT notif_id, recipient_user_id, beneficiary_pseudonym_id,
@@ -106,7 +98,7 @@ async def mock_sms_outbox_list(
                 )
             )
         ).mappings().all()
-        for row in db_rows:
+    for row in db_rows:
             nid = str(row["notif_id"])
             if nid not in seen_ids:
                 seen_ids.add(nid)

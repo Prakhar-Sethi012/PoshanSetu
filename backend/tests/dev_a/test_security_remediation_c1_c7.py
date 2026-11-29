@@ -87,7 +87,7 @@ async def _cleanup_users_and_data(
     pseudonym_ids: list[str] | None = None,
     batch_ids: list[str] | None = None,
 ) -> None:
-    reset_rate_limits()
+    await reset_rate_limits()
     async with AsyncSessionLocal() as db:
         await set_system_rls_context(db)
         if pseudonym_ids:
@@ -305,7 +305,7 @@ async def test_c4_login_rate_limit_constant_time_and_reset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("AUTH_STUB_MODE", "false")
-    reset_rate_limits()
+    await reset_rate_limits()
     prefix = f"c4login-{uuid4().hex[:6]}"
     uid = f"{prefix}-u"
 
@@ -375,7 +375,7 @@ async def test_c4_consent_and_handover_otp_lockout_salted_hmac_and_ack_rate_limi
     monkeypatch.setenv("AUTH_STUB_MODE", "false")
     monkeypatch.setenv("ENV", "demo")
     monkeypatch.setenv("MOCK_SMS", "true")
-    reset_rate_limits()
+    await reset_rate_limits()
 
     # Dedicated OTP_HMAC_SECRET drives both consent and handover OTP digests
     monkeypatch.setenv("OTP_HMAC_SECRET", "otp-secret-alpha-0123456789abcdef0123")

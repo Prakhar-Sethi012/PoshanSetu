@@ -1,8 +1,21 @@
-from fastapi import Depends, FastAPI
+from contextlib import asynccontextmanager
+import json
+import logging
+import time
+from uuid import uuid4
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from app.core.config import get_settings, require_demo_mode, validate_runtime_security
+from app.core.redis_client import close_async_redis, ping_async_redis
+from app.ml_ranker.trainer import load_or_train_tier2_bundle
 from app.shared.clock import get_now
+from app.shared.db import AsyncSessionLocal, engine
 from app.auth.router import router as auth_router, sync_router
 from app.identity.router import router as identity_router, splink_router
 from app.consent.router import router as consent_router
@@ -19,22 +32,66 @@ from app.voice.router import router as voice_router
 from app.notifications.router import router as webhooks_router, demo_outbox_router
 from app.analytics.router import router as analytics_router
 
+_http_logger = logging.getLogger("poshan_setu.http")
+
+_HTTP_STATUS_CODES: dict[int, str] = {
+    400: "BAD_REQUEST",
+    401: "UNAUTHORIZED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+    409: "CONFLICT",
+    413: "PAYLOAD_TOO_LARGE",
+    422: "VALIDATION_ERROR",
+    429: "RATE_LIMITED",
+    503: "SERVICE_UNAVAILABLE",
+}
+
+
+def _request_id_for(request: Request) -> str:
+    rid = getattr(request.state, "request_id", None)
+    if rid:
+        return str(rid)
+    new_id = request.headers.get("X-Request-ID") or uuid4().hex
+    request.state.request_id = new_id
+    return new_id
+
+
+@asynccontextmanager
+async def _lifespan(application: FastAPI):
+    del application
+    load_or_train_tier2_bundle()
+    yield
+    await close_async_redis()
+    await engine.dispose()
+
 
 def create_app() -> FastAPI:
-    """FastAPI application factory enforcing fail-closed runtime config, CORS, and ENV=demo guard."""
+    """FastAPI application factory enforcing fail-closed runtime config, CORS, observability, and guards."""
     settings = validate_runtime_security()
+    is_prod = settings.env == "production"
 
     application = FastAPI(
         title="PoshanSetu API",
         version="0.1.0",
         description="Maternal & Early Childhood Nutrition Data Governance & Decision-Support Platform",
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
+        lifespan=_lifespan,
     )
 
     allowed_origins = settings.cors_origin_list
     if not allowed_origins or "*" in allowed_origins:
         allowed_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
-    allowed_headers = ["Authorization", "Content-Type", "X-Requested-With", "Accept", "Origin"]
+    allowed_headers = [
+        "Authorization",
+        "Content-Type",
+        "X-Requested-With",
+        "X-Request-ID",
+        "Accept",
+        "Origin",
+    ]
     if settings.env in {"development", "demo"} and settings.auth_stub_mode:
         allowed_headers.extend(["X-Dev-Role", "X-Dev-Scope-Id"])
 
@@ -46,12 +103,87 @@ def create_app() -> FastAPI:
         allow_headers=allowed_headers,
     )
 
+    @application.middleware("http")
+    async def request_id_and_structured_logging(request: Request, call_next):
+        req_id = _request_id_for(request)
+        t0 = time.perf_counter()
+        response = await call_next(request)
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        response.headers["X-Request-ID"] = req_id
+        _http_logger.info(
+            json.dumps(
+                {
+                    "request_id": req_id,
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": response.status_code,
+                    "latency_ms": elapsed_ms,
+                }
+            )
+        )
+        return response
+
+    @application.exception_handler(HTTPException)
+    async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
+        req_id = _request_id_for(request)
+        headers = dict(exc.headers or {})
+        headers["X-Request-ID"] = req_id
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "code": _HTTP_STATUS_CODES.get(exc.status_code, f"HTTP_{exc.status_code}"),
+                "detail": exc.detail,
+                "request_id": req_id,
+            },
+            headers=headers,
+        )
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        req_id = _request_id_for(request)
+        return JSONResponse(
+            status_code=422,
+            content={
+                "code": "VALIDATION_ERROR",
+                "detail": jsonable_encoder(exc.errors()),
+                "request_id": req_id,
+            },
+            headers={"X-Request-ID": req_id},
+        )
+
+    @application.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        req_id = _request_id_for(request)
+        _http_logger.exception("Unhandled error request_id=%s path=%s: %s", req_id, request.url.path, exc)
+        return JSONResponse(
+            status_code=500,
+            content={
+                "code": "INTERNAL_SERVER_ERROR",
+                "detail": "Internal server error",
+                "request_id": req_id,
+            },
+            headers={"X-Request-ID": req_id},
+        )
+
     @application.get("/health")
     async def health() -> dict[str, str]:
+        db_status = "error"
+        try:
+            async with AsyncSessionLocal() as db:
+                await db.execute(text("SELECT 1"))
+            db_status = "ok"
+        except Exception:
+            db_status = "error"
+        redis_status = await ping_async_redis()
+        overall = "ok" if db_status == "ok" and redis_status != "error" else "degraded"
         return {
-            "status": "ok",
+            "status": overall,
             "now_utc": get_now().isoformat(),
             "env": get_settings().env,
+            "db": db_status,
+            "redis": redis_status,
         }
 
     # Dev A routers

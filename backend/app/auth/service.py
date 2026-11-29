@@ -64,7 +64,7 @@ class AuthService:
     ) -> TokenResponse:
         normalized_login = phone_or_login.strip().lower()
         rl_key = f"rl:login:{normalized_login}:{client_ip}"
-        assert_not_locked_out(
+        await assert_not_locked_out(
             rl_key,
             max_failures=_LOGIN_MAX_FAILURES,
             detail="Too many failed login attempts; please retry after 15 minutes",
@@ -80,10 +80,10 @@ class AuthService:
             user.mpin_salt if user is not None else _DUMMY_MPIN_SALT,
         )
         if not user or not user.is_active or not mpin_ok:
-            increment_counter(rl_key, _LOGIN_WINDOW_SECONDS)
+            await increment_counter(rl_key, _LOGIN_WINDOW_SECONDS)
             raise HTTPException(status_code=401, detail="Invalid login or MPIN")
 
-        reset_counter(rl_key)
+        await reset_counter(rl_key)
 
         role = Role(user.role)
         raw_refresh = generate_refresh_token()

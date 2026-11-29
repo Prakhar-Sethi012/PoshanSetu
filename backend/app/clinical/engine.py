@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from pydantic import BaseModel, Field
+from typing import Literal
+from pydantic import BaseModel, Field, model_validator
 
 from app.clinical.longitudinal_trends import (
     PostDischargeContext,
@@ -16,6 +17,8 @@ from app.shared.clinical_dto import EvaluatedMeasurementDTO
 from app.shared.clock import get_now
 from app.shared.enums import CareLevel, ClinicalFlag, EvaluationSourceType, QualityStatus
 
+_ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
+
 
 class ClinicalMeasurementRequest(MeasurementInput):
     pseudonym_id: str
@@ -28,6 +31,34 @@ class ClinicalMeasurementRequest(MeasurementInput):
     appetite_test_passed: bool | None = None
     prior_visits: list[PriorClinicalVisit] = Field(default_factory=list)
     post_discharge: PostDischargeContext | None = None
+
+
+class ClinicalEvaluateApiRequest(ClinicalMeasurementRequest):
+    """HTTP API schema for POST /api/v1/clinical/evaluate with strict domain bounds."""
+
+    pseudonym_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
+    awc_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
+    village_lgd_code: str = Field(min_length=3, max_length=32, pattern=_ID_PATTERN)
+    measurement_id: str = Field(min_length=2, max_length=64, pattern=_ID_PATTERN)
+    sex: Literal["M", "F"]
+    weight_kg: float = Field(ge=0.3, le=60.0)
+    height_cm: float | None = Field(default=None, ge=30.0, le=150.0)
+    muac_cm: float | None = Field(default=None, ge=5.0, le=30.0)
+    temperature_c: float | None = Field(default=None, ge=30.0, le=45.0)
+    appetite_consumed_g: float | None = Field(default=None, ge=0.0, le=500.0)
+    oedema_grade: Literal["NONE", "+", "++", "+++"] = "NONE"
+
+    @model_validator(mode="after")
+    def _validate_clinical_dates_and_age(self) -> "ClinicalEvaluateApiRequest":
+        today = get_now().date()
+        if self.measurement_date > today:
+            raise ValueError("measurement_date cannot be in the future")
+        if self.dob > self.measurement_date:
+            raise ValueError("dob cannot be after measurement_date")
+        _, age_months = compute_age_months(self.dob, self.measurement_date)
+        if age_months < 0.0 or age_months > 72.0:
+            raise ValueError("age_months must be between 0 and 72 months")
+        return self
 
 
 def evaluate_clinical_measurement(

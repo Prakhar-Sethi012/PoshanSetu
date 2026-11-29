@@ -5,9 +5,12 @@ from app.shared.auth_stub import Principal
 from app.shared.enums import Role
 
 
+_ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
+
+
 class DemoSwitchRoleRequest(BaseModel):
     role: Role
-    scope_id: str | None = None
+    scope_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
 
 
 class DemoSwitchRoleResponse(BaseModel):
@@ -19,7 +22,7 @@ class DemoSwitchRoleResponse(BaseModel):
 
 class DemoTimeWarpRequest(BaseModel):
     preset: Literal["+2h", "+48h", "+7d"] | None = None
-    delta_hours: float | None = Field(default=None, gt=0)
+    delta_hours: float | None = Field(default=None, gt=0, le=720)
 
     @model_validator(mode="after")
     def _require_preset_or_delta(self) -> "DemoTimeWarpRequest":
