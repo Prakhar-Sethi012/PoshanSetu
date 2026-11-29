@@ -264,7 +264,13 @@ export class PoshanApiClient {
   ): Promise<T> {
     const method = (init.method ?? "GET").toUpperCase();
     if (this.config.mode === "mock") {
-      const fixture = getMockFixture<T>(path, method, this.config.devRole, this.config.locale);
+      const fixture = getMockFixture<T>(
+        path,
+        method,
+        this.config.devRole,
+        this.config.locale,
+        init.body,
+      );
       if (fixture !== null) {
         return fixture;
       }

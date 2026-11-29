@@ -89,14 +89,14 @@ function DaySheet({ date, today, storageKey, onDate }: DaySheetProps) {
 
   const markButton = (id: string, name: string, mark: Mark) => {
     const active = day[kind][id] === mark;
-    const colour = mark === "yes" ? "border-green-700 bg-green-700" : "border-red-700 bg-red-700";
+    const colour = mark === "yes" ? "bg-green-700" : "bg-red-700";
     return (
       <button
         type="button"
         aria-label={t(`daily.${mark}`, { name })}
         aria-pressed={active}
-        className={`tap h-12 w-12 rounded-full border-2 ${
-          active ? `${colour} text-white` : "border-line text-muted"
+        className={`tap h-12 w-12 rounded-full border-2 border-black dark:border-white ${
+          active ? `${colour} text-white` : "text-muted"
         }`}
         onClick={() => change(setMark(day, kind, id, mark))}
       >

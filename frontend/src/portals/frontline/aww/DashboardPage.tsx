@@ -111,11 +111,14 @@ export default function DashboardPage() {
       </Header>
       <Main>
         {load.state === "ok" && load.work.urgent > 0 && (
-          <p className="flex items-center gap-2 rounded-2xl bg-warn-soft p-4 font-semibold text-warn">
+          <Link
+            to="/worklist?tab=urgent"
+            className="flex items-center gap-2 rounded-2xl bg-warn-soft p-4 font-semibold text-warn"
+          >
             <Icon name="warning" />
             <span className="flex-1">{t("dash.urgent", { count: load.work.urgent })}</span>
             <MockBadge />
-          </p>
+          </Link>
         )}
 
         <section className="card flex flex-col gap-3 p-4">
@@ -146,7 +149,7 @@ export default function DashboardPage() {
         </SectionTitle>
         <div className="grid grid-cols-2 gap-3">
           {CATEGORIES.map((item) => (
-            <Link key={item.id} to="/beneficiaries" className="block">
+            <Link key={item.id} to={`/beneficiaries/list/${item.id}`} className="block">
               <CategoryCard category={item} />
             </Link>
           ))}
@@ -198,14 +201,14 @@ export default function DashboardPage() {
               title={t("dash.visits")}
               subtitle={t("dash.visits_sub", { count: load.work.followUps })}
               badge={load.work.followUps > 0 && t("dash.due_badge", { count: load.work.followUps })}
-              onClick={soon}
+              to="/worklist?tab=discharged"
             />
             <WorkRow
               icon="scale"
               title={t("dash.growth")}
               subtitle={t("dash.growth_sub", { count: load.work.measured })}
               badge={load.work.sam > 0 && t("dash.sam_badge", { count: load.work.sam })}
-              onClick={soon}
+              to="/worklist"
             />
             <WorkRow
               icon="box"
@@ -215,7 +218,7 @@ export default function DashboardPage() {
                 pending: load.work.pending,
               })}
               badge={false}
-              onClick={soon}
+              to="/ration"
             />
           </>
         )}
@@ -229,16 +232,12 @@ interface WorkRowProps {
   title: string;
   subtitle: string;
   badge: ReactNode;
-  onClick: () => void;
+  to: string;
 }
 
-function WorkRow({ icon, title, subtitle, badge, onClick }: WorkRowProps) {
+function WorkRow({ icon, title, subtitle, badge, to }: WorkRowProps) {
   return (
-    <button
-      type="button"
-      className="card flex min-h-[76px] w-full items-center gap-3 p-3 text-left"
-      onClick={onClick}
-    >
+    <Link to={to} className="card flex min-h-[76px] items-center gap-3 p-3">
       <span className="rounded-xl bg-brand-soft p-3">
         <Icon name={icon} />
       </span>
@@ -250,6 +249,6 @@ function WorkRow({ icon, title, subtitle, badge, onClick }: WorkRowProps) {
         <span className="rounded-lg bg-coral px-2 py-1 text-sm font-bold text-white">{badge}</span>
       )}
       <Icon name="right" size={20} />
-    </button>
+    </Link>
   );
 }

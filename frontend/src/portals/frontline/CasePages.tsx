@@ -1,0 +1,512 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { apiClient } from "../../api/client";
+import type {
+  CaseDetail,
+  CaseReferralQrResponse,
+  ConsentHistoryResponse,
+  MeasurementListResponse,
+  PostDischargeFollowupResponse,
+  PostDischargeTimelineResponse,
+} from "../../api/types";
+import { usePrincipal } from "../../core/auth/AuthContext";
+import { newEventId } from "../../core/outbox";
+import { downloadQrPdf, QrImage } from "../../core/ui/capture";
+import { AskBox, Checks, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
+import { Icon } from "../../core/ui/Icon";
+import { FieldError, Header, LanguageSelect, Main, MockBadge, Screen } from "../../core/ui/layout";
+import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
+import { useToast } from "../../core/ui/Toast";
+import { toDateKey } from "./aww/dates";
+import { GrowthTable, useDateText } from "./ChildPages";
+import { useSigns } from "./MeasurePages";
+import { closeProblem, closeProof, flagTone, needsMeasurement, onlyMeasurement, personName, type OEDEMA } from "./people";
+
+function useCase() {
+  const { caseId = "" } = useParams();
+  const path = encodeURIComponent(caseId);
+  return { path, api: `/api/v1/cases/${path}` };
+}
+
+/** Roles without names (CDPO) get the ID; only fields every role has are used directly. */
+function whoIs(item: CaseDetail) {
+  return {
+    name: "child_name" in item ? personName(item) : item.pseudonym_id,
+    mother: "mother_name" in item ? item.mother_name : null,
+  };
+}
+
+export function CasePage() {
+  const { t } = useTranslation("common");
+  const { path, api } = useCase();
+  const { role } = usePrincipal();
+  const dateText = useDateText();
+  const toast = useToast();
+  const refer = useSubmit();
+  const [asking, setAsking] = useState(false);
+  const [result, reload] = useLoad(path, async () => {
+    const item = await apiClient.get<CaseDetail>(api);
+    const pid = encodeURIComponent(item.pseudonym_id);
+    const [growth, consent, timeline] = await Promise.all([
+      apiClient.get<MeasurementListResponse>(`/api/v1/measurements?pseudonym_id=${pid}`),
+      apiClient.get<ConsentHistoryResponse>(`/api/v1/consent/${pid}`),
+      item.status === "POST_DISCHARGE_FOLLOWUP"
+        ? apiClient.get<PostDischargeTimelineResponse>(`${api}/post-discharge-timeline`)
+        : null,
+    ]);
+    return { item, growth, consent, timeline };
+  });
+
+  const sendToCentre = () =>
+    refer.run(async () => {
+      await apiClient.post(`${api}/transition`, { to_status: "REFERRED", transition_key: newEventId() });
+      setAsking(false);
+      toast(t("case.referred"));
+      reload();
+    });
+
+  return (
+    <Screen nav>
+      <Header
+        title={t("case.title")}
+        backTo={role === "ASHA" ? "/home" : "/worklist"}
+        action={<LanguageSelect />}
+      />
+      <Main>
+        <LoadView result={result} reload={reload}>
+          {({ item, growth, consent, timeline }) => {
+            const who = whoIs(item);
+            const child = `/child/${encodeURIComponent(item.pseudonym_id)}`;
+            const closed = item.status.startsWith("CLOSED_");
+            const nextTask = timeline?.tasks.find((task) => task.status !== "COMPLETED");
+            return (
+              <>
+                <PersonCard
+                  name={who.name}
+                  sub={who.mother ? t("person.mother", { name: who.mother }) : undefined}
+                  tag={<Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>}
+                  right={<MockBadge />}
+                />
+                <section className="card px-4 py-1">
+                  <Row label={t("case.status")} value={t(`status.${item.status}`)} />
+                  <Row label={t("case.due")} value={dateText(item.sla_due_at)} />
+                </section>
+                <Link to={`${child}/consent`} className="card flex min-h-[60px] items-center gap-3 px-4">
+                  <span className="flex-1 font-bold">{t("consent.title")}</span>
+                  <Tag tone={consent.active_consent ? "ok" : "grey"}>
+                    {t(consent.active_consent ? "consent.given" : "consent.not_given")}
+                  </Tag>
+                  <Icon name="right" size={20} />
+                </Link>
+                <section className="card p-4">
+                  <h2 className="mb-2 font-bold">{t("person.growth")}</h2>
+                  <GrowthTable
+                    items={growth.items.filter((row) => row.pseudonym_id === item.pseudonym_id)}
+                  />
+                </section>
+                {timeline && (
+                  <section className="card flex flex-col gap-1 p-4">
+                    <h2 className="font-bold">{t("case.checks")}</h2>
+                    {timeline.tasks.map((task) => (
+                      <div key={task.task_id} className="flex min-h-[56px] items-center gap-3">
+                        <span
+                          className={`flex h-7 w-7 items-center justify-center rounded-full border-2 ${
+                            task.status === "COMPLETED" ? "border-green-700 bg-green-700 text-white" : "border-muted"
+                          }`}
+                        >
+                          {task.status === "COMPLETED" && <Icon name="check" size={16} />}
+                        </span>
+                        <span className="flex-1">
+                          <span className="block font-semibold">{t("case.day", { day: task.day_offset })}</span>
+                          <span className="text-sm text-muted">{dateText(task.due_at)}</span>
+                        </span>
+                        {task.status !== "COMPLETED" && (
+                          <Link
+                            to={`/cases/${path}/visit?day=${task.day_offset}`}
+                            className={task === nextTask ? "btn-primary w-auto" : "btn-outline"}
+                          >
+                            {t("case.fill")}
+                          </Link>
+                        )}
+                      </div>
+                    ))}
+                    <Notice tone="warn" icon="warning">
+                      {t("case.weight_note")}
+                    </Notice>
+                  </section>
+                )}
+                {item.status === "REFERRED" && (
+                  <Link to={`/cases/${path}/referral`} className="btn-primary">
+                    {t("referral.title")}
+                  </Link>
+                )}
+                {item.status === "CONFIRMED_CASE" && !asking && (
+                  <button type="button" className="btn-primary" onClick={() => setAsking(true)}>
+                    {t("case.send")}
+                  </button>
+                )}
+                {asking && (
+                  <AskBox
+                    text={t("case.send_ask")}
+                    yes={t("case.send")}
+                    busy={refer.busy}
+                    onYes={() => void sendToCentre()}
+                    onNo={() => setAsking(false)}
+                  />
+                )}
+                <FieldError id="refer-error">{refer.error}</FieldError>
+                <Link to={`${child}/measure`} className="btn-outline">
+                  <Icon name="scale" size={20} />
+                  {t("measure.title")}
+                </Link>
+                <Link to="/appetite" className="btn-outline">
+                  {t("appetite.title")}
+                </Link>
+                <Link to={child} className="btn-outline">
+                  {t("person.open")}
+                </Link>
+                {!closed && (
+                  <Link
+                    to={`/cases/${path}/close`}
+                    className="flex min-h-[52px] items-center justify-center rounded-xl border-2 border-red-700 font-bold text-danger"
+                  >
+                    {t("close.title")}
+                  </Link>
+                )}
+              </>
+            );
+          }}
+        </LoadView>
+      </Main>
+    </Screen>
+  );
+}
+
+export function ReferralPage() {
+  const { t } = useTranslation("common");
+  const { path, api } = useCase();
+  const toast = useToast();
+  const [result, reload] = useLoad(path, () =>
+    apiClient.get<CaseReferralQrResponse>(`${api}/referral-qr`),
+  );
+  return (
+    <Screen nav>
+      <Header title={t("referral.title")} backTo={`/cases/${path}`} action={<LanguageSelect />} />
+      <Main>
+        <LoadView result={result} reload={reload}>
+          {(qr) => (
+            <>
+              <section className="card flex flex-col items-center gap-3 p-5 text-center">
+                <MockBadge />
+                <QrImage text={qr.qr_payload} alt={t("referral.title")} />
+                <p>
+                  <span className="block text-sm text-muted">{t("referral.code")}</span>
+                  <span className="text-2xl font-bold tracking-widest">{qr.qr_sig8}</span>
+                </p>
+                <p className="text-sm text-muted">{qr.pseudonym_id}</p>
+              </section>
+              <Notice tone="grey" icon="id">
+                {t("referral.show")}
+              </Notice>
+              <button type="button" className="btn-primary" onClick={() => window.print()}>
+                {t("referral.print")}
+              </button>
+              <button
+                type="button"
+                className="btn-outline"
+                onClick={() =>
+                  void downloadQrPdf(
+                    `${qr.case_id}.pdf`,
+                    "PoshanSetu Referral Slip",
+                    [qr.case_id, qr.pseudonym_id, `Code: ${qr.qr_sig8}`],
+                    qr.qr_payload,
+                  ).catch(() => toast(t("card.failed")))
+                }
+              >
+                <Icon name="download" />
+                {t("card.download")}
+              </button>
+            </>
+          )}
+        </LoadView>
+      </Main>
+    </Screen>
+  );
+}
+
+const OUTCOMES = [
+  "RECOVERED_AT_AWC",
+  "NRC_DISCHARGED_RECOVERED",
+  "PHC_OUTPATIENT_TREATED",
+  "FALSE_POSITIVE_REMEASURED",
+  "FAMILY_REFUSED_COUNSELLED",
+  "MIGRATED_OUT",
+  "DIED",
+];
+
+export function CloseCasePage() {
+  const { t } = useTranslation(["common", "errors"]);
+  const { path, api } = useCase();
+  const principal = usePrincipal();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const dateText = useDateText();
+  const submit = useSubmit();
+  const [key] = useState(newEventId);
+  const [outcome, setOutcome] = useState("");
+  const [measurementId, setMeasurementId] = useState("");
+  const [place, setPlace] = useState("");
+  const [date, setDate] = useState("");
+  const [verifier, setVerifier] = useState(principal.user_id);
+  const [notes, setNotes] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [result, reload] = useLoad(path, async () => {
+    const item = await apiClient.get<CaseDetail>(api);
+    const growth = await apiClient.get<MeasurementListResponse>(
+      `/api/v1/measurements?quality_status=VALID&pseudonym_id=${encodeURIComponent(item.pseudonym_id)}`,
+    );
+    return {
+      item,
+      valid: growth.items.filter(
+        (row) => row.pseudonym_id === item.pseudonym_id && row.quality_status === "VALID",
+      ),
+    };
+  });
+
+  const form = { outcome, measurementId, place, date, verifier, notes };
+  const check = () => {
+    if (!outcome) return submit.setErrorKey("close_reason");
+    const problem = closeProblem(form);
+    if (problem) return submit.setErrorKey(`close_${problem}`);
+    submit.setErrorKey(null);
+    setAsking(true);
+  };
+
+  const close = () =>
+    submit.run(async () => {
+      await apiClient.post(`${api}/close`, {
+        closure_outcome: outcome,
+        closure_proof: closeProof(form),
+        transition_key: key,
+      });
+      toast(t("close.done"));
+      navigate(principal.role === "ASHA" ? "/home" : "/worklist", { replace: true });
+    }).then(() => setAsking(false));
+
+  return (
+    <Screen nav>
+      <Header title={t("close.title")} backTo={`/cases/${path}`} action={<LanguageSelect />} />
+      <Main>
+        <LoadView result={result} reload={reload}>
+          {({ item, valid }) => (
+            <>
+              <PersonCard name={whoIs(item).name} right={<MockBadge />} />
+              <fieldset className="card flex flex-col gap-2 p-4">
+                <legend className="sr-only">{t("close.why")}</legend>
+                <p className="font-bold">{t("close.why")}</p>
+                {OUTCOMES.map((value) => (
+                  <label
+                    key={value}
+                    className="flex min-h-[52px] items-center gap-3 rounded-xl border border-line px-3"
+                  >
+                    <input
+                      type="radio"
+                      name="outcome"
+                      className="h-6 w-6 accent-[var(--brand-dark)]"
+                      checked={outcome === value}
+                      onChange={() => {
+                        setOutcome(value);
+                        setAsking(false);
+                      }}
+                    />
+                    <span className="font-semibold">{t(`close.${value}`)}</span>
+                  </label>
+                ))}
+              </fieldset>
+              {outcome && (
+                <section className="card flex flex-col gap-4 p-4">
+                  <h2 className="font-bold">{t("close.proof")}</h2>
+                  {needsMeasurement(outcome) && (
+                    <label className="block">
+                      <span className="mb-2 block font-semibold">{t("close.measurement")}</span>
+                      <select
+                        className="field"
+                        value={measurementId}
+                        onChange={(event) => setMeasurementId(event.target.value)}
+                      >
+                        <option value="">{t("close.choose")}</option>
+                        {valid.map((row) => (
+                          <option key={row.measurement_id} value={row.measurement_id}>
+                            {dateText(row.measurement_date)} · {row.weight_kg ?? "—"} kg
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {!onlyMeasurement(outcome) && !(needsMeasurement(outcome) && measurementId) && (
+                    <>
+                      <TextField
+                        label={t(outcome === "MIGRATED_OUT" ? "close.where" : "close.place")}
+                        maxLength={64}
+                        value={place}
+                        onChange={(event) => setPlace(event.target.value)}
+                      />
+                      <TextField
+                        label={t("person.date")}
+                        type="date"
+                        max={toDateKey(new Date())}
+                        value={date}
+                        onChange={(event) => setDate(event.target.value)}
+                      />
+                      <TextField
+                        label={t("close.verifier")}
+                        maxLength={64}
+                        value={verifier}
+                        onChange={(event) => setVerifier(event.target.value)}
+                      />
+                      <TextField
+                        label={t("close.notes")}
+                        maxLength={1000}
+                        value={notes}
+                        onChange={(event) => setNotes(event.target.value)}
+                      />
+                    </>
+                  )}
+                </section>
+              )}
+              <FieldError id="close-error">{submit.error}</FieldError>
+              {asking ? (
+                <AskBox
+                  text={t("close.ask")}
+                  yes={t("close.title")}
+                  busy={submit.busy}
+                  onYes={() => void close()}
+                  onNo={() => setAsking(false)}
+                />
+              ) : (
+                <button type="button" className="btn-primary" onClick={check}>
+                  {t("close.title")}
+                </button>
+              )}
+              <Link to={`/cases/${path}`} className="btn-outline">
+                {t("ui.cancel")}
+              </Link>
+            </>
+          )}
+        </LoadView>
+      </Main>
+    </Screen>
+  );
+}
+
+const DAYS = ["15", "30", "45", "60"];
+
+export function VisitPage() {
+  const { t } = useTranslation(["common", "errors"]);
+  const { path, api } = useCase();
+  const [params] = useSearchParams();
+  const { signs, oedema } = useSigns();
+  const submit = useSubmit();
+  const wanted = params.get("day") ?? "";
+  const [day, setDay] = useState(DAYS.includes(wanted) ? wanted : "15");
+  const [weight, setWeight] = useState("");
+  const [swelling, setSwelling] = useState<(typeof OEDEMA)[number]>("NONE");
+  const [danger, setDanger] = useState<string[]>([]);
+  const [bad, setBad] = useState(false);
+  const [done, setDone] = useState<PostDischargeFollowupResponse | null>(null);
+  const [result, reload] = useLoad(path, () => apiClient.get<CaseDetail>(api));
+
+  const save = () => {
+    const weightKg = readNumber(weight, 0.3, 50);
+    setBad(weightKg === null || Number.isNaN(weightKg));
+    if (weightKg === null || Number.isNaN(weightKg)) return;
+    void submit.run(async () => {
+      setDone(
+        await apiClient.post<PostDischargeFollowupResponse>(`${api}/post-discharge-followup`, {
+          day_offset: Number(day),
+          weight_kg: weightKg,
+          oedema_grade: swelling,
+          danger_signs: danger,
+        }),
+      );
+    });
+  };
+
+  return (
+    <Screen nav>
+      <Header title={t("work.visit")} backTo={`/cases/${path}`} action={<LanguageSelect />} />
+      <Main>
+        <LoadView result={result} reload={reload}>
+          {(item) => {
+            const who = whoIs(item);
+            return (
+              <>
+                <PersonCard
+                  name={who.name}
+                  sub={who.mother ? t("person.mother", { name: who.mother }) : undefined}
+                  right={<MockBadge />}
+                />
+                {done ? (
+                  <>
+                    <Notice
+                      tone={done.relapse_detected ? "danger" : "ok"}
+                      icon={done.relapse_detected ? "warning" : "check"}
+                    >
+                      {t(done.relapse_detected ? "case.relapse" : "case.visit_saved")}
+                    </Notice>
+                    <Link to={`/cases/${path}`} className="btn-primary">
+                      {t("work.open")}
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <section className="card p-4">
+                      <Choices
+                        label={t("case.which")}
+                        value={day}
+                        options={DAYS.map((value) => ({ value, label: t("case.day", { day: value }) }))}
+                        onChange={setDay}
+                      />
+                    </section>
+                    <section className="card flex flex-col gap-4 p-4">
+                      <TextField
+                        label={t("measure.weight")}
+                        inputMode="decimal"
+                        value={weight}
+                        error={bad ? t("number", { ns: "errors" }) : null}
+                        onChange={(event) => setWeight(event.target.value)}
+                      />
+                      <Choices
+                        label={t("measure.swelling")}
+                        value={swelling}
+                        options={oedema}
+                        onChange={setSwelling}
+                      />
+                      <Checks label={t("measure.danger")} options={signs} values={danger} onChange={setDanger} />
+                    </section>
+                    <FieldError id="visit-error">{submit.error}</FieldError>
+                    <button type="button" className="btn-primary" disabled={submit.busy} onClick={save}>
+                      {t(submit.busy ? "ui.loading" : "case.save_visit")}
+                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Link to="/appetite" className="btn-outline">
+                        {t("appetite.title")}
+                      </Link>
+                      <Link
+                        to={`/child/${encodeURIComponent(item.pseudonym_id)}/consent`}
+                        className="btn-outline"
+                      >
+                        {t("consent.title")}
+                      </Link>
+                    </div>
+                  </>
+                )}
+              </>
+            );
+          }}
+        </LoadView>
+      </Main>
+    </Screen>
+  );
+}

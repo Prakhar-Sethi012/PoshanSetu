@@ -1,0 +1,90 @@
+import type { CaseWorklistItem } from "../../api/types";
+import type { Tone } from "../../core/ui/forms";
+
+export const DANGER_SIGNS = [
+  "NOT_ABLE_TO_DRINK",
+  "PERSISTENT_VOMITING",
+  "LETHARGIC",
+  "CONVULSIONS",
+  "FAST_BREATHING",
+  "HIGH_FEVER",
+] as const;
+
+export const OEDEMA = ["NONE", "+", "++", "+++"] as const;
+
+/** Names are missing for roles that may not see them; the ID is shown instead. */
+export function personName(item: { pseudonym_id: string; child_name?: string | null }): string {
+  return item.child_name || item.pseudonym_id;
+}
+
+export function namesOf(item: CaseWorklistItem): { name: string; mother: string | null } {
+  if (!("child_name" in item)) return { name: item.pseudonym_id, mother: null };
+  return { name: personName(item), mother: item.mother_name ?? null };
+}
+
+export function flagTone(flag: string): Tone {
+  if (/^SAM|URGENT|SEVERE|RELAPSE|FACILITY/.test(flag)) return "danger";
+  return flag === "NORMAL" ? "ok" : "warn";
+}
+
+export type DueState = "overdue" | "today" | "later" | "none";
+
+/** Calendar days on this phone, not UTC days. */
+export function dueState(due: string | null, now: Date): DueState {
+  if (!due) return "none";
+  const date = new Date(due);
+  if (date.getTime() < now.getTime()) return "overdue";
+  return date.toDateString() === now.toDateString() ? "today" : "later";
+}
+
+export type WorkTab = "all" | "urgent" | "remeasure" | "discharged" | "newborn";
+
+export function matchesTab(item: CaseWorklistItem, tab: WorkTab): boolean {
+  if (item.status.startsWith("CLOSED_")) return false;
+  if (tab === "urgent") return item.is_express_lane;
+  if (tab === "remeasure") return item.status === "PENDING_REMEASURE";
+  if (tab === "discharged") return item.status === "POST_DISCHARGE_FOLLOWUP";
+  if (tab === "newborn") return item.tier1_primary_flag.startsWith("DAY1_");
+  return true;
+}
+
+const MEASUREMENT_ONLY = ["RECOVERED_AT_AWC", "FALSE_POSITIVE_REMEASURED"];
+
+export interface CloseForm {
+  outcome: string;
+  measurementId: string;
+  place: string;
+  date: string;
+  verifier: string;
+  notes: string;
+}
+
+/** Same rules as the server's closure proof check. Returns the missing part, or null when complete. */
+export function closeProblem(form: CloseForm): "measurement" | "place" | "date" | "verifier" | "notes" | null {
+  if (MEASUREMENT_ONLY.includes(form.outcome)) return form.measurementId ? null : "measurement";
+  if (form.outcome === "NRC_DISCHARGED_RECOVERED" && form.measurementId) return null;
+  if (!form.place.trim()) return "place";
+  if (!form.date) return "date";
+  if (!form.verifier.trim()) return "verifier";
+  return form.outcome === "FAMILY_REFUSED_COUNSELLED" && !form.notes.trim() ? "notes" : null;
+}
+
+export function needsMeasurement(outcome: string): boolean {
+  return MEASUREMENT_ONLY.includes(outcome) || outcome === "NRC_DISCHARGED_RECOVERED";
+}
+
+export function onlyMeasurement(outcome: string): boolean {
+  return MEASUREMENT_ONLY.includes(outcome);
+}
+
+/** Moving away accepts a free note; every other reason needs a health-centre ID. */
+export function closeProof(form: CloseForm): Record<string, string> {
+  if (needsMeasurement(form.outcome) && form.measurementId) return { measurement_id: form.measurementId };
+  const place = form.place.trim();
+  return {
+    ...(form.outcome === "MIGRATED_OUT" ? { location_note: place } : { facility_id: place }),
+    outcome_date: form.date,
+    verifier_id: form.verifier.trim(),
+    ...(form.notes.trim() ? { counselling_notes: form.notes.trim() } : {}),
+  };
+}

@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { errorKey } from "../../../core/errors";
+import { Choices, Notice, TextField } from "../../../core/ui/forms";
 import { Icon } from "../../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
 import { isPhone, normalizeLoginId } from "../../entry/loginRules";
@@ -14,7 +15,9 @@ interface MintResult {
   created_new: boolean;
 }
 
-type Field = "child" | "mother" | "dob" | "sex" | "phone" | "form";
+type Field = "child" | "mother" | "dob" | "sex" | "phone" | "abha" | "form";
+
+type Migration = "RESIDENT" | "MIGRANT_IN" | "SEASONAL";
 
 /** One reference per form, so pressing Save again after a lost reply cannot add the child twice. */
 function newReference(): string {
@@ -32,6 +35,9 @@ export default function AddBeneficiaryPage() {
   const [dob, setDob] = useState("");
   const [sex, setSex] = useState<"F" | "M" | null>(null);
   const [phone, setPhone] = useState("");
+  const [abha, setAbha] = useState("");
+  const [lives, setLives] = useState<Migration>("RESIDENT");
+  const [school, setSchool] = useState<"yes" | "no">("no");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ field: Field; key: string } | null>(null);
   const [result, setResult] = useState<MintResult | null>(null);
@@ -51,6 +57,8 @@ export default function AddBeneficiaryPage() {
     if (!category) return fail("dob", "dob");
     if (!sex) return fail("sex", "sex");
     if (phone.trim() && !isPhone(phone)) return fail("phone", "phone");
+    const abhaDigits = abha.replace(/[\s-]/g, "");
+    if (abhaDigits && !/^\d{14}$/.test(abhaDigits)) return fail("abha", "abha");
     const { awc_id, village_lgd_code, sector_id, block_id, district_id } = principal;
     if (!awc_id || !village_lgd_code || !sector_id || !block_id || !district_id) {
       return fail("form", "scope");
@@ -70,6 +78,9 @@ export default function AddBeneficiaryPage() {
           child_name: child.trim(),
           mother_name: mother.trim(),
           guardian_phone: phone.trim() ? `+91${normalizeLoginId(phone)}` : null,
+          abha_raw: abhaDigits || null,
+          migration_status: lives,
+          school_going_flag: school === "yes",
         }),
       );
     } catch (err) {
@@ -86,13 +97,16 @@ export default function AddBeneficiaryPage() {
     setDob("");
     setSex(null);
     setPhone("");
+    setAbha("");
+    setLives("RESIDENT");
+    setSchool("no");
     setResult(null);
   };
 
   if (result) {
     return (
-      <Screen>
-        <Header title={t("add.title")} backTo="/beneficiaries" action={<LanguageSelect />} />
+      <Screen nav>
+        <Header title={t("add.title")} backTo="/beneficiaries/add" action={<LanguageSelect />} />
         <Main>
           <div role="status" className="card flex flex-col items-center gap-3 p-6 text-center">
             <span className="rounded-full bg-ok-soft p-4 text-ok">
@@ -107,7 +121,15 @@ export default function AddBeneficiaryPage() {
               </p>
             )}
           </div>
-          <button type="button" className="btn-primary" onClick={reset}>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => navigate(`/child/${encodeURIComponent(result.pseudonym_id)}/card`)}
+          >
+            <Icon name="qr" />
+            {t("add.card")}
+          </button>
+          <button type="button" className="btn-outline" onClick={reset}>
             <Icon name="plus" />
             {t("add.another")}
           </button>
@@ -133,10 +155,12 @@ export default function AddBeneficiaryPage() {
   );
 
   return (
-    <Screen>
-      <Header title={t("add.title")} backTo="/beneficiaries" action={<LanguageSelect />} />
+    <Screen nav>
+      <Header title={t("add.title")} backTo="/beneficiaries/add" action={<LanguageSelect />} />
       <Main>
-        <p className="rounded-xl bg-brand-soft p-3">{t("add.child_only")}</p>
+        <Notice tone="ok" icon="check">
+          {t("add.free")}
+        </Notice>
         <form onSubmit={(event) => void submit(event)} noValidate className="card flex flex-col gap-4 p-5">
           <div>
             <label htmlFor="child" className="mb-2 block font-semibold">
@@ -209,7 +233,32 @@ export default function AddBeneficiaryPage() {
             />
             <FieldError id="phone-error">{message("phone")}</FieldError>
           </div>
-          <p className="text-muted">{t("add.no_aadhaar")}</p>
+          <TextField
+            label={t("add.abha")}
+            inputMode="numeric"
+            value={abha}
+            error={message("abha")}
+            onChange={(event) => setAbha(event.target.value)}
+          />
+          <Choices
+            label={t("add.lives")}
+            value={lives}
+            options={[
+              { value: "RESIDENT", label: t("add.RESIDENT") },
+              { value: "MIGRANT_IN", label: t("add.MIGRANT_IN") },
+              { value: "SEASONAL", label: t("add.SEASONAL") },
+            ]}
+            onChange={setLives}
+          />
+          <Choices
+            label={t("add.school")}
+            value={school}
+            options={[
+              { value: "yes", label: t("ui.yes") },
+              { value: "no", label: t("ui.no") },
+            ]}
+            onChange={setSchool}
+          />
           <FieldError id="add-error">{message("form")}</FieldError>
           <button type="submit" className="btn-primary" disabled={busy}>
             {t(busy ? "ui.loading" : "add.save")}

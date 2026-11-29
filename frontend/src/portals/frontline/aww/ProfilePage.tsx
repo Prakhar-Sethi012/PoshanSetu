@@ -14,6 +14,7 @@ import {
   SectionTitle,
 } from "../../../core/ui/layout";
 import { useToast } from "../../../core/ui/Toast";
+import { isDemo } from "../../entry/DemoPage";
 
 export default function ProfilePage() {
   const { t } = useTranslation("common");
@@ -88,6 +89,23 @@ export default function ProfilePage() {
             <span className="flex-1">{t("profile.settings")}</span>
             <Icon name="right" size={20} />
           </Link>
+          <Link to="/help" className="flex min-h-[64px] items-center gap-3 px-4 font-semibold">
+            <Icon name="help" />
+            <span className="flex-1">{t("help.title")}</span>
+            <Icon name="right" size={20} />
+          </Link>
+          <Link to="/outbox" className="flex min-h-[64px] items-center gap-3 px-4 font-semibold">
+            <Icon name="cloud" />
+            <span className="flex-1">{t("outbox.title")}</span>
+            <Icon name="right" size={20} />
+          </Link>
+          {isDemo() && (
+            <Link to="/demo" className="flex min-h-[64px] items-center gap-3 px-4 font-semibold">
+              <Icon name="play" />
+              <span className="flex-1">{t("demo.title")}</span>
+              <Icon name="right" size={20} />
+            </Link>
+          )}
           <p className="flex min-h-[64px] items-center gap-3 px-4 font-semibold">
             <Icon name="phone" />
             {t("ui.helpline")} 1800-XXX-XXXX
