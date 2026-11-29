@@ -39,14 +39,14 @@ Set-Location backend
    - Returns a live signed JWT (`access_token`) + `principal` immediately (zero MPIN required). Note that **`/api/v1/demo/*` is unmounted (`404`) when `ENV=production`**.
    - **6 Seeded Role Personas & Default Scopes (`_DEMO_PERSONAS`):**
 
-| Role | Seeded Demo `user_id` | Scope Field | Default `scope_id` | Gadchiroli Seeded Note (`seed_gadchiroli.py`) |
+| Role | Seeded Demo `user_id` | Scope Field | Default `scope_id` | Gadchiroli Seeded Alignment (`gadchiroli_lgd_hierarchy.csv`) |
 | :--- | :--- | :--- | :--- | :--- |
-| `AWW` | `demo-aww-01` | `awc_id` | `AWC-GDC-001` | Matches seeded `AWC-GDC-001` |
-| `ASHA` | `demo-asha-01` | `village_lgd_code` | `538101` | Override `scope_id` if targeting seeded village `538401` |
-| `SUPERVISOR` | `demo-sup-01` | `sector_id` | `SEC-GDC-01` | Pass `"scope_id": "GDC-SEC-01"` when inspecting seeded DB data |
-| `CDPO` | `demo-cdpo-01` | `block_id` | `BLK-GDC-01` | Pass `"scope_id": "GDC-BLK-01"` when inspecting seeded DB data |
-| `PHC_MO` | `demo-phc-01` | `phc_id` | `PHC-GDC-01` | Matches seeded `PHC-GDC-01` |
-| `DPO` | `demo-dpo-01` | `district_id` | `GDC` | Matches seeded `GDC` |
+| `AWW` | `demo-aww-01` | `awc_id` | `AWC-GDC-001` | Matches seeded Porla AWC `AWC-GDC-001` |
+| `ASHA` | `demo-asha-01` | `village_lgd_code` | `538401` | Matches seeded Porla village `538401` |
+| `SUPERVISOR` | `demo-sup-01` | `sector_id` | `GDC-SEC-01` | Matches seeded Gadchiroli Rural sector `GDC-SEC-01` |
+| `CDPO` | `demo-cdpo-01` | `block_id` | `GDC-BLK-01` | Matches seeded Gadchiroli block `GDC-BLK-01` |
+| `PHC_MO` | `demo-phc-01` | `phc_id` | `PHC-GDC-01` | Matches seeded Porla PHC `PHC-GDC-01` |
+| `DPO` | `demo-dpo-01` | `district_id` | `GDC` | Matches seeded Gadchiroli district `GDC` |
 
 3. **Dev Stub Header Fallback (`AUTH_STUB_MODE=true`, Non-Prod Only):**
    - **Precedence Rule:** Whenever `Authorization: Bearer <access_token>` is present, JWT validation ALWAYS takes precedence over any `X-Dev-*` headers.
@@ -54,16 +54,14 @@ Set-Location backend
    - **Frontend Gate:** [`frontend/src/api/client.ts`](../frontend/src/api/client.ts) strictly gates sending `X-Dev-Role` and `X-Dev-Scope-Id` in `live` mode to `import.meta.env.VITE_ENV === "demo"` when no Bearer JWT is set.
    - When active on the backend (`ENV in {"development", "demo"}` and `AUTH_STUB_MODE=true`), `require_role(...)` accepts:
      - `X-Dev-Role`: `"AWW" | "ASHA" | "SUPERVISOR" | "CDPO" | "PHC_MO" | "DPO"` (defaults to `"AWW"`)
-     - `X-Dev-Scope-Id`: scope identifier string (defaults to `"GDC-BLK-01"`)
+     - `X-Dev-Scope-Id`: scope identifier string (when omitted, defaults per role to row 0 of `gadchiroli_lgd_hierarchy.csv`: `AWC-GDC-001` / `538401` / `GDC-SEC-01` / `GDC-BLK-01` / `PHC-GDC-01` / `GDC`)
      - Synthesizes a principal with `user_id: "stub-<role_lower>-01"`.
 
 4. **Public Routes, Authenticated Status Probes & Role-Protected Dev B Routes:**
    - **Health (Public):** `GET /health`
    - **Auth Token Exchange (Public):** `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`
    - **Zero-PII 1-Tap Caregiver Handover Acknowledgment (Public):** `GET /api/v1/ack/{token}`, `POST /api/v1/ack/{token}` (IP rate-limited)
-   - **Module Status Probes (22 endpoints):**
-     - **21 Authenticated Probes (any valid JWT / role):** `GET /api/v1/auth/status`, `/api/v1/sync/status`, `/api/v1/identity/status`, `/api/v1/splink/status`, `/api/v1/consent/status`, `/api/v1/fhir/status`, `/api/v1/cases/status`, `/api/v1/phc/status`, `/api/v1/cdpo/status`, `/api/v1/handovers/status`, `/api/v1/ack/status`, `/api/v1/qr/status`, `/api/v1/audit/status`, `/api/v1/ingest/status`, `/api/v1/measurements/status`, `/api/v1/quality/status`, `/api/v1/clinical/status`, `/api/v1/ml/status`, `/api/v1/voice/status`, `/api/v1/webhooks/status`, `/api/v1/analytics/status` — every probe returns standardized `{"status": "ok", "module": "<name>"}`.
-     - **1 Demo Probe (`ENV=demo` only):** `GET /api/v1/demo/status` (`{"status": "ok", "module": "demo"}`; unmounted `404` outside `ENV=demo`).
+   - **Module Status Probes (22 endpoints):** See **Section 3.24 (`Module Readiness Probes`)** for the complete table (`21` any-authenticated probes + `1` demo-only `/api/v1/demo/status` returning `{"status": "ok", "module": "<name>"}`).
    - **Role-Protected Dev B Endpoints (enforced via central `ROUTE_ROLE_POLICY`):**
      - `POST /api/v1/ingest/poshan-csv`, `POST /api/v1/ingest/register-bulk`: `AWW`, `SUPERVISOR`, `CDPO`
      - `POST /api/v1/ingest/rch-uwin`, `POST /api/v1/quality/evaluate`, `POST /api/v1/clinical/*`, `POST /api/v1/webhooks/dispatch-safe`: `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`
@@ -169,10 +167,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ### 3.2 Authentication (`/api/v1/auth`)
 
-#### `GET /api/v1/auth/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "auth"}`
-
 #### `POST /api/v1/auth/login`
 - **Allowed Roles:** Public
 - **Content-Type:** `application/json`
@@ -254,10 +248,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ### 3.3 Offline Sync Outbox (`/api/v1/sync`)
 
-#### `GET /api/v1/sync/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "sync"}`
-
 #### `POST /api/v1/sync/outbox`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`
 - **Content-Type:** `application/json`
@@ -305,10 +295,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ### 3.4 Identity Vault & Beneficiary Lookup (`/api/v1/identity`)
 
-#### `GET /api/v1/identity/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "identity"}`
-
 #### `POST /api/v1/identity/mint`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`
 - **Request Body (`IdentityMintRequest`):**
@@ -342,10 +328,11 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 #### `GET /api/v1/identity/beneficiaries/{pseudonym_id}`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`
 - **Parameters:** `pseudonym_id` (`path`, `string`, required)
-- **Response (`200`, Role-Dependent Union):**
+- **Response (`200`, Required `view`-Discriminated Union):**
   - **`AWW` / `ASHA` / `SUPERVISOR` (`BeneficiaryDetailNamedResponse`):**
 ```json
 {
+  "view": "named",
   "pseudonym_id": "PS-GDC-A1B2C3",
   "source_child_ref": "PT-AWC001-0042",
   "awc_id": "AWC-GDC-001",
@@ -365,6 +352,7 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   - **`CDPO` (`BeneficiaryDetailPseudonymisedResponse`):**
 ```json
 {
+  "view": "pseudonymised",
   "pseudonym_id": "PS-GDC-A1B2C3",
   "awc_id": "AWC-GDC-001",
   "village_lgd_code": "538401",
@@ -380,6 +368,7 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   - **`PHC_MO` (`BeneficiaryPhcConsentedResponse` — shown with consent revoked):**
 ```json
 {
+  "view": "phc_consented",
   "pseudonym_id": "PS-GDC-A1B2C3",
   "awc_id": "AWC-GDC-001",
   "village_lgd_code": "538401",
@@ -394,14 +383,11 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   "clinical_summary": "REDACTED"
 }
 ```
+- **Notes:** `view` is a required discriminator always emitted on every response so TypeScript `BeneficiaryDetailResponse` narrows cleanly via `if (res.view === "named")`.
 
 ---
 
 ### 3.5 Splink Record Linkage & Deduplication (`/api/v1/splink`)
-
-#### `GET /api/v1/splink/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "splink"}`
 
 #### `POST /api/v1/splink/run`
 - **Allowed Roles:** `SUPERVISOR`, `CDPO`
@@ -451,13 +437,14 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 #### `GET /api/v1/splink/queue`
 - **Allowed Roles:** `SUPERVISOR`, `CDPO`
 - **Parameters:** `status` (`query`, `string | null`, optional, default `null`, e.g. `"PENDING"`)
-- **Response (`200` `SplinkQueueResponse`):**
-  - `SUPERVISOR` items (`SplinkQueueSupervisorItem`) include `left_child_name`, `left_mother_name`, `left_dob`, `right_child_name`, `right_mother_name`, `right_dob`.
-  - `CDPO` items (`SplinkQueuePseudonymisedItem`) strip all 6 name/DOB fields.
+- **Response (`200` `SplinkQueueResponse` — `view` always required):**
+  - `SUPERVISOR` items (`view: "supervisor"`, `SplinkQueueSupervisorItem`) include `left_child_name`, `left_mother_name`, `left_dob`, `right_child_name`, `right_mother_name`, `right_dob`.
+  - `CDPO` items (`view: "pseudonymised"`, `SplinkQueuePseudonymisedItem`) strip all 6 name/DOB fields.
 ```json
 {
   "items": [
     {
+      "view": "supervisor",
       "review_id": "SPL-89102A",
       "left_pseudonym_id": "PS-GDC-333CCC",
       "right_pseudonym_id": "PS-GDC-444DDD",
@@ -501,21 +488,17 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   "left_pseudonym_id": "PS-GDC-333CCC",
   "right_pseudonym_id": "PS-GDC-444DDD",
   "status": "CONFIRMED_MERGE",
-  "merged_into_pseudonym_id": "PS-GDC-444DDD",
   "canonical_pseudonym_id": "PS-GDC-333CCC",
+  "merged_duplicate_pseudonym_id": "PS-GDC-444DDD",
   "resolved_by": "demo-sup-01",
   "resolved_at": "2026-11-28T10:50:00Z"
 }
 ```
-- **Notes:** Returns `409` if review is not `PENDING`. Note `merged_into_pseudonym_id` in response echoes the **merged duplicate ID** while `canonical_pseudonym_id` holds the kept record.
+- **Notes:** Returns `409` if review is not `PENDING`. `canonical_pseudonym_id` is the **surviving** beneficiary record retained after merge, whereas `merged_duplicate_pseudonym_id` identifies the **retired duplicate** beneficiary record merged away (both are `null` when `KEPT_SEPARATE`).
 
 ---
 
 ### 3.6 DPDP Act 2023 Granular Consent (`/api/v1/consent`)
-
-#### `GET /api/v1/consent/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "consent"}`
 
 #### `POST /api/v1/consent/initiate-otp`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`
@@ -631,10 +614,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ### 3.7 FHIR R4/R4B Clinical Interoperability (`/api/v1/fhir`)
 
-#### `GET /api/v1/fhir/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "fhir"}`
-
 #### `GET /api/v1/fhir/cases/{case_id}/referral-bundle`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `PHC_MO`, `CDPO` (`DPO` receives `403`)
 - **Parameters:** `case_id` (`path`, `string`, required)
@@ -676,10 +655,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ### 3.8 Case Management & Strict FSM (`/api/v1/cases`)
 
-#### `GET /api/v1/cases/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "cases"}`
-
 #### `GET /api/v1/cases`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO` (**`DPO` strictly rejected with `HTTP 403`**)
 - **Parameters:**
@@ -688,8 +663,8 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   - `awc_id` (`query`, `string | null`, optional)
   - `pseudonym_id` (`query`, `string | null`, optional)
   - `limit` (`query`, `integer`, optional, default `50`, range `1..200`)
-  - `offset` (`query`, `integer`, optional, default `0`, `>= 0`)
-  - `cursor` (`query`, `string | null`, optional opaque keyset cursor returned as `next_cursor`)
+  - `offset` (`query`, `integer | null`, optional, mutually exclusive with `cursor`, `>= 0`)
+  - `cursor` (`query`, `string | null`, optional opaque keyset cursor returned as `next_cursor`, mutually exclusive with `offset`)
 - **Response (`200` `CaseListResponse`):**
 ```json
 {
@@ -724,17 +699,18 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   "next_cursor": null
 }
 ```
-- **Notes:** Enforces PostgreSQL RLS (`apply_rls_context`) and orders strictly by `is_express_lane DESC, sla_due_at ASC NULLS LAST, created_at DESC, case_id DESC`. Supports both `offset` and keyset `cursor`/`next_cursor` pagination. `AWW`/`ASHA`/`SUPERVISOR` see `view: "named"` with decrypted names; `CDPO` receives `view: "pseudonymised"` (zero name/phone fields); `PHC_MO` sees `view: "phc_consented"` with `consent_active: false` and `"REDACTED"` strings whenever active `phc_referral_sharing` consent is absent.
+- **Notes:** Enforces PostgreSQL RLS (`apply_rls_context`) and orders strictly by `is_express_lane DESC, sla_due_at ASC NULLS LAST, created_at DESC, case_id DESC`. Supports either `offset` OR keyset `cursor`/`next_cursor` pagination — sending **both** `cursor` and `offset` simultaneously is rejected with **`HTTP 422`**. `view` is always required: `AWW`/`ASHA`/`SUPERVISOR` see `view: "named"`, `CDPO` sees `view: "pseudonymised"` (zero name/phone fields), and `PHC_MO` sees `view: "phc_consented"` (`consent_active: false` and `"REDACTED"` strings when active `phc_referral_sharing` consent is absent).
 
 #### `GET /api/v1/cases/{case_id}`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO` (`DPO` receives `403`; out-of-scope returns `404`)
 - **Parameters:** `case_id` (`path`, `string`, required)
-- **Response (`200` Role-Dependent Union):**
-  - `AWW` / `ASHA` / `SUPERVISOR` -> `CaseNamedResponse`
-  - `CDPO` -> `CasePseudonymisedResponse` (zero `child_name`/`mother_name`/weights)
-  - `PHC_MO` -> `CasePhcConsentedResponse` (with `consent_active: true/false`; `"REDACTED"` strings if `consent_active: false`)
+- **Response (`200` Required `view`-Discriminated Union):**
+  - `AWW` / `ASHA` / `SUPERVISOR` -> `CaseNamedResponse` (`"view": "named"`)
+  - `CDPO` -> `CasePseudonymisedResponse` (`"view": "pseudonymised"`, zero `child_name`/`mother_name`/weights)
+  - `PHC_MO` -> `CasePhcConsentedResponse` (`"view": "phc_consented"`, with `consent_active: true/false`; `"REDACTED"` strings if `consent_active: false`)
 ```json
 {
+  "view": "named",
   "case_id": "CASE-8812AB34",
   "pseudonym_id": "PS-GDC-104A2B",
   "awc_id": "AWC-GDC-001",
@@ -944,10 +920,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ### 3.9 PHC Inbox & Doctor-Time Protection (`/api/v1/phc`)
 
-#### `GET /api/v1/phc/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "phc"}`
-
 #### `GET /api/v1/phc/inbox`
 - **Allowed Roles:** `PHC_MO`, `SUPERVISOR`, `CDPO`
 - **Parameters:** None (automatically scoped via PostgreSQL RLS)
@@ -986,10 +958,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 ---
 
 ### 3.10 CDPO Triage Circuit Breakers (`/api/v1/cdpo`)
-
-#### `GET /api/v1/cdpo/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "cdpo"}`
 
 #### `POST /api/v1/cdpo/shadow-mode`
 - **Allowed Roles:** `CDPO`
@@ -1032,10 +1000,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 ---
 
 ### 3.11 QR Cryptographic Signing & Verification (`/api/v1/qr`)
-
-#### `GET /api/v1/qr/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "qr"}`
 
 #### `POST /api/v1/qr/sign-batch`
 - **Allowed Roles:** `AWW`, `SUPERVISOR`, `CDPO`
@@ -1104,10 +1068,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 ---
 
 ### 3.12 Anti-Ghost Dual-Party Ration Handovers (`/api/v1/handovers`)
-
-#### `GET /api/v1/handovers/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "handovers"}`
 
 #### `GET /api/v1/handovers`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO` (**`DPO` and `PHC_MO` rejected with `HTTP 403`**)
@@ -1235,10 +1195,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ### 3.13 Public Zero-PII 1-Tap Handover Acknowledgment (`/api/v1/ack`)
 
-#### `GET /api/v1/ack/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "ack"}`
-
 #### `GET /api/v1/ack/{token}`
 - **Allowed Roles:** Public (unauthenticated caregiver SMS deep-link)
 - **Parameters:** `token` (`path`, `string`, required)
@@ -1280,10 +1236,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 ---
 
 ### 3.14 Audit Hash-Chain Verification (`/api/v1/audit`)
-
-#### `GET /api/v1/audit/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "audit"}`
 
 #### `GET /api/v1/audit/verify`
 - **Allowed Roles:** `DPO`, `CDPO`, `SUPERVISOR`
@@ -1346,10 +1298,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 ---
 
 ### 3.16 Ingestion Pipelines (`/api/v1/ingest` & `/api/v1/measurements`)
-
-#### `GET /api/v1/ingest/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "ingestion"}`
 
 #### `POST /api/v1/ingest/poshan-csv`
 - **Allowed Roles:** `AWW`, `SUPERVISOR`, `CDPO`
@@ -1417,10 +1365,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 - **Allowed Roles:** `AWW`, `SUPERVISOR`, `CDPO`, `DPO`
 - **Response (`200` `list[IngestionReceiptDTO]`):** Up to `50` most recent `ingestion_batches` ordered newest-first (`evaluations` omitted/`[]` on list view; `source_type` may also be `"POSHAN_EXPORT"` for seeded batches).
 
-#### `GET /api/v1/measurements/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "measurements"}`
-
 #### `GET /api/v1/measurements`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO` (**`DPO` rejected with `HTTP 403`**)
 - **Parameters:**
@@ -1428,8 +1372,8 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   - `awc_id` (`query`, `string | null`, optional)
   - `quality_status` (`query`, `QualityStatus | null`, optional)
   - `limit` (`query`, `integer`, optional, default `50`, range `1..200`)
-  - `offset` (`query`, `integer`, optional, default `0`, `>= 0`)
-  - `cursor` (`query`, `string | null`, optional keyset cursor returned as `next_cursor`)
+  - `offset` (`query`, `integer | null`, optional, mutually exclusive with `cursor`, `>= 0`)
+  - `cursor` (`query`, `string | null`, optional keyset cursor returned as `next_cursor`, mutually exclusive with `offset`)
 - **Response (`200` `MeasurementListResponse`):**
 ```json
 {
@@ -1463,15 +1407,11 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   "next_cursor": null
 }
 ```
-- **Notes:** Supports both `offset` and keyset `cursor`/`next_cursor` pagination. Ordered by `measurement_date DESC, ingested_at DESC, measurement_id DESC`. Enforces RLS + PHC consent masking (`consent_active: false` masks anthropometry to `null`).
+- **Notes:** Supports either `offset` OR keyset `cursor`/`next_cursor` pagination — sending **both** `cursor` and `offset` simultaneously is rejected with **`HTTP 422`**. Ordered by `measurement_date DESC, ingested_at DESC, measurement_id DESC`. Enforces RLS + PHC consent masking (`consent_active: false` masks anthropometry to `null`).
 
 ---
 
 ### 3.17 Anthropometric Quality Guardian (`/api/v1/quality`)
-
-#### `GET /api/v1/quality/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "quality"}`
 
 #### `GET /api/v1/quality/who-lms-bundle`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`
@@ -1555,10 +1495,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ### 3.18 Tier 1 Clinical Decision Engine (`/api/v1/clinical`)
 
-#### `GET /api/v1/clinical/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "clinical"}`
-
 #### `POST /api/v1/clinical/evaluate`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`
 - **Request Body (`ClinicalEvaluateApiRequest`):** Enforces `sex: "M" | "F"`, non-future `measurement_date`, `age_months 0..72`, `weight_kg 0.3..60`, `height_cm 30..150`, `muac_cm 5..30`, `temperature_c 30..45` -> invalid payloads return **`422`**.
@@ -1634,10 +1570,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ### 3.19 Tier 2 LightGBM + SHAP Priority Ranker (`/api/v1/ml`)
 
-#### `GET /api/v1/ml/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "ml_ranker"}`
-
 #### `POST /api/v1/ml/score`
 - **Allowed Roles:** `AWW`, `SUPERVISOR`, `PHC_MO`, `CDPO`
 - **Request Body (`ChildMlFeatures`):** (`sex_binary: 0 | 1`, `age_months 0..72`, `whz`/`waz`/`haz -10..10`, valid `pseudonym_id`)
@@ -1692,10 +1624,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ### 3.20 Bhashini Multilingual Voice Triage (`/api/v1/voice`)
 
-#### `GET /api/v1/voice/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "voice"}`
-
 #### `GET /api/v1/voice/supported-languages`
 - **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
 - **Response (`200`):**
@@ -1742,10 +1670,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 ---
 
 ### 3.21 Notification Firewall & Templates (`/api/v1/webhooks`)
-
-#### `GET /api/v1/webhooks/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "notifications"}`
 
 #### `GET /api/v1/webhooks/templates`
 - **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
@@ -1796,10 +1720,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 ---
 
 ### 3.22 District Analytics & Supply Forecast (`/api/v1/analytics`)
-
-#### `GET /api/v1/analytics/status`
-- **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
-- **Response (`200`):** `{"status": "ok", "module": "analytics"}`
 
 #### `GET /api/v1/analytics/district-summary`
 - **Allowed Roles:** `CDPO`, `DPO`
@@ -1858,10 +1778,6 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 ### 3.23 Demo Harness & Mock SMS Viewer (`/api/v1/demo` — `ENV=demo` Only)
 
 > All 5 endpoints below return **`404 Not Found`** when `ENV=production`.
-
-#### `GET /api/v1/demo/status`
-- **Allowed Roles:** Public (when `ENV=demo` only; `404` otherwise)
-- **Response (`200`):** `{"status": "ok", "module": "demo"}`
 
 #### `POST /api/v1/demo/switch-role`
 - **Allowed Roles:** Public (when `ENV=demo`)
@@ -1962,6 +1878,37 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ---
 
+### 3.24 Module Readiness Probes (`22` `/*/status` Endpoints)
+
+Every module exposes a standardized `{"status": "ok", "module": "<name>"}` readiness probe:
+
+| Method | Path | Allowed Roles | Module Payload |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/auth/status` | Any authenticated role | `{"status": "ok", "module": "auth"}` |
+| `GET` | `/api/v1/sync/status` | Any authenticated role | `{"status": "ok", "module": "sync"}` |
+| `GET` | `/api/v1/identity/status` | Any authenticated role | `{"status": "ok", "module": "identity"}` |
+| `GET` | `/api/v1/splink/status` | Any authenticated role | `{"status": "ok", "module": "splink"}` |
+| `GET` | `/api/v1/consent/status` | Any authenticated role | `{"status": "ok", "module": "consent"}` |
+| `GET` | `/api/v1/fhir/status` | Any authenticated role | `{"status": "ok", "module": "fhir"}` |
+| `GET` | `/api/v1/cases/status` | Any authenticated role | `{"status": "ok", "module": "cases"}` |
+| `GET` | `/api/v1/phc/status` | Any authenticated role | `{"status": "ok", "module": "phc"}` |
+| `GET` | `/api/v1/cdpo/status` | Any authenticated role | `{"status": "ok", "module": "cdpo"}` |
+| `GET` | `/api/v1/qr/status` | Any authenticated role | `{"status": "ok", "module": "qr"}` |
+| `GET` | `/api/v1/handovers/status` | Any authenticated role | `{"status": "ok", "module": "handovers"}` |
+| `GET` | `/api/v1/ack/status` | Any authenticated role | `{"status": "ok", "module": "ack"}` |
+| `GET` | `/api/v1/audit/status` | Any authenticated role | `{"status": "ok", "module": "audit"}` |
+| `GET` | `/api/v1/ingest/status` | Any authenticated role | `{"status": "ok", "module": "ingestion"}` |
+| `GET` | `/api/v1/measurements/status` | Any authenticated role | `{"status": "ok", "module": "measurements"}` |
+| `GET` | `/api/v1/quality/status` | Any authenticated role | `{"status": "ok", "module": "quality"}` |
+| `GET` | `/api/v1/clinical/status` | Any authenticated role | `{"status": "ok", "module": "clinical"}` |
+| `GET` | `/api/v1/ml/status` | Any authenticated role | `{"status": "ok", "module": "ml_ranker"}` |
+| `GET` | `/api/v1/voice/status` | Any authenticated role | `{"status": "ok", "module": "voice"}` |
+| `GET` | `/api/v1/webhooks/status` | Any authenticated role | `{"status": "ok", "module": "notifications"}` |
+| `GET` | `/api/v1/analytics/status` | Any authenticated role | `{"status": "ok", "module": "analytics"}` |
+| `GET` | `/api/v1/demo/status` | Public (`ENV=demo` only; `404` otherwise) | `{"status": "ok", "module": "demo"}` |
+
+---
+
 ## 4. Locked Enums & End-to-End Storyboard Flow Recipes
 
 ### 4.1 Locked Backend String Enums (`backend/app/shared/enums.py`)
@@ -2051,5 +1998,5 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   - **Dev B & Demo:** `/ingest/{poshan-csv,rch-uwin,register-bulk,batches}`, `/measurements`, `/quality/{who-lms-bundle,evaluate,evaluate-batch,awc-scores,scale-drift-alerts}`, `/clinical/{evaluate,evaluate-maternal,evaluate-birth,appetite-test}`, `/ml/{score,batch-score,model-info}` (without `artifact_path`), `/voice/{supported-languages,triage}`, `/webhooks/{templates,dispatch-safe}`, `/analytics/*`, `/governance/ndgfp-export`, `/audit/verify`, `/demo/*`, `/health`, and all 22 `/*/status` probes.
 
 ### 5.3 Strict TypeScript Model Sync (`frontend/src/api/types.ts`)
-- Added discriminated `view?: "named" | "pseudonymised" | "phc_consented"` (and `SplinkView`), `next_cursor?: string | null` on paginated lists (`CaseListResponse`, `MeasurementListResponse`), `ApiErrorBody` (`code`, `detail`, `request_id`), `BeneficiaryDetailResponse`, `MintedBeneficiaryResult`, `MlModelInfo` (without `artifact_path`), `HealthStatusResponse`, `ModuleStatusResponse`, `AppetiteTestResponse`, `DispatchSafeResponse`, `WhoLmsBundleResponse`, and JSDoc-documented `QualityEvaluationResult` highlighting HTTP `200` `FLAGGED_*` branching.
+- Implemented **required `view`-discriminated unions** across [`BeneficiaryDetailResponse`](../frontend/src/api/types.ts), [`CaseDetail`](../frontend/src/api/types.ts), [`CaseWorklistItem`](../frontend/src/api/types.ts), and [`SplinkQueueItem`](../frontend/src/api/types.ts) (`view: "named" | "pseudonymised" | "phc_consented"` and `view: "supervisor" | "pseudonymised"`), plus [`SplinkResolveResponse`](../frontend/src/api/types.ts) with `merged_duplicate_pseudonym_id` clearly JSDoc-separated from `canonical_pseudonym_id`, `next_cursor?: string | null` on paginated lists (`CaseListResponse`, `MeasurementListResponse`), `ApiErrorBody` (`code`, `detail`, `request_id`), `MintedBeneficiaryResult`, `MlModelInfo` (without `artifact_path`), `HealthStatusResponse`, `ModuleStatusResponse`, `AppetiteTestResponse`, `DispatchSafeResponse`, `WhoLmsBundleResponse`, and JSDoc-documented `QualityEvaluationResult` highlighting HTTP `200` `FLAGGED_*` branching.
 - Preserved `SuppressedCount = number | "<5"`, `LocaleCode = "en" | "mr" | "hi" | "gon"`, and full interfaces for every domain DTO across all 6 portals.

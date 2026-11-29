@@ -76,7 +76,7 @@ class CaseService:
         awc_id: str | None = None,
         pseudonym_id: str | None = None,
         limit: int = 50,
-        offset: int = 0,
+        offset: int | None = None,
         cursor: str | None = None,
     ) -> CaseListResponse:
         return await self._queries.list_cases(

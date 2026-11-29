@@ -1,13 +1,25 @@
 from datetime import date, datetime
-from typing import Annotated, Literal
-from pydantic import BaseModel, Field, model_validator
+from typing import Annotated, Any, Literal
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.shared.enums import CaseStatus, ClosureOutcome, Role
 
 _ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
 
 
+def _require_view_in_schema(schema: dict[str, Any]) -> None:
+    req = list(schema.get("required") or [])
+    if "view" not in req:
+        req.append("view")
+    schema["required"] = req
+
+
 class CaseNamedResponse(BaseModel):
-    view: Literal["named"] = "named"
+    model_config = ConfigDict(json_schema_extra=_require_view_in_schema)
+
+    view: Literal["named"] = Field(
+        default="named",
+        description="Role-projected discriminator always emitted in JSON responses.",
+    )
     case_id: str
     pseudonym_id: str
     awc_id: str
@@ -38,7 +50,12 @@ class CaseNamedResponse(BaseModel):
 class CasePseudonymisedResponse(BaseModel):
     """CDPO view: zero PII fields permitted."""
 
-    view: Literal["pseudonymised"] = "pseudonymised"
+    model_config = ConfigDict(json_schema_extra=_require_view_in_schema)
+
+    view: Literal["pseudonymised"] = Field(
+        default="pseudonymised",
+        description="Role-projected discriminator always emitted in JSON responses.",
+    )
     case_id: str
     pseudonym_id: str
     awc_id: str
@@ -62,7 +79,12 @@ class CasePseudonymisedResponse(BaseModel):
 
 
 class CasePhcConsentedResponse(BaseModel):
-    view: Literal["phc_consented"] = "phc_consented"
+    model_config = ConfigDict(json_schema_extra=_require_view_in_schema)
+
+    view: Literal["phc_consented"] = Field(
+        default="phc_consented",
+        description="Role-projected discriminator always emitted in JSON responses.",
+    )
     case_id: str
     pseudonym_id: str
     awc_id: str
@@ -285,7 +307,12 @@ class CaseVerifyArrivalResponse(BaseModel):
 
 
 class CaseNamedListItem(BaseModel):
-    view: Literal["named"] = "named"
+    model_config = ConfigDict(json_schema_extra=_require_view_in_schema)
+
+    view: Literal["named"] = Field(
+        default="named",
+        description="Role-projected discriminator always emitted in JSON responses.",
+    )
     case_id: str
     pseudonym_id: str
     awc_id: str
@@ -311,7 +338,12 @@ class CaseNamedListItem(BaseModel):
 class CasePseudonymisedListItem(BaseModel):
     """CDPO list item: zero PII attributes permitted."""
 
-    view: Literal["pseudonymised"] = "pseudonymised"
+    model_config = ConfigDict(json_schema_extra=_require_view_in_schema)
+
+    view: Literal["pseudonymised"] = Field(
+        default="pseudonymised",
+        description="Role-projected discriminator always emitted in JSON responses.",
+    )
     case_id: str
     pseudonym_id: str
     awc_id: str
@@ -333,7 +365,12 @@ class CasePseudonymisedListItem(BaseModel):
 
 
 class CasePhcConsentedListItem(BaseModel):
-    view: Literal["phc_consented"] = "phc_consented"
+    model_config = ConfigDict(json_schema_extra=_require_view_in_schema)
+
+    view: Literal["phc_consented"] = Field(
+        default="phc_consented",
+        description="Role-projected discriminator always emitted in JSON responses.",
+    )
     case_id: str
     pseudonym_id: str
     awc_id: str

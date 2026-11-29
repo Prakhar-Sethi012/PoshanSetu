@@ -56,13 +56,23 @@ async def set_system_rls_context(db: AsyncSession) -> None:
     )
 
 
+_DEFAULT_STUB_SCOPES: dict[Role, str] = {
+    Role.AWW: "AWC-GDC-001",
+    Role.ASHA: "538401",
+    Role.SUPERVISOR: "GDC-SEC-01",
+    Role.CDPO: "GDC-BLK-01",
+    Role.PHC_MO: "PHC-GDC-01",
+    Role.DPO: "GDC",
+}
+
+
 def require_role(*allowed_roles: Role):
     """Frozen FastAPI dependency signature enforcing JWT auth (with optional stub fallback) + RBAC."""
 
     async def _dep(
         authorization: str | None = Header(default=None),
         x_dev_role: str | None = Header(default=None),
-        x_dev_scope_id: str | None = Header(default="GDC-BLK-01"),
+        x_dev_scope_id: str | None = Header(default=None),
     ) -> Principal:
         if authorization is not None:
             scheme, _, token = authorization.partition(" ")
@@ -93,15 +103,16 @@ def require_role(*allowed_roles: Role):
                 role = Role(x_dev_role) if x_dev_role else Role.AWW
             except ValueError as exc:
                 raise HTTPException(status_code=401, detail="Invalid X-Dev-Role header") from exc
+            effective_scope = x_dev_scope_id or _DEFAULT_STUB_SCOPES[role]
             principal = Principal(
                 user_id=f"stub-{role.lower()}-01",
                 role=role,
-                awc_id=x_dev_scope_id if role == Role.AWW else None,
-                village_lgd_code=x_dev_scope_id if role == Role.ASHA else None,
-                sector_id=x_dev_scope_id if role == Role.SUPERVISOR else None,
-                block_id=x_dev_scope_id if role == Role.CDPO else None,
-                phc_id=x_dev_scope_id if role == Role.PHC_MO else None,
-                district_id=x_dev_scope_id if role == Role.DPO else None,
+                awc_id=effective_scope if role == Role.AWW else None,
+                village_lgd_code=effective_scope if role == Role.ASHA else None,
+                sector_id=effective_scope if role == Role.SUPERVISOR else None,
+                block_id=effective_scope if role == Role.CDPO else None,
+                phc_id=effective_scope if role == Role.PHC_MO else None,
+                district_id=effective_scope if role == Role.DPO else None,
             )
         else:
             raise HTTPException(status_code=401, detail="Bearer token required")

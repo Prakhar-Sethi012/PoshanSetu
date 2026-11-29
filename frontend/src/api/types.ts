@@ -181,51 +181,132 @@ export interface MintedBeneficiaryResult {
   created_new: boolean;
 }
 
-export interface BeneficiaryDetailResponse {
-  view?: ProjectionView;
+export interface BeneficiaryDetailNamedResponse {
+  view: "named";
   pseudonym_id: string;
-  source_child_ref?: string;
+  source_child_ref: string;
   awc_id: string;
   village_lgd_code: string;
   sector_id: string;
   block_id: string;
-  district_id?: string;
+  district_id: string;
   sex: string;
-  dob?: string | null;
-  dob_year?: number;
-  migration_status?: string;
-  school_going_flag?: boolean;
-  consent_active?: boolean;
-  child_name?: string | null;
-  mother_name?: string | null;
-  guardian_phone?: string | null;
-  clinical_summary?: string | null;
+  dob: string;
+  migration_status: string;
+  school_going_flag: boolean;
+  child_name: string;
+  mother_name: string;
+  guardian_phone: string | null;
 }
 
-export interface CaseWorklistItem {
-  view?: ProjectionView;
+export interface BeneficiaryDetailPseudonymisedResponse {
+  /** CDPO view: zero PII attributes permitted. */
+  view: "pseudonymised";
+  pseudonym_id: string;
+  awc_id: string;
+  village_lgd_code: string;
+  sector_id: string;
+  block_id: string;
+  district_id: string;
+  sex: string;
+  dob_year: number;
+  migration_status: string;
+  school_going_flag: boolean;
+}
+
+export interface BeneficiaryPhcConsentedResponse {
+  view: "phc_consented";
+  pseudonym_id: string;
+  awc_id: string;
+  village_lgd_code: string;
+  sector_id: string;
+  block_id: string;
+  sex: string;
+  consent_active: boolean;
+  child_name: string | null;
+  mother_name: string | null;
+  guardian_phone: string | null;
+  dob: string | null;
+  clinical_summary: string | null;
+}
+
+export type BeneficiaryDetailResponse =
+  | BeneficiaryDetailNamedResponse
+  | BeneficiaryDetailPseudonymisedResponse
+  | BeneficiaryPhcConsentedResponse;
+
+export interface CaseNamedListItem {
+  view: "named";
   case_id: string;
   pseudonym_id: string;
   awc_id: string;
-  village_lgd_code?: string;
-  sector_id?: string;
-  block_id?: string;
+  village_lgd_code: string;
+  sector_id: string;
+  block_id: string;
   phc_id: string | null;
-  consent_active?: boolean;
-  status: CaseStatus | "REDACTED";
-  tier1_primary_flag: ClinicalFlag | "REDACTED";
-  care_level: CareLevel | "REDACTED";
+  status: CaseStatus | string;
+  tier1_primary_flag: ClinicalFlag | string;
+  care_level: CareLevel | string;
   is_express_lane: boolean;
   is_overflow_queue: boolean;
-  owner_user_id?: string | null;
-  owner_role: Role | null;
+  owner_user_id: string | null;
+  owner_role: Role | string | null;
   sla_due_at: string | null;
   escalation_level: number;
   acknowledged_at: string | null;
   created_at: string;
-  child_name?: string | null;
-  mother_name?: string | null;
+  child_name: string | null;
+  mother_name: string | null;
 }
+
+export interface CasePseudonymisedListItem {
+  /** CDPO list item: zero PII attributes permitted. */
+  view: "pseudonymised";
+  case_id: string;
+  pseudonym_id: string;
+  awc_id: string;
+  village_lgd_code: string;
+  sector_id: string;
+  block_id: string;
+  phc_id: string | null;
+  status: CaseStatus | string;
+  tier1_primary_flag: ClinicalFlag | string;
+  care_level: CareLevel | string;
+  is_express_lane: boolean;
+  is_overflow_queue: boolean;
+  owner_user_id: string | null;
+  owner_role: Role | string | null;
+  sla_due_at: string | null;
+  escalation_level: number;
+  acknowledged_at: string | null;
+  created_at: string;
+}
+
+export interface CasePhcConsentedListItem {
+  view: "phc_consented";
+  case_id: string;
+  pseudonym_id: string;
+  awc_id: string;
+  phc_id: string | null;
+  consent_active: boolean;
+  status: CaseStatus | "REDACTED" | string;
+  tier1_primary_flag: ClinicalFlag | "REDACTED" | string;
+  care_level: CareLevel | "REDACTED" | string;
+  is_express_lane: boolean;
+  is_overflow_queue: boolean;
+  owner_role: Role | string | null;
+  sla_due_at: string | null;
+  escalation_level: number;
+  acknowledged_at: string | null;
+  created_at: string;
+  child_name: string | null;
+  mother_name: string | null;
+}
+
+export type CaseWorklistItem =
+  | CaseNamedListItem
+  | CasePseudonymisedListItem
+  | CasePhcConsentedListItem;
 
 export type WorklistItem = CaseWorklistItem;
 
@@ -237,35 +318,89 @@ export interface CaseListResponse {
   next_cursor?: string | null;
 }
 
-export interface CaseDetail {
-  view?: ProjectionView;
+export interface CaseNamedResponse {
+  view: "named";
   case_id: string;
   pseudonym_id: string;
   awc_id: string;
-  village_lgd_code?: string;
-  sector_id?: string;
-  block_id?: string;
+  village_lgd_code: string;
+  sector_id: string;
+  block_id: string;
   phc_id: string | null;
-  consent_active?: boolean;
-  status: CaseStatus | "REDACTED";
-  tier1_primary_flag: ClinicalFlag | "REDACTED";
-  care_level: CareLevel | "REDACTED";
+  status: CaseStatus | string;
+  tier1_primary_flag: ClinicalFlag | string;
+  care_level: CareLevel | string;
   is_express_lane: boolean;
   is_overflow_queue: boolean;
-  owner_user_id?: string | null;
-  owner_role?: Role | null;
+  owner_user_id: string | null;
+  owner_role: Role | string | null;
   sla_due_at: string | null;
   escalation_level: number;
   acknowledged_at: string | null;
-  child_name?: string | null;
-  mother_name?: string | null;
-  admission_weight_kg?: number | null;
-  discharge_weight_kg?: number | null;
-  target_weight_kg?: number | null;
-  closure_outcome?: ClosureOutcome | null;
-  closed_at?: string | null;
+  child_name: string | null;
+  mother_name: string | null;
+  admission_weight_kg: number | null;
+  discharge_weight_kg: number | null;
+  target_weight_kg: number | null;
+  closure_outcome: ClosureOutcome | string | null;
+  closed_at: string | null;
   idempotent_replay: boolean;
 }
+
+export interface CasePseudonymisedResponse {
+  /** CDPO view: zero PII fields permitted. */
+  view: "pseudonymised";
+  case_id: string;
+  pseudonym_id: string;
+  awc_id: string;
+  village_lgd_code: string;
+  sector_id: string;
+  block_id: string;
+  phc_id: string | null;
+  status: CaseStatus | string;
+  tier1_primary_flag: ClinicalFlag | string;
+  care_level: CareLevel | string;
+  is_express_lane: boolean;
+  is_overflow_queue: boolean;
+  owner_user_id: string | null;
+  owner_role: Role | string | null;
+  sla_due_at: string | null;
+  escalation_level: number;
+  acknowledged_at: string | null;
+  closure_outcome: ClosureOutcome | string | null;
+  closed_at: string | null;
+  idempotent_replay: boolean;
+}
+
+export interface CasePhcConsentedResponse {
+  view: "phc_consented";
+  case_id: string;
+  pseudonym_id: string;
+  awc_id: string;
+  phc_id: string | null;
+  consent_active: boolean;
+  status: CaseStatus | "REDACTED" | string;
+  tier1_primary_flag: ClinicalFlag | "REDACTED" | string;
+  care_level: CareLevel | "REDACTED" | string;
+  is_express_lane: boolean;
+  is_overflow_queue: boolean;
+  sla_due_at: string | null;
+  escalation_level: number;
+  acknowledged_at: string | null;
+  child_name: string | null;
+  mother_name: string | null;
+  admission_weight_kg: number | null;
+  discharge_weight_kg: number | null;
+  target_weight_kg: number | null;
+  closure_outcome: ClosureOutcome | string | null;
+  closed_at: string | null;
+  idempotent_replay: boolean;
+}
+
+export type CaseDetail =
+  | CaseNamedResponse
+  | CasePseudonymisedResponse
+  | CasePhcConsentedResponse;
 
 export interface PhcInboxItem {
   case_id: string;
@@ -581,8 +716,8 @@ export interface QrVerifyResponse {
   case_id: string | null;
 }
 
-export interface SplinkCandidate {
-  view?: SplinkView;
+export interface SplinkQueueSupervisorItem {
+  view: "supervisor";
   review_id: string;
   left_pseudonym_id: string;
   right_pseudonym_id: string;
@@ -591,16 +726,35 @@ export interface SplinkCandidate {
   status: "PENDING" | "CONFIRMED_MERGE" | "KEPT_SEPARATE";
   resolved_by: string | null;
   resolved_at: string | null;
-  left_child_name?: string | null;
-  left_mother_name?: string | null;
-  left_dob?: string | null;
-  right_child_name?: string | null;
-  right_mother_name?: string | null;
-  right_dob?: string | null;
+  left_child_name: string | null;
+  left_mother_name: string | null;
+  left_dob: string | null;
+  right_child_name: string | null;
+  right_mother_name: string | null;
+  right_dob: string | null;
 }
 
+export interface SplinkQueuePseudonymisedItem {
+  /** CDPO view: zero PII attributes permitted. */
+  view: "pseudonymised";
+  review_id: string;
+  left_pseudonym_id: string;
+  right_pseudonym_id: string;
+  match_probability: number;
+  comparison_scores: Record<string, unknown>;
+  status: "PENDING" | "CONFIRMED_MERGE" | "KEPT_SEPARATE";
+  resolved_by: string | null;
+  resolved_at: string | null;
+}
+
+export type SplinkQueueItem =
+  | SplinkQueueSupervisorItem
+  | SplinkQueuePseudonymisedItem;
+
+export type SplinkCandidate = SplinkQueueItem;
+
 export interface SplinkQueueResponse {
-  items: SplinkCandidate[];
+  items: SplinkQueueItem[];
   total: number;
 }
 
@@ -635,8 +789,13 @@ export interface SplinkResolveResponse {
   left_pseudonym_id: string;
   right_pseudonym_id: string;
   status: string;
-  merged_into_pseudonym_id: string | null;
+  /** Surviving canonical beneficiary pseudonym_id retained after merge (null when KEPT_SEPARATE). */
   canonical_pseudonym_id: string | null;
+  /**
+   * Retired duplicate beneficiary pseudonym_id that was merged into canonical_pseudonym_id.
+   * IMPORTANT: Do NOT confuse with canonical_pseudonym_id — this record is retired/merged away.
+   */
+  merged_duplicate_pseudonym_id: string | null;
   resolved_by: string;
   resolved_at: string;
 }

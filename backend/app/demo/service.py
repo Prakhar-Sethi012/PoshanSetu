@@ -40,9 +40,9 @@ _PRESET_SECONDS: dict[str, int] = {
 
 _DEMO_PERSONAS: dict[Role, tuple[str, str, str]] = {
     Role.AWW: ("demo-aww-01", "awc_id", "AWC-GDC-001"),
-    Role.ASHA: ("demo-asha-01", "village_lgd_code", "538101"),
-    Role.SUPERVISOR: ("demo-sup-01", "sector_id", "SEC-GDC-01"),
-    Role.CDPO: ("demo-cdpo-01", "block_id", "BLK-GDC-01"),
+    Role.ASHA: ("demo-asha-01", "village_lgd_code", "538401"),
+    Role.SUPERVISOR: ("demo-sup-01", "sector_id", "GDC-SEC-01"),
+    Role.CDPO: ("demo-cdpo-01", "block_id", "GDC-BLK-01"),
     Role.PHC_MO: ("demo-phc-01", "phc_id", "PHC-GDC-01"),
     Role.DPO: ("demo-dpo-01", "district_id", "GDC"),
 }

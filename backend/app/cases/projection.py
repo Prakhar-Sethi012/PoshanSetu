@@ -78,6 +78,7 @@ async def project_case_detail(
     """Project a CaseRecord detail response by RBAC role and PHC referral consent."""
     if principal.role == Role.CDPO:
         return CasePseudonymisedResponse(
+            view="pseudonymised",
             case_id=case.case_id,
             pseudonym_id=case.pseudonym_id,
             awc_id=case.awc_id,
@@ -104,6 +105,7 @@ async def project_case_detail(
         consented_row = await get_active_phc_consent(db, case.pseudonym_id)
         if consented_row is None:
             return CasePhcConsentedResponse(
+                view="phc_consented",
                 case_id=case.case_id,
                 pseudonym_id=case.pseudonym_id,
                 awc_id=case.awc_id,
@@ -128,6 +130,7 @@ async def project_case_detail(
             )
         pii_row, _grant = consented_row
         return CasePhcConsentedResponse(
+            view="phc_consented",
             case_id=case.case_id,
             pseudonym_id=case.pseudonym_id,
             awc_id=case.awc_id,
@@ -155,6 +158,7 @@ async def project_case_detail(
         select(BeneficiaryPii).where(BeneficiaryPii.pseudonym_id == case.pseudonym_id)
     )
     return CaseNamedResponse(
+        view="named",
         case_id=case.case_id,
         pseudonym_id=case.pseudonym_id,
         awc_id=case.awc_id,
@@ -193,6 +197,7 @@ def project_case_list_item(
     """Project a CaseRecord list item by RBAC role and PHC referral consent."""
     if principal.role == Role.CDPO:
         return CasePseudonymisedListItem(
+            view="pseudonymised",
             case_id=case.case_id,
             pseudonym_id=case.pseudonym_id,
             awc_id=case.awc_id,
@@ -216,6 +221,7 @@ def project_case_list_item(
         consented = case.pseudonym_id in active_consent_pids
         pii_row = pii_map.get(case.pseudonym_id) if consented else None
         return CasePhcConsentedListItem(
+            view="phc_consented",
             case_id=case.case_id,
             pseudonym_id=case.pseudonym_id,
             awc_id=case.awc_id,
@@ -236,6 +242,7 @@ def project_case_list_item(
         )
     pii_row = pii_map.get(case.pseudonym_id)
     return CaseNamedListItem(
+        view="named",
         case_id=case.case_id,
         pseudonym_id=case.pseudonym_id,
         awc_id=case.awc_id,
