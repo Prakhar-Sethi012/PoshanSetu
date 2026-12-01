@@ -34,5 +34,18 @@
   "close_place": "Fill the place.",
   "close_date": "Choose a date.",
   "close_verifier": "Fill who checked.",
-  "close_notes": "Write a note."
+  "close_notes": "Write a note.",
+  "choose_record": "Choose which one to keep.",
+  "choose_file": "Choose a file.",
+  "file_type": "Use a CSV or Excel (.xlsx) file.",
+  "file_big": "The file is bigger than 10 MB.",
+  "centre": "Check the centre ID.",
+  "item": "Check the item.",
+  "expiry": "Choose this month or later.",
+  "slip": "Scan the referral slip.",
+  "slip_code": "Scan the slip or type the 8-letter code.",
+  "other_slip": "This slip is for another child.",
+  "weight_admission": "Check this weight.",
+  "weight_discharge": "Must be the same as or more than the admission weight.",
+  "weight_target": "Must be the same as or more than the weight when sent home."
 }

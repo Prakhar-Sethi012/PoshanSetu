@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { apiClient } from "../../api/client";
+import type { Role } from "../../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { readOutbox } from "../outbox";
 import { LANGUAGES, isTranslated } from "../../i18n/languages";
@@ -96,6 +97,12 @@ export function LanguageSelect({ onHeader = true }: { onHeader?: boolean }) {
 
 type Tab = { to: string; key: string; icon: IconName };
 
+const HOME: Tab = { to: "/home", key: "nav.home", icon: "home" };
+const PROFILE: Tab = { to: "/profile", key: "nav.profile", icon: "user" };
+const CASES: Tab = { to: "/inbox", key: "nav.cases", icon: "warning" };
+const CENTRES: Tab = { to: "/quality", key: "nav.centres", icon: "scale" };
+const STOCK: Tab = { to: "/stock", key: "nav.stock", icon: "box" };
+
 const ASHA_TABS: Tab[] = [
   { to: "/home", key: "nav.home", icon: "home" },
   { to: "/pregnant", key: "work.mother_baby", icon: "heart" },
@@ -110,10 +117,19 @@ const TABS: Tab[] = [
   { to: "/profile", key: "nav.profile", icon: "user" },
 ];
 
+const ROLE_TABS: Record<Role, Tab[]> = {
+  AWW: TABS,
+  ASHA: ASHA_TABS,
+  SUPERVISOR: [HOME, CASES, CENTRES, PROFILE],
+  PHC_MO: [HOME, { to: "/arrival", key: "arrival.title", icon: "qr" }, { to: "/help", key: "help.title", icon: "help" }, PROFILE],
+  CDPO: [HOME, { ...CASES, to: "/watch" }, STOCK, PROFILE],
+  DPO: [HOME, CENTRES, STOCK, PROFILE],
+};
+
 function BottomNav() {
   const { t } = useTranslation("common");
   const { principal } = useAuth();
-  const tabs = principal?.role === "ASHA" ? ASHA_TABS : TABS;
+  const tabs = principal ? ROLE_TABS[principal.role] : TABS;
   return (
     <nav className="sticky bottom-0 z-20 grid grid-cols-4 border-t border-line bg-card pb-[env(safe-area-inset-bottom,0px)]">
       {tabs.map((tab) => (

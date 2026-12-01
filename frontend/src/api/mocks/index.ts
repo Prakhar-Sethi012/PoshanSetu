@@ -37,6 +37,7 @@ import type {
   ModuleStatusResponse,
   NdgfpExportResponse,
   OutboxBatchResponse,
+  PhcInboxItem,
   PhcInboxResponse,
   PostDischargeFollowupResponse,
   PostDischargeTimelineResponse,
@@ -1015,6 +1016,42 @@ export const MOCK_DISPATCH_SAFE: DispatchSafeResponse = {
   delivery_status: "MOCK_SENT",
 };
 
+/** The doctor's demo inbox hides this case, so its detail page must hide it too. */
+function isRedactedForPhc(caseId: string): boolean {
+  return MOCK_PHC_INBOX.routine_referrals.some(
+    (item) => item.case_id === caseId && item.consent_active === false,
+  );
+}
+
+function mockInbox(role: Role): PhcInboxResponse {
+  const seen = (item: PhcInboxItem): PhcInboxItem => ({
+    ...item,
+    acknowledged_at: mockChanges.get(item.case_id)?.acknowledged_at ?? item.acknowledged_at,
+  });
+  if (role === "PHC_MO") {
+    return { ...MOCK_PHC_INBOX, express_lane: MOCK_PHC_INBOX.express_lane.map(seen) };
+  }
+  const project = (item: PhcInboxItem): PhcInboxItem => {
+    const known = MOCK_CASES.find((entry) => entry.case_id === item.case_id);
+    const hidden = role === "CDPO";
+    return {
+      ...item,
+      status: (known?.status ?? item.status) as PhcInboxItem["status"],
+      tier1_primary_flag: (known?.tier1_primary_flag ??
+        item.tier1_primary_flag) as PhcInboxItem["tier1_primary_flag"],
+      care_level: (known?.care_level ?? item.care_level) as PhcInboxItem["care_level"],
+      consent_active: hidden ? null : item.consent_active,
+      child_name: hidden ? null : (known?.child_name ?? null),
+      mother_name: hidden ? null : (known?.mother_name ?? null),
+    };
+  };
+  return {
+    ...MOCK_PHC_INBOX,
+    express_lane: MOCK_PHC_INBOX.express_lane.map(seen).map(project),
+    routine_referrals: MOCK_PHC_INBOX.routine_referrals.map(project),
+  };
+}
+
 function projectCaseDetailForRole(detail: CaseNamedResponse, role?: Role): CaseDetail {
   if (role === "CDPO") {
     const {
@@ -1038,6 +1075,21 @@ function projectCaseDetailForRole(detail: CaseNamedResponse, role?: Role): CaseD
       owner_role: _or,
       ...rest
     } = detail;
+    if (isRedactedForPhc(detail.case_id)) {
+      return {
+        ...rest,
+        view: "phc_consented",
+        consent_active: false,
+        status: "REDACTED",
+        tier1_primary_flag: "REDACTED",
+        care_level: "REDACTED",
+        child_name: null,
+        mother_name: null,
+        admission_weight_kg: null,
+        discharge_weight_kg: null,
+        target_weight_kg: null,
+      };
+    }
     return { ...rest, view: "phc_consented", consent_active: true };
   }
   return { ...detail, view: "named" };
@@ -1081,6 +1133,44 @@ function mockChild(pseudonymId: string): Partial<BeneficiaryDetailNamedResponse>
   } as Partial<BeneficiaryDetailNamedResponse>;
 }
 
+const OFFICER_PRINCIPAL: Partial<Record<Role, Partial<Principal>>> = {
+  ASHA: { user_id: "demo-asha-01" },
+  SUPERVISOR: { user_id: "demo-sup-01", sector_id: "GDC-SEC-01", block_id: "GDC-BLK-01" },
+  PHC_MO: { user_id: "demo-phc-01", phc_id: "PHC-GDC-01" },
+  CDPO: { user_id: "demo-cdpo-01", block_id: "GDC-BLK-01" },
+  DPO: { user_id: "demo-dpo-01", district_id: "GDC" },
+};
+
+function mockPrincipal(role: Role): Principal {
+  const officer = OFFICER_PRINCIPAL[role];
+  const base =
+    officer && role !== "ASHA"
+      ? { awc_id: null, village_lgd_code: null, sector_id: null, block_id: null, phc_id: null }
+      : {};
+  return { ...MOCK_PRINCIPAL, ...base, ...officer, role };
+}
+
+/** What was done to a case in this demo session; a page reload starts again. */
+const mockChanges = new Map<string, Partial<CaseNamedResponse>>();
+
+function mockCase(caseId: string): CaseNamedResponse {
+  return {
+    ...MOCK_CASE_DETAIL,
+    ...MOCK_CASES.find((item) => item.case_id === caseId),
+    case_id: caseId,
+    ...mockChanges.get(caseId),
+  };
+}
+
+function changeMockCase(caseId: string, change: Partial<CaseNamedResponse>): CaseNamedResponse {
+  mockChanges.set(caseId, { ...mockChanges.get(caseId), ...change });
+  return mockCase(caseId);
+}
+
+function mockBody(body: unknown): Record<string, unknown> {
+  return typeof body === "string" ? (JSON.parse(body) as Record<string, unknown>) : {};
+}
+
 export function getMockFixture<T>(
   path: string,
   method: string = "GET",
@@ -1111,11 +1201,7 @@ export function getMockFixture<T>(
   if (m === "POST" && normalized === "/api/v1/auth/login") {
     return {
       ...MOCK_TOKEN_RESPONSE,
-      principal: {
-        ...MOCK_PRINCIPAL,
-        role: effectiveRole,
-        preferred_locale: effectiveLocale,
-      },
+      principal: { ...mockPrincipal(effectiveRole), preferred_locale: effectiveLocale },
     } as T;
   }
   if (m === "POST" && normalized === "/api/v1/auth/refresh") {
@@ -1123,22 +1209,14 @@ export function getMockFixture<T>(
       ...MOCK_TOKEN_RESPONSE,
       access_token: "mock-jwt-refreshed-token",
       refresh_token: "mock-refresh-token-next",
-      principal: {
-        ...MOCK_PRINCIPAL,
-        role: effectiveRole,
-        preferred_locale: effectiveLocale,
-      },
+      principal: { ...mockPrincipal(effectiveRole), preferred_locale: effectiveLocale },
     } as T;
   }
   if (m === "POST" && normalized === "/api/v1/auth/logout") {
     return { status: "logged_out" } as T;
   }
   if (m === "GET" && normalized === "/api/v1/auth/me") {
-    return {
-      ...MOCK_PRINCIPAL,
-      role: effectiveRole,
-      preferred_locale: effectiveLocale,
-    } as T;
+    return { ...mockPrincipal(effectiveRole), preferred_locale: effectiveLocale } as T;
   }
   if (m === "POST" && normalized === "/api/v1/sync/outbox") {
     return MOCK_SYNC_OUTBOX_RESPONSE as T;
@@ -1211,7 +1289,16 @@ export function getMockFixture<T>(
   const splinkResolveMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/splink\/([^/]+)\/resolve$/) : null;
   if (splinkResolveMatch) {
-    return { ...MOCK_SPLINK_RESOLVE, review_id: splinkResolveMatch[1] } as T;
+    const { decision } = mockBody(body);
+    return {
+      ...MOCK_SPLINK_RESOLVE,
+      review_id: splinkResolveMatch[1],
+      ...(decision === "KEPT_SEPARATE" && {
+        status: "KEPT_SEPARATE",
+        canonical_pseudonym_id: null,
+        merged_duplicate_pseudonym_id: null,
+      }),
+    } as T;
   }
 
   // Consent
@@ -1277,10 +1364,15 @@ export function getMockFixture<T>(
     } as T;
   }
   if (m === "GET" && normalized === "/api/v1/phc/inbox") {
-    return MOCK_PHC_INBOX as T;
+    return mockInbox(effectiveRole) as T;
   }
   if (m === "POST" && (normalized === "/api/v1/cdpo/shadow-mode" || normalized === "/api/v1/cdpo/batch-triage")) {
-    return MOCK_BLOCK_TRIAGE_STATE as T;
+    const { enabled, active } = mockBody(body);
+    return {
+      ...MOCK_BLOCK_TRIAGE_STATE,
+      shadow_mode_until: enabled === true ? "2026-12-12T10:50:00Z" : null,
+      batch_triage_active: active === true,
+    } as T;
   }
 
   const caseTimelineMatch =
@@ -1299,7 +1391,10 @@ export function getMockFixture<T>(
     m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/transition$/) : null;
   if (caseTransitionMatch) {
     return projectCaseDetailForRole(
-      { ...MOCK_CASE_DETAIL, case_id: caseTransitionMatch[1], status: "CONFIRMED_CASE" },
+      changeMockCase(caseTransitionMatch[1], {
+        status: String(mockBody(body).to_status ?? "CONFIRMED_CASE"),
+        admission_weight_kg: (mockBody(body).admission_weight_kg as number | undefined) ?? null,
+      }),
       effectiveRole,
     ) as T;
   }
@@ -1307,7 +1402,7 @@ export function getMockFixture<T>(
     m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/acknowledge$/) : null;
   if (caseAckMatch) {
     return projectCaseDetailForRole(
-      { ...MOCK_CASE_DETAIL, case_id: caseAckMatch[1], acknowledged_at: "2026-11-28T11:20:00Z" },
+      changeMockCase(caseAckMatch[1], { acknowledged_at: "2026-11-28T11:20:00Z" }),
       effectiveRole,
     ) as T;
   }
@@ -1315,14 +1410,13 @@ export function getMockFixture<T>(
     m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/discharge$/) : null;
   if (caseDischargeMatch) {
     return projectCaseDetailForRole(
-      {
-        ...MOCK_CASE_DETAIL,
-        case_id: caseDischargeMatch[1],
+      changeMockCase(caseDischargeMatch[1], {
         status: "POST_DISCHARGE_FOLLOWUP",
         admission_weight_kg: 6.1,
         discharge_weight_kg: 7.1,
         target_weight_kg: 7.4,
-      },
+        ...(mockBody(body) as Partial<CaseNamedResponse>),
+      }),
       effectiveRole,
     ) as T;
   }
@@ -1353,27 +1447,31 @@ export function getMockFixture<T>(
   const caseVerifyArrivalMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/verify-arrival$/) : null;
   if (caseVerifyArrivalMatch) {
-    return { ...MOCK_CASE_VERIFY_ARRIVAL, case_id: caseVerifyArrivalMatch[1] } as T;
+    const arrived = changeMockCase(caseVerifyArrivalMatch[1], { status: "ARRIVED_VERIFIED" });
+    return {
+      ...MOCK_CASE_VERIFY_ARRIVAL,
+      case_id: arrived.case_id,
+      pseudonym_id: arrived.pseudonym_id,
+    } as T;
   }
   const caseDetailMatch = m === "GET" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)$/) : null;
   if (caseDetailMatch) {
     return projectCaseDetailForRole(
-      {
-        ...MOCK_CASE_DETAIL,
-        ...MOCK_CASES.find((item) => item.case_id === caseDetailMatch[1]),
-        case_id: caseDetailMatch[1],
-      },
+      mockCase(caseDetailMatch[1]),
       effectiveRole,
     ) as T;
   }
 
   // QR & Handovers & Ack
   if (m === "POST" && normalized === "/api/v1/qr/sign-batch") {
-    return MOCK_QR_BATCH_SIGN as T;
+    const asked = { ...MOCK_QR_BATCH_SIGN, ...mockBody(body) };
+    return {
+      ...asked,
+      qr_payload: `PS:B:${asked.batch_id}:${asked.item_type}:${asked.exp_yymm}:${asked.qr_sig8}`,
+    } as T;
   }
   if (m === "POST" && normalized === "/api/v1/qr/sign-child-card") {
-    const asked = typeof body === "string" ? (JSON.parse(body) as { pseudonym_id?: string }) : {};
-    const pseudonym_id = asked.pseudonym_id ?? MOCK_QR_CHILD_SIGN.pseudonym_id;
+    const pseudonym_id = String(mockBody(body).pseudonym_id ?? MOCK_QR_CHILD_SIGN.pseudonym_id);
     return {
       ...MOCK_QR_CHILD_SIGN,
       pseudonym_id,
@@ -1551,11 +1649,7 @@ export function getMockFixture<T>(
     const mockSwitch: DemoSwitchRoleResponse = {
       access_token: "mock-jwt-token",
       token_type: "bearer",
-      principal: {
-        ...MOCK_PRINCIPAL,
-        role: effectiveRole,
-        user_id: effectiveRole === "ASHA" ? "demo-asha-01" : MOCK_PRINCIPAL.user_id,
-      },
+      principal: mockPrincipal(effectiveRole),
       now_utc: "2026-11-28T11:00:00+00:00",
     };
     return mockSwitch as T;
@@ -1564,6 +1658,7 @@ export function getMockFixture<T>(
     return MOCK_DEMO_TIME_WARP as T;
   }
   if (m === "POST" && normalized === "/api/v1/demo/reset") {
+    mockChanges.clear();
     return MOCK_DEMO_RESET as T;
   }
   if (m === "GET" && normalized === "/api/v1/demo/mock-sms-outbox") {

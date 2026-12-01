@@ -94,4 +94,32 @@ body {
   .tap {
     @apply flex min-h-[48px] min-w-[48px] items-center justify-center;
   }
+  .touch-btn {
+    @apply inline-flex min-h-[48px] items-center justify-center;
+  }
+  .sec-heading {
+    @apply flex items-center text-[11px] font-bold uppercase tracking-[0.06em] text-slate-700;
+  }
+  .sec-bar {
+    @apply mr-2 h-3.5 w-[3px] shrink-0 rounded-sm bg-[#0E9AA7];
+  }
+  .hide-scrollbar,
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  /* Width is fixed so an icon's name cannot spill out while the icon font is loading. */
+  .material-symbols-outlined {
+    display: inline-block;
+    width: 1em;
+    flex-shrink: 0;
+    overflow: hidden;
+    font-family: "Material Symbols Outlined";
+    font-size: 24px;
+    font-weight: normal;
+    line-height: 1;
+    white-space: nowrap;
+    text-transform: none;
+    letter-spacing: normal;
+    font-feature-settings: "liga";
+  }
 }

@@ -53,7 +53,7 @@ export default function ProfilePage() {
             <p className="break-words text-lg font-bold">{principal.user_id}</p>
             <p className="font-semibold">{t(`roles.${principal.role}`)}</p>
             <p className="text-sm text-muted">
-              {[principal.awc_id, principal.district_id].filter(Boolean).join(" · ")}
+              {[principal.awc_id ?? principal.phc_id ?? principal.sector_id ?? principal.block_id, principal.district_id].filter(Boolean).join(" · ")}
             </p>
             <MockBadge />
           </div>
@@ -94,11 +94,13 @@ export default function ProfilePage() {
             <span className="flex-1">{t("help.title")}</span>
             <Icon name="right" size={20} />
           </Link>
-          <Link to="/outbox" className="flex min-h-[64px] items-center gap-3 px-4 font-semibold">
-            <Icon name="cloud" />
-            <span className="flex-1">{t("outbox.title")}</span>
-            <Icon name="right" size={20} />
-          </Link>
+          {(principal.role === "AWW" || principal.role === "ASHA") && (
+            <Link to="/outbox" className="flex min-h-[64px] items-center gap-3 px-4 font-semibold">
+              <Icon name="cloud" />
+              <span className="flex-1">{t("outbox.title")}</span>
+              <Icon name="right" size={20} />
+            </Link>
+          )}
           {isDemo() && (
             <Link to="/demo" className="flex min-h-[64px] items-center gap-3 px-4 font-semibold">
               <Icon name="play" />

@@ -83,7 +83,7 @@ export function HelpPage() {
   };
 
   return (
-    <Screen nav={principal?.role === "AWW" || principal?.role === "ASHA"}>
+    <Screen nav={principal !== null}>
       <Header title={t("help.title")} backTo={principal ? "/home" : "/"} action={<LanguageSelect />} />
       <Main>
         <div className="grid grid-cols-2 gap-2" role="tablist">

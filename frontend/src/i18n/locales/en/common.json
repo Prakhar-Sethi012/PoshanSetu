@@ -39,7 +39,10 @@
     "daily": "Daily Track",
     "profile": "Profile",
     "visits": "Visits",
-    "ration": "Ration"
+    "ration": "Ration",
+    "centres": "Centres",
+    "stock": "Stock",
+    "cases": "Cases"
   },
   "roles": {
     "worker": "Anganwadi Worker",
@@ -557,5 +560,152 @@
     "reset": "Reset demo",
     "reset_ask": "Reset all demo data?",
     "reset_done": "Demo reset."
+  },
+  "sup": {
+    "weak": "Weak centres"
+  },
+  "inbox": {
+    "title": "Sick children",
+    "today": "See today",
+    "limit": "Urgent today",
+    "other": "Others",
+    "seen": "Seen",
+    "mark_seen": "Mark as seen",
+    "seen_done": "Marked as seen.",
+    "no_consent": "No consent",
+    "batch_on": "Many urgent cases. Seen in groups now."
+  },
+  "officer": {
+    "hidden": "Consent not given. Details are hidden.",
+    "admit": "Admit to hospital",
+    "admit_ask": "Admit this child?",
+    "admitted": "Child admitted.",
+    "discharge": "Send home",
+    "discharge_ask": "Send this child home?",
+    "discharged": "Child sent home.",
+    "cannot_discharge": "This child is not in hospital now.",
+    "visits": "Visits will be on Day 15, 30, 45 and 60.",
+    "admission_kg": "Weight when admitted (kg)",
+    "discharge_kg": "Weight when sent home (kg)",
+    "target_kg": "Target weight (kg)",
+    "if_any": "If any"
+  },
+  "arrival": {
+    "title": "Check arrival",
+    "sub": "Scan the family's referral slip.",
+    "code": "Or type the 8-letter code",
+    "confirm": "Child has come",
+    "done": "Arrival confirmed.",
+    "hours": "Hours to reach"
+  },
+  "quality": {
+    "title": "Measuring quality",
+    "sub": "Score out of 100",
+    "show": "Show",
+    "scale": "Check the scale",
+    "round": "Rounded numbers",
+    "good": "Good",
+    "measured30": "Measured in 30 days",
+    "right": "Correct",
+    "rounded": "Rounded",
+    "copied": "Copied"
+  },
+  "same": {
+    "title": "Same child?",
+    "sub": "One child may be added two times.",
+    "none": "Nothing to check.",
+    "find": "Find again",
+    "find_ask": "Find now? Records that match almost fully will be joined.",
+    "joined": "Joined: {{count}}",
+    "to_check": "To check: {{count}}",
+    "check": "Check the two",
+    "gone": "Already checked.",
+    "alike": "{{percent}}% alike",
+    "keep": "Keep this one",
+    "no_names": "Names are hidden for your role.",
+    "join": "Same child, join",
+    "join_ask": "Join the two? This cannot be undone.",
+    "separate": "Two children",
+    "separate_ask": "Keep as two children?",
+    "done_joined": "Records joined.",
+    "done_separate": "Kept as two children."
+  },
+  "upload": {
+    "title": "Upload list",
+    "sub": "Choose the Poshan Tracker file (CSV or Excel).",
+    "choose": "Choose file",
+    "send": "Upload",
+    "rows": "Total rows",
+    "new": "New",
+    "old": "Already there",
+    "wrong": "With mistakes",
+    "row": "Row {{row}}",
+    "past": "Old uploads",
+    "count": "{{count}} rows"
+  },
+  "packet": {
+    "title": "Packet QR",
+    "centre": "Centre ID",
+    "expiry": "Use before",
+    "number": "Packet number",
+    "make": "Make QR",
+    "another": "Make another"
+  },
+  "report": {
+    "title": "Ration report"
+  },
+  "alerts": {
+    "title": "Alert settings",
+    "quiet": "Quiet mode (14 days)",
+    "quiet_sub": "Doctors get no alerts. Cases go to the supervisor.",
+    "batch": "Group mode (24 hours)",
+    "batch_sub": "Use when too many cases come together.",
+    "on": "On",
+    "off": "Off",
+    "turn_on": "Turn on",
+    "turn_off": "Turn off"
+  },
+  "stock": {
+    "title": "Stock needed",
+    "sub": "For 30 days",
+    "rutf": "RUTF packets",
+    "ifa": "Iron tablets",
+    "milk": "Hospital milk packets (F-75, F-100)",
+    "need": "Needed",
+    "have": "In stock",
+    "days": "Days left",
+    "low": "Low",
+    "enough": "Enough",
+    "none": "Stock not entered."
+  },
+  "district": {
+    "children": "Children",
+    "people": "People",
+    "wasting": "Thin children",
+    "severe": "Very thin children",
+    "small": "Small babies",
+    "measured": "Correct measurements",
+    "well": "Now well"
+  },
+  "records": {
+    "title": "Records & open data",
+    "safe": "Are records safe?",
+    "safe_sub": "Checks that no old record was changed.",
+    "ok": "Safe. Nothing was changed.",
+    "changed": "Warning: a record was changed.",
+    "checked": "Records checked",
+    "at": "Changed at number",
+    "open": "Open data",
+    "open_sub": "No names. Counts below 5 are hidden.",
+    "download": "Download list (CSV)"
+  },
+  "move": {
+    "title": "AWC Migration"
+  },
+  "change": {
+    "title": "Category Changes"
+  },
+  "tenure": {
+    "title": "Tenure & Inactive"
   }
 }

@@ -1,0 +1,220 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { apiClient } from "../../../api/client";
+import type {
+  BlockSupplyForecast,
+  BlockTriageStateResponse,
+  HandoverKpiResponse,
+  PhcInboxResponse,
+  SuppressedSupplyForecastRow,
+} from "../../../api/types";
+import { usePrincipal } from "../../../core/auth/AuthContext";
+import { AskBox, Notice, Row, Tag } from "../../../core/ui/forms";
+import { FieldError, MockBadge, SectionTitle } from "../../../core/ui/layout";
+import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
+import { useDateText } from "../../frontline/ChildPages";
+import { MenuRow, OfficerScreen, Tile } from "../shared";
+
+export function CdpoHome() {
+  const { t } = useTranslation("common");
+  const { user_id } = usePrincipal();
+  const [result, reload] = useLoad(user_id, async () => {
+    const [inbox, kpi] = await Promise.all([
+      apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
+      apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
+    ]);
+    return { inbox, kpi };
+  });
+  return (
+    <OfficerScreen title={t("app_name")}>
+      <LoadView result={result} reload={reload}>
+        {({ inbox, kpi }) => (
+          <>
+            <div className="flex justify-end">
+              <MockBadge />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <Tile value={inbox.express_lane.length} label={t("work.tab_urgent")} tone="danger" />
+              <Tile value={inbox.same_day_overflow.length} label={t("inbox.today")} tone="warn" />
+              <Tile value={kpi.disputed} label={t("ration.DISPUTED")} tone="danger" />
+            </div>
+            <MenuRow to="/inbox" icon="warning" label={t("inbox.title")} badge={inbox.express_lane.length} />
+            <MenuRow to="/quality" icon="scale" label={t("quality.title")} />
+            <MenuRow to="/same-child" icon="people" label={t("same.title")} />
+            <MenuRow to="/ration-report" icon="box" label={t("report.title")} />
+            <MenuRow to="/packet-qr" icon="qr" label={t("packet.title")} />
+            <MenuRow to="/upload" icon="cloud" label={t("upload.title")} />
+            <MenuRow to="/stock" icon="list" label={t("stock.title")} />
+            <MenuRow to="/records" icon="shield" label={t("records.title")} />
+            <AlertControls batchOn={inbox.batch_triage_active} />
+          </>
+        )}
+      </LoadView>
+    </OfficerScreen>
+  );
+}
+
+type Choice = { kind: "quiet" | "batch"; on: boolean };
+
+/** The server does not report quiet mode, so both buttons stay available. */
+function AlertControls({ batchOn }: { batchOn: boolean }) {
+  const { t } = useTranslation("common");
+  const { block_id } = usePrincipal();
+  const dateText = useDateText();
+  const submit = useSubmit();
+  const [asking, setAsking] = useState<Choice | null>(null);
+  const [state, setState] = useState<BlockTriageStateResponse | null>(null);
+  const batch = state?.batch_triage_active ?? batchOn;
+
+  const apply = ({ kind, on }: Choice) =>
+    submit
+      .run(async () => {
+        setState(
+          kind === "quiet"
+            ? await apiClient.post<BlockTriageStateResponse>("/api/v1/cdpo/shadow-mode", {
+                block_id,
+                enabled: on,
+                duration_days: 14,
+              })
+            : await apiClient.post<BlockTriageStateResponse>("/api/v1/cdpo/batch-triage", {
+                block_id,
+                active: on,
+                duration_hours: 24,
+              }),
+        );
+      })
+      .then(() => setAsking(null));
+
+  return (
+    <>
+      <SectionTitle right={<MockBadge />}>{t("alerts.title")}</SectionTitle>
+      <section className="card flex flex-col gap-3 p-4">
+        <p className="font-bold">{t("alerts.quiet")}</p>
+        <p className="text-sm text-muted">{t("alerts.quiet_sub")}</p>
+        {state && (
+          <p>
+            <Tag tone={state.shadow_mode_until ? "warn" : "ok"}>
+              {state.shadow_mode_until
+                ? t("consent.until", { date: dateText(state.shadow_mode_until) })
+                : t("alerts.off")}
+            </Tag>
+          </p>
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className="btn-outline" onClick={() => setAsking({ kind: "quiet", on: true })}>
+            {t("alerts.turn_on")}
+          </button>
+          <button type="button" className="btn-outline" onClick={() => setAsking({ kind: "quiet", on: false })}>
+            {t("alerts.turn_off")}
+          </button>
+        </div>
+      </section>
+      <section className="card flex flex-col gap-3 p-4">
+        <p className="flex items-center justify-between gap-2 font-bold">
+          {t("alerts.batch")}
+          <Tag tone={batch ? "warn" : "grey"}>{t(batch ? "alerts.on" : "alerts.off")}</Tag>
+        </p>
+        <p className="text-sm text-muted">{t("alerts.batch_sub")}</p>
+        <button type="button" className="btn-outline" onClick={() => setAsking({ kind: "batch", on: !batch })}>
+          {t(batch ? "alerts.turn_off" : "alerts.turn_on")}
+        </button>
+      </section>
+      <FieldError id="alerts-error">{submit.error}</FieldError>
+      {asking && (
+        <AskBox
+          text={`${t(asking.kind === "quiet" ? "alerts.quiet" : "alerts.batch")}: ${t(
+            asking.on ? "alerts.turn_on" : "alerts.turn_off",
+          )}?`}
+          yes={t(asking.on ? "alerts.turn_on" : "alerts.turn_off")}
+          busy={submit.busy}
+          onYes={() => void apply(asking)}
+          onNo={() => setAsking(null)}
+        />
+      )}
+    </>
+  );
+}
+
+type Forecast = BlockSupplyForecast | SuppressedSupplyForecastRow;
+
+export function StockPage() {
+  const { t } = useTranslation("common");
+  const { role, user_id } = usePrincipal();
+  // Only the supervisor route gives plain counts; block and district get small numbers hidden.
+  const url =
+    role === "SUPERVISOR" ? "/api/v1/analytics/supply-forecast" : "/api/v1/analytics/supply-forecast/suppressed";
+  const [result, reload] = useLoad(user_id, () => apiClient.get<Forecast[]>(url));
+  return (
+    <OfficerScreen title={t("stock.title")} backTo="/home">
+      <LoadView result={result} reload={reload}>
+        {(rows) => (
+          <>
+            <SectionTitle right={<MockBadge />}>{t("stock.sub")}</SectionTitle>
+            {rows.length === 0 && <p className="card p-4">{t("consent.nothing")}</p>}
+            {rows.map((row) => (
+              <article key={row.block_id} className="card flex flex-col gap-2 p-4">
+                <h2 className="text-lg font-bold">{row.block_name}</h2>
+                <div className="grid grid-cols-3 gap-2">
+                  <Tile value={row.uncomplicated_sam_count} label={t("flag.SAM_UNCOMPLICATED")} tone="warn" />
+                  <Tile value={row.complicated_sam_count} label={t("flag.SAM_COMPLICATED")} tone="danger" />
+                  <Tile value={row.anaemic_pw_count} label={t("flag.PW_ANAEMIA")} tone="warn" />
+                </div>
+                <Item
+                  name={t("stock.rutf")}
+                  need={row.rutf_sachets_30d}
+                  have={row.current_rutf_stock}
+                  days={row.rutf_days_of_stock}
+                  low={row.rutf_stockout_alert}
+                />
+                <Item
+                  name={t("stock.ifa")}
+                  need={row.ifa_tablets_30d}
+                  have={row.current_ifa_stock}
+                  days={row.ifa_days_of_stock}
+                  low={row.ifa_stockout_alert}
+                />
+                <Row label={t("stock.milk")} value={row.f75_f100_packets_30d} />
+              </article>
+            ))}
+          </>
+        )}
+      </LoadView>
+    </OfficerScreen>
+  );
+}
+
+/** The server sends 0 when no stock was ever entered, so 0 must not be shown as "finished". */
+function Item({
+  name,
+  need,
+  have,
+  days,
+  low,
+}: {
+  name: string;
+  need: number;
+  have: number;
+  days: number;
+  low: boolean;
+}) {
+  const { t } = useTranslation("common");
+  return (
+    <div className="border-t border-line pt-2">
+      <p className="flex items-center justify-between gap-2 font-bold">
+        {name}
+        {have > 0 && <Tag tone={low ? "danger" : "ok"}>{t(low ? "stock.low" : "stock.enough")}</Tag>}
+      </p>
+      <Row label={t("stock.need")} value={need} />
+      {have > 0 ? (
+        <>
+          <Row label={t("stock.have")} value={have} />
+          <Row label={t("stock.days")} value={Math.floor(days)} />
+        </>
+      ) : (
+        <Notice tone="grey" icon="warning">
+          {t("stock.none")}
+        </Notice>
+      )}
+    </div>
+  );
+}
