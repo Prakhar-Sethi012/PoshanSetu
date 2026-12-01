@@ -13,7 +13,7 @@ export function CategoryCard({ category, corner }: Props) {
   const { t } = useTranslation("common");
   const { language } = useSettings();
   return (
-    <div className="card relative flex min-h-[172px] flex-col overflow-hidden p-3">
+    <div className="card relative flex min-h-[172px] flex-col p-3">
       <p className={`font-bold leading-tight ${corner ? "pr-10" : ""}`}>{t(`cat.${category.id}`)}</p>
       <span className="mt-2 self-start rounded-full bg-coral px-3 py-0.5 text-sm font-bold text-white">
         {new Intl.NumberFormat(intlLocale(language)).format(category.demoCount)}

@@ -12,6 +12,7 @@ import {
   flagTone,
   type CloseForm,
 } from "./portals/frontline/people";
+import { caseIdFromSlip, dischargeProblem, expiryCode } from "./portals/oversight/shared";
 
 const FORM: CloseForm = { outcome: "", measurementId: "", place: "", date: "", verifier: "", notes: "" };
 const OWNER = { role: "AWW", user_id: "test-aww" };
@@ -69,6 +70,30 @@ describe("work list", () => {
     for (const status of [403, 404, 409, 422, 429, 500, 503]) {
       expect(resources.en.errors).toHaveProperty(errorKey(new ApiError(status, "x", "/")));
     }
+  });
+});
+
+describe("officer rules", () => {
+  it("reads the case from a referral slip only", () => {
+    expect(caseIdFromSlip(" PS:R:CASE-1:PS-2:A1B2C3D4 ")).toBe("CASE-1");
+    expect(caseIdFromSlip("PS:C:PS-2:AWC-1:A1B2C3D4")).toBeNull();
+    expect(caseIdFromSlip("PS:R::PS-2:A1B2C3D4")).toBeNull();
+  });
+
+  it("checks discharge weights like the server", () => {
+    expect(dischargeProblem(null, 7, null)).toBe("admission");
+    expect(dischargeProblem(6.8, 6.5, null)).toBe("discharge");
+    expect(dischargeProblem(6.8, 7.9, 7)).toBe("target");
+    expect(dischargeProblem(6.8, 6.8, null)).toBeNull();
+    expect(dischargeProblem(6.8, 7.9, 8)).toBeNull();
+  });
+
+  it("accepts packets for this month or later", () => {
+    const now = new Date(2026, 10, 29);
+    expect(expiryCode("2026-11", now)).toBe("2611");
+    expect(expiryCode("2027-06", now)).toBe("2706");
+    expect(expiryCode("2026-10", now)).toBeNull();
+    expect(expiryCode("2027-13", now)).toBeNull();
   });
 });
 

@@ -82,7 +82,7 @@ export function SignaturePad({ onChange }: { onChange: (value: string | null) =>
   );
 }
 
-const SAMPLE = { C: "PS:C:PS-GDC-104A2B:AWC-GDC-001:CAFEBABE", B: "PS:B:THR-2611-01:AWC-GDC-001:CAFEBABE" };
+const SAMPLE = { C: "PS:C:PS-GDC-104A2B:AWC-GDC-001:CAFEBABE", B: "PS:B:BTH-GDC-2611-01:THR_ENERGIZED_MIX:2706:DEADBEEF", R: "PS:R:CASE-GDC-001:PS-GDC-104A2B:A1B2C3D4" };
 
 /** Camera scanner with a typed fallback, because many phones block or lack a camera. */
 export function QrInput({
@@ -92,7 +92,7 @@ export function QrInput({
   onChange,
 }: {
   label: string;
-  kind: "C" | "B";
+  kind: "C" | "B" | "R";
   value: string;
   onChange: (value: string) => void;
 }) {

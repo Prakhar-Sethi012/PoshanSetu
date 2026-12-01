@@ -187,7 +187,6 @@ export function PregnantPage() {
 export function NewbornPage() {
   const { t } = useTranslation(["common", "errors"]);
   const principal = usePrincipal();
-  const toast = useToast();
   const submit = useSubmit();
   const today = toDateKey(new Date());
   const [date, setDate] = useState("");
@@ -265,9 +264,9 @@ export function NewbornPage() {
             <Link to="/beneficiaries/add/child" className="btn-outline">
               {t("birth.add")}
             </Link>
-            <button type="button" className="btn-outline" onClick={() => toast(t("ui.coming_soon"))}>
+            <Link to="/move-to-lactating" className="btn-outline">
               {t("ben.move_lactating")}
-            </button>
+            </Link>
           </>
         )}
       </Main>

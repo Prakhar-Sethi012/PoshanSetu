@@ -54,7 +54,7 @@ export function MeasurePage() {
       <Header title={t("measure.title")} backTo={`/child/${path}`} action={<LanguageSelect />} />
       <Main>
         <LoadView result={result} reload={reload}>
-          {(child) => <MeasureForm child={child} path={path} />}
+          {(child) => <MeasureForm key={child.pseudonym_id} child={child} path={path} />}
         </LoadView>
       </Main>
     </Screen>

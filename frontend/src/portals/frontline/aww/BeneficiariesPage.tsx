@@ -6,6 +6,12 @@ import { DemoBadge, Header, LanguageSelect, Main, Screen } from "../../../core/u
 import { CATEGORIES, DEMO_TOTAL, type CategoryId } from "./categories";
 import { CategoryCard } from "./CategoryCard";
 
+const MENU = [
+  { to: "/migration", key: "move.title" },
+  { to: "/category-changes", key: "change.title" },
+  { to: "/service-end", key: "tenure.title" },
+];
+
 export default function BeneficiariesPage() {
   const { t } = useTranslation("common");
   const [menu, setMenu] = useState<CategoryId | null>(null);
@@ -42,16 +48,25 @@ export default function BeneficiariesPage() {
                     <Icon name="dots" />
                   </button>
                   {menu === item.id && (
-                    <div className="absolute inset-x-2 top-12 z-10 rounded-xl border border-line bg-card shadow-lg">
+                    <div className="absolute inset-x-2 top-12 z-[15] rounded-xl border border-line bg-card shadow-lg">
                       <Link
                         to={`/beneficiaries/list/${item.id}`}
                         className="flex min-h-[48px] items-center px-3"
                       >
                         {t("ben.view_list")}
                       </Link>
+                      {MENU.map((row) => (
+                        <Link
+                          key={row.to}
+                          to={row.to}
+                          className="flex min-h-[48px] items-center border-t border-line px-3"
+                        >
+                          {t(row.key)}
+                        </Link>
+                      ))}
                       {item.id === "pregnant" && (
                         <Link
-                          to="/newborn"
+                          to="/move-to-lactating"
                           className="flex min-h-[48px] items-center border-t border-line px-3"
                         >
                           {t("ben.move_lactating")}

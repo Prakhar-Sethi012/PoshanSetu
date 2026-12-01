@@ -11,7 +11,7 @@ import { DemoBadge, Header, Helpline, LanguageSelect, Main, Screen } from "../..
 const CARDS = [
   { to: "/login/worker", art: workerArt, key: "roles.worker" },
   { to: "/login/supervisor", art: supervisorArt, key: "roles.supervisor" },
-  { to: "/for-families", art: beneficiaryArt, key: "roles.beneficiary" },
+  { to: "/family/register", art: beneficiaryArt, key: "roles.beneficiary" },
 ];
 
 export default function LandingPage() {
