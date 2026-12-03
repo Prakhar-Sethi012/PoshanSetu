@@ -74,10 +74,33 @@ def evaluate_longitudinal_trends(
         if acute_drop or consec_drop:
             flags.append(ClinicalFlag.ACUTE_WHZ_DROP)
 
-    # EW-3: Stagnant MAM across >= 3 consecutive monthly weighings without recovery
-    if current_whz is not None and current_whz < -2.0 and len(ordered) >= 2:
-        if all(p.whz is not None and p.whz < -2.0 for p in ordered[-2:]):
-            flags.append(ClinicalFlag.STAGNANT_MAM)
+    # EW-3: Stagnant MAM across >= 3 consecutive monthly weighings OR weight gain < 5 g/kg/day over >= 28 days
+    stagnant_consecutive = (
+        current_whz is not None
+        and current_whz < -2.0
+        and len(ordered) >= 2
+        and all(p.whz is not None and p.whz < -2.0 for p in ordered[-2:])
+    )
+    is_mam_now = (current_whz is not None and -3.0 <= current_whz < -2.0) or (
+        current_muac_cm is not None and 11.5 <= current_muac_cm < 12.5
+    )
+    slow_mam_gain = False
+    if is_mam_now:
+        prior_28d = [
+            p
+            for p in ordered
+            if (current_date - p.measurement_date).days >= 28 and p.weight_kg > 0
+        ]
+        if prior_28d:
+            ref_point = prior_28d[-1]
+            days_elapsed = (current_date - ref_point.measurement_date).days
+            gain_g_per_kg_day = ((current_weight_kg - ref_point.weight_kg) * 1000.0) / (
+                ref_point.weight_kg * days_elapsed
+            )
+            if gain_g_per_kg_day < 5.0:
+                slow_mam_gain = True
+    if stagnant_consecutive or slow_mam_gain:
+        flags.append(ClinicalFlag.STAGNANT_MAM)
 
     # Post-Discharge Relapse loop (Days 15, 30, 45, 60)
     if post_discharge is not None:

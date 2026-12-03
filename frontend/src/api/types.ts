@@ -135,11 +135,23 @@ export interface MlRiskBadge {
   scored_at: string;
 }
 
+export interface ProtocolActionItem {
+  feature_key: string;
+  risk_driver: string;
+  action_code: string;
+  protocol_action: string;
+  responsible_role: string;
+  sla_window: string;
+  protocol_reference: string;
+  advisory_only: true;
+}
+
 export interface MlRankResult {
   pseudonym_id: string;
   priority_rank_score: number | null;
   referral_dropout_prob: number | null;
   shap_reasons: string[];
+  recommended_protocol_actions: ProtocolActionItem[];
   model_version: string;
   mode: "shadow_only" | "active" | "off" | string;
 }
@@ -593,6 +605,24 @@ export interface DispatchSafeResponse {
   pseudonym_id: string;
   rendered_body: string;
   delivery_status: string;
+  template_code?: string;
+  language?: LocaleCode;
+  urgency?: UrgencyTier;
+  dispatched_at?: string;
+}
+
+export interface NotificationWebhookRequest {
+  notif_id: string;
+  event: "SENT" | "DELIVERED" | "FAILED" | "CLICKED";
+  event_timestamp?: string | null;
+}
+
+export interface NotificationWebhookResponse {
+  notif_id: string;
+  delivery_status: "SENT" | "DELIVERED" | "FAILED" | "CLICKED";
+  sent_at: string | null;
+  delivered_at: string | null;
+  clicked_at: string | null;
 }
 
 export interface WhoLmsBundleResponse {
@@ -885,19 +915,110 @@ export interface BlockSupplyForecast {
   ifa_days_of_stock: number;
   rutf_stockout_alert: boolean;
   ifa_stockout_alert: boolean;
+  weekly_thr_packets: number;
+  weekly_ifa_doses: number;
+  weekly_ors_zinc_kits: number;
+  nrc_bed_utilization_pct: number;
 }
 
 export interface SuppressedSupplyForecastRow
   extends Omit<
     BlockSupplyForecast,
-    "uncomplicated_sam_count" | "complicated_sam_count" | "anaemic_pw_count"
+    | "uncomplicated_sam_count"
+    | "complicated_sam_count"
+    | "anaemic_pw_count"
+    | "rutf_sachets_30d"
+    | "f75_f100_packets_30d"
+    | "ifa_tablets_30d"
+    | "current_rutf_stock"
+    | "current_ifa_stock"
+    | "rutf_days_of_stock"
+    | "ifa_days_of_stock"
+    | "weekly_thr_packets"
+    | "weekly_ifa_doses"
+    | "weekly_ors_zinc_kits"
+    | "nrc_bed_utilization_pct"
   > {
   uncomplicated_sam_count: SuppressedCount;
   complicated_sam_count: SuppressedCount;
   anaemic_pw_count: SuppressedCount;
+  rutf_sachets_30d: SuppressedCount;
+  f75_f100_packets_30d: SuppressedCount;
+  ifa_tablets_30d: SuppressedCount;
+  current_rutf_stock: SuppressedCount;
+  current_ifa_stock: SuppressedCount;
+  rutf_days_of_stock: SuppressedCount;
+  ifa_days_of_stock: SuppressedCount;
+  weekly_thr_packets: SuppressedCount;
+  weekly_ifa_doses: SuppressedCount;
+  weekly_ors_zinc_kits: SuppressedCount;
+  nrc_bed_utilization_pct: SuppressedCount;
 }
 
 export type SupplyForecastRow = SuppressedSupplyForecastRow;
+
+export interface MlEvaluationMetricsResponse {
+  model_version: string;
+  mode: "off" | "shadow_only" | "active";
+  feature_count: number;
+  training_rows: number | null;
+  training_seconds: number | null;
+  trained_at: string | null;
+  metrics: Record<string, number>;
+}
+
+export interface MlToggleModeRequest {
+  mode: "off" | "shadow_only" | "active";
+}
+
+export interface MlToggleModeResponse {
+  model_version: string;
+  previous_mode: "off" | "shadow_only" | "active";
+  mode: "off" | "shadow_only" | "active";
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface NfhsBenchmarksResponse {
+  district_id: string;
+  computed_at: string;
+  total_children: number;
+  sam_count: number;
+  mam_count: number;
+  live_wasting_pct: number;
+  live_severe_wasting_pct: number;
+  nfhs5_gadchiroli_wasting_pct: number;
+  nfhs5_gadchiroli_severe_wasting_pct: number;
+  nfhs5_maharashtra_wasting_pct: number;
+  nfhs5_maharashtra_severe_wasting_pct: number;
+  nfhs5_india_wasting_pct: number;
+  nfhs5_india_severe_wasting_pct: number;
+  wasting_delta_vs_gadchiroli_pp: number;
+  severe_wasting_delta_vs_gadchiroli_pp: number;
+}
+
+export interface RandomAuditSampleItem {
+  pseudonym_id: string;
+  awc_id: string;
+  village_lgd_code: string;
+  sector_id: string;
+  block_id: string;
+  measurement_id: string;
+  measurement_date: string;
+  whz: number | null;
+  waz: number | null;
+  haz: number | null;
+  care_level: string;
+  quality_status: QualityStatus;
+}
+
+export interface RandomAuditSampleResponse {
+  computed_at: string;
+  requested_sample_size: number;
+  sample_size: number;
+  criteria: string;
+  items: RandomAuditSampleItem[];
+}
 
 export interface NdgfpMetadata {
   policy_framework: string;
@@ -1004,4 +1125,54 @@ export interface MockSmsOutboxResponse {
   module: string;
   status: string;
   messages: MockSmsOutboxMessage[];
+}
+
+export type RchEventType =
+  | "RCH_ANC_SEVERE_ANAEMIA"
+  | "RCH_ANC_HIGH_RISK"
+  | "RCH_DELIVERY_LBW"
+  | "RCH_DELIVERY_PRETERM";
+
+export interface RchSharedEvent {
+  pseudonym_id: string;
+  awc_id: string;
+  event_type: RchEventType;
+  event_date: string;
+  hb_g_dl?: number | null;
+  birth_weight_kg?: number | null;
+  gestational_weeks?: number | null;
+  prior_missed_followups?: number;
+  is_migrant_flag?: number;
+  distance_to_phc_km?: number;
+}
+
+export interface AwcVisitRecord {
+  pseudonym_id: string;
+  awc_id: string;
+  visit_date: string;
+  visit_type: string;
+}
+
+export interface CrossPortalDropoffAlert {
+  pseudonym_id: string;
+  awc_id: string;
+  gap_type: "UNLINKED_HIGH_RISK_PREGNANCY" | "UNLINKED_LBW_PRETERM_NEWBORN";
+  rch_event_type: string;
+  rch_event_date: string;
+  days_since_rch_event: number;
+  days_overdue_beyond_14d: number;
+  convergence_urgency_score: number;
+  referral_dropout_prob: number;
+  shap_reasons: string[];
+  assigned_frontline_workflow: string;
+  sla_window: string;
+  advisory_only: true;
+}
+
+export interface CrossPortalConvergenceResponse {
+  reference_date: string;
+  total_rch_high_risk_events: number;
+  silent_dropoff_count: number;
+  sla_14d_breach_rate_pct: number;
+  alerts: CrossPortalDropoffAlert[];
 }

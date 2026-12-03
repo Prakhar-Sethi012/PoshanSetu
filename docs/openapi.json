@@ -5570,18 +5570,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true,
-                "title": "Bundle Json"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -5599,6 +5587,33 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            },
+            "text/csv": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
                 }
               }
             }
@@ -5765,6 +5780,96 @@
                     "$ref": "#/components/schemas/IngestionReceiptDTO"
                   },
                   "title": "Response List Ingestion Batches Api V1 Ingest Batches Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ingest/batches/{batch_id}/receipt": {
+      "get": {
+        "tags": [
+          "ingestion"
+        ],
+        "summary": "Get Ingestion Batch Receipt",
+        "operationId": "get_ingestion_batch_receipt_api_v1_ingest_batches__batch_id__receipt_get",
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-dev-role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          },
+          {
+            "name": "x-dev-scope-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Scope-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionReceiptDTO"
                 }
               }
             }
@@ -7283,6 +7388,184 @@
         }
       }
     },
+    "/api/v1/ml/evaluation-metrics": {
+      "get": {
+        "tags": [
+          "ml"
+        ],
+        "summary": "Evaluation Metrics",
+        "description": "Return Tier 2 LightGBM evaluation metrics vs Tier-1 baseline without exposing artifact paths.",
+        "operationId": "evaluation_metrics_api_v1_ml_evaluation_metrics_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-dev-role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          },
+          {
+            "name": "x-dev-scope-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Scope-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Evaluation Metrics Api V1 Ml Evaluation Metrics Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ml/toggle-mode": {
+      "post": {
+        "tags": [
+          "ml"
+        ],
+        "summary": "Toggle Ml Mode",
+        "description": "Switch Tier 2 ML scoring mode (off / shadow_only / active) with audit logging.",
+        "operationId": "toggle_ml_mode_api_v1_ml_toggle_mode_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-dev-role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          },
+          {
+            "name": "x-dev-scope-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Scope-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MlToggleModeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Toggle Ml Mode Api V1 Ml Toggle Mode Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/voice/status": {
       "get": {
         "tags": [
@@ -7813,6 +8096,100 @@
         }
       }
     },
+    "/api/v1/webhooks/notifications": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Notification Delivery Webhook",
+        "description": "Update delivery status timestamps on clinical_core.notification_logs from gateway receipts.",
+        "operationId": "notification_delivery_webhook_api_v1_webhooks_notifications_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-dev-role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          },
+          {
+            "name": "x-dev-scope-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Scope-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationWebhookPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Notification Delivery Webhook Api V1 Webhooks Notifications Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/analytics/status": {
       "get": {
         "tags": [
@@ -8150,6 +8527,201 @@
         }
       }
     },
+    "/api/v1/analytics/nfhs-benchmarks": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Nfhs Benchmarks",
+        "operationId": "nfhs_benchmarks_api_v1_analytics_nfhs_benchmarks_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-dev-role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          },
+          {
+            "name": "x-dev-scope-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Scope-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Nfhs Benchmarks Api V1 Analytics Nfhs Benchmarks Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/random-audit-sample": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Random Audit Sample",
+        "operationId": "random_audit_sample_api_v1_analytics_random_audit_sample_get",
+        "parameters": [
+          {
+            "name": "sample_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 10,
+              "title": "Sample Size"
+            }
+          },
+          {
+            "name": "block_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Block Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-dev-role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          },
+          {
+            "name": "x-dev-scope-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Scope-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Random Audit Sample Api V1 Analytics Random Audit Sample Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/demo/status": {
       "get": {
         "tags": [
@@ -8295,6 +8867,195 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response Mock Sms Outbox List Api V1 Demo Mock Sms Outbox Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/cross-portal-dropoffs": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Cross Portal Dropoffs",
+        "operationId": "cross_portal_dropoffs_api_v1_analytics_cross_portal_dropoffs_get",
+        "parameters": [
+          {
+            "name": "awc_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Awc Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-dev-role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          },
+          {
+            "name": "x-dev-scope-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Scope-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrossPortalConvergenceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/cross-portal-dropoffs/reconcile": {
+      "post": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Reconcile Cross Portal Dropoffs",
+        "operationId": "reconcile_cross_portal_dropoffs_api_v1_analytics_cross_portal_dropoffs_reconcile_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-dev-role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          },
+          {
+            "name": "x-dev-scope-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Scope-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrossPortalReconcileRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrossPortalConvergenceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -8868,6 +9629,26 @@
           "ifa_stockout_alert": {
             "type": "boolean",
             "title": "Ifa Stockout Alert"
+          },
+          "weekly_thr_packets": {
+            "type": "integer",
+            "title": "Weekly Thr Packets",
+            "default": 0
+          },
+          "weekly_ifa_doses": {
+            "type": "integer",
+            "title": "Weekly Ifa Doses",
+            "default": 0
+          },
+          "weekly_ors_zinc_kits": {
+            "type": "integer",
+            "title": "Weekly Ors Zinc Kits",
+            "default": 0
+          },
+          "nrc_bed_utilization_pct": {
+            "type": "number",
+            "title": "Nrc Bed Utilization Pct",
+            "default": 0.0
           }
         },
         "type": "object",
@@ -13004,6 +13785,13 @@
             "type": "array",
             "title": "Shap Reasons"
           },
+          "recommended_protocol_actions": {
+            "items": {
+              "$ref": "#/components/schemas/ProtocolActionItem"
+            },
+            "type": "array",
+            "title": "Recommended Protocol Actions"
+          },
           "model_version": {
             "type": "string",
             "title": "Model Version",
@@ -13020,6 +13808,25 @@
           "pseudonym_id"
         ],
         "title": "MlRankResult"
+      },
+      "MlToggleModeRequest": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "shadow_only",
+              "active"
+            ],
+            "title": "Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "MlToggleModeRequest"
       },
       "MotherChildLinkResultItem": {
         "properties": {
@@ -13138,6 +13945,45 @@
           "birth_weight_kg"
         ],
         "title": "NewbornBirthInput"
+      },
+      "NotificationWebhookPayload": {
+        "properties": {
+          "notif_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 3,
+            "title": "Notif Id"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "SENT",
+              "DELIVERED",
+              "FAILED",
+              "CLICKED"
+            ],
+            "title": "Event"
+          },
+          "event_timestamp": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "notif_id",
+          "event"
+        ],
+        "title": "NotificationWebhookPayload"
       },
       "OfflineVerifierPayload": {
         "properties": {
@@ -14124,6 +14970,57 @@
         ],
         "title": "PriorMeasurement"
       },
+      "ProtocolActionItem": {
+        "properties": {
+          "feature_key": {
+            "type": "string",
+            "title": "Feature Key"
+          },
+          "risk_driver": {
+            "type": "string",
+            "title": "Risk Driver"
+          },
+          "action_code": {
+            "type": "string",
+            "title": "Action Code"
+          },
+          "protocol_action": {
+            "type": "string",
+            "title": "Protocol Action"
+          },
+          "responsible_role": {
+            "type": "string",
+            "title": "Responsible Role"
+          },
+          "sla_window": {
+            "type": "string",
+            "title": "Sla Window"
+          },
+          "protocol_reference": {
+            "type": "string",
+            "title": "Protocol Reference"
+          },
+          "advisory_only": {
+            "type": "boolean",
+            "const": true,
+            "title": "Advisory Only",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "feature_key",
+          "risk_driver",
+          "action_code",
+          "protocol_action",
+          "responsible_role",
+          "sla_window",
+          "protocol_reference"
+        ],
+        "title": "ProtocolActionItem",
+        "description": "Advisory-only MoHFW / Mission Poshan 2.0 action mapped from a positive TreeSHAP driver."
+      },
       "QrBatchSignRequest": {
         "properties": {
           "batch_id": {
@@ -14690,6 +15587,21 @@
             ],
             "title": "Measurement Date"
           },
+          "poshan_sync_timestamp": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poshan Sync Timestamp"
+          },
           "weight_kg": {
             "anyOf": [
               {
@@ -14755,6 +15667,20 @@
               }
             ],
             "title": "Oedema Grade"
+          },
+          "school_going_flag": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "School Going Flag"
           },
           "client_event_id": {
             "anyOf": [
@@ -15718,6 +16644,276 @@
         ],
         "title": "WhoZScoreResult",
         "description": "Output of the pure-Python WHO 2006 LMS anthropometric Z-score calculation."
+      },
+      "AwcVisitRecord": {
+        "properties": {
+          "pseudonym_id": {
+            "type": "string",
+            "title": "Pseudonym Id"
+          },
+          "awc_id": {
+            "type": "string",
+            "title": "Awc Id"
+          },
+          "visit_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Visit Date"
+          },
+          "visit_type": {
+            "type": "string",
+            "title": "Visit Type"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pseudonym_id",
+          "awc_id",
+          "visit_date",
+          "visit_type"
+        ],
+        "title": "AwcVisitRecord"
+      },
+      "CrossPortalConvergenceResponse": {
+        "properties": {
+          "reference_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Reference Date"
+          },
+          "total_rch_high_risk_events": {
+            "type": "integer",
+            "title": "Total Rch High Risk Events"
+          },
+          "silent_dropoff_count": {
+            "type": "integer",
+            "title": "Silent Dropoff Count"
+          },
+          "sla_14d_breach_rate_pct": {
+            "type": "number",
+            "title": "Sla 14D Breach Rate Pct"
+          },
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/CrossPortalDropoffAlert"
+            },
+            "type": "array",
+            "title": "Alerts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reference_date",
+          "total_rch_high_risk_events",
+          "silent_dropoff_count",
+          "sla_14d_breach_rate_pct"
+        ],
+        "title": "CrossPortalConvergenceResponse"
+      },
+      "CrossPortalDropoffAlert": {
+        "properties": {
+          "pseudonym_id": {
+            "type": "string",
+            "title": "Pseudonym Id"
+          },
+          "awc_id": {
+            "type": "string",
+            "title": "Awc Id"
+          },
+          "gap_type": {
+            "type": "string",
+            "enum": [
+              "UNLINKED_HIGH_RISK_PREGNANCY",
+              "UNLINKED_LBW_PRETERM_NEWBORN"
+            ],
+            "title": "Gap Type"
+          },
+          "rch_event_type": {
+            "type": "string",
+            "title": "Rch Event Type"
+          },
+          "rch_event_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Rch Event Date"
+          },
+          "days_since_rch_event": {
+            "type": "integer",
+            "title": "Days Since Rch Event"
+          },
+          "days_overdue_beyond_14d": {
+            "type": "integer",
+            "title": "Days Overdue Beyond 14D"
+          },
+          "convergence_urgency_score": {
+            "type": "number",
+            "title": "Convergence Urgency Score"
+          },
+          "referral_dropout_prob": {
+            "type": "number",
+            "title": "Referral Dropout Prob"
+          },
+          "shap_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Shap Reasons"
+          },
+          "assigned_frontline_workflow": {
+            "type": "string",
+            "title": "Assigned Frontline Workflow"
+          },
+          "sla_window": {
+            "type": "string",
+            "title": "Sla Window"
+          },
+          "advisory_only": {
+            "type": "boolean",
+            "const": true,
+            "title": "Advisory Only",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pseudonym_id",
+          "awc_id",
+          "gap_type",
+          "rch_event_type",
+          "rch_event_date",
+          "days_since_rch_event",
+          "days_overdue_beyond_14d",
+          "convergence_urgency_score",
+          "referral_dropout_prob",
+          "assigned_frontline_workflow",
+          "sla_window"
+        ],
+        "title": "CrossPortalDropoffAlert"
+      },
+      "CrossPortalReconcileRequest": {
+        "properties": {
+          "rch_events": {
+            "items": {
+              "$ref": "#/components/schemas/RchSharedEvent"
+            },
+            "type": "array",
+            "title": "Rch Events"
+          },
+          "awc_visits": {
+            "items": {
+              "$ref": "#/components/schemas/AwcVisitRecord"
+            },
+            "type": "array",
+            "title": "Awc Visits"
+          },
+          "reference_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Date"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "rch_events",
+          "awc_visits"
+        ],
+        "title": "CrossPortalReconcileRequest"
+      },
+      "RchSharedEvent": {
+        "properties": {
+          "pseudonym_id": {
+            "type": "string",
+            "title": "Pseudonym Id"
+          },
+          "awc_id": {
+            "type": "string",
+            "title": "Awc Id"
+          },
+          "event_type": {
+            "type": "string",
+            "enum": [
+              "RCH_ANC_SEVERE_ANAEMIA",
+              "RCH_ANC_HIGH_RISK",
+              "RCH_DELIVERY_LBW",
+              "RCH_DELIVERY_PRETERM"
+            ],
+            "title": "Event Type"
+          },
+          "event_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Event Date"
+          },
+          "hb_g_dl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hb G Dl"
+          },
+          "birth_weight_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birth Weight Kg"
+          },
+          "gestational_weeks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gestational Weeks"
+          },
+          "prior_missed_followups": {
+            "type": "integer",
+            "title": "Prior Missed Followups",
+            "default": 0
+          },
+          "is_migrant_flag": {
+            "type": "integer",
+            "title": "Is Migrant Flag",
+            "default": 0
+          },
+          "distance_to_phc_km": {
+            "type": "number",
+            "title": "Distance To Phc Km",
+            "default": 5.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pseudonym_id",
+          "awc_id",
+          "event_type",
+          "event_date"
+        ],
+        "title": "RchSharedEvent"
       }
     }
   }

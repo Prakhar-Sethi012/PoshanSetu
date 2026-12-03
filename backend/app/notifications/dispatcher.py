@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections import deque
+from collections import defaultdict, deque
+from datetime import datetime, time, timezone
 import json
 import logging
 from typing import Any, Literal
@@ -27,6 +28,7 @@ logger = logging.getLogger("poshan_setu.notifications")
 
 _DISPATCH_LOG: list[dict[str, Any]] = []
 _DEMO_OUTBOX: deque[dict[str, Any]] = deque(maxlen=200)
+_LOCAL_ROUTINE_DAILY_COUNTS: dict[str, int] = defaultdict(int)
 _MOCK_SMS_OUTBOX_KEY = "demo:mock_sms_outbox"
 _MOCK_SMS_TTL_SECONDS = 300
 
@@ -74,8 +76,61 @@ def _render_dto_body(dto: NotificationRequestDTO) -> str:
     ).strip()
 
 
+async def _check_and_record_routine_cap(
+    db: AsyncSession | None,
+    *,
+    subject_key: str,
+    now_utc: datetime,
+    daily_cap: int,
+) -> bool:
+    """Return True if this ROUTINE notification exceeds today's fatigue cap."""
+    day_str = now_utc.date().isoformat()
+    redis_key = f"notify:routine_cap:{day_str}:{subject_key}"
+    try:
+        client = get_async_redis_client()
+        new_count = int(await client.incr(redis_key))
+        await client.expire(redis_key, 86400)
+        return new_count > daily_cap
+    except Exception:
+        pass
+
+    if db is not None:
+        day_start = datetime.combine(now_utc.date(), time.min, tzinfo=timezone.utc)
+        day_end = datetime.combine(now_utc.date(), time.max, tzinfo=timezone.utc)
+        existing_sent = int(
+            (
+                await db.scalar(
+                    text(
+                        """
+                        SELECT COUNT(*)
+                        FROM clinical_core.notification_logs
+                        WHERE created_at >= :day_start
+                          AND created_at <= :day_end
+                          AND urgency = 'ROUTINE'
+                          AND delivery_status <> 'DIGEST_QUEUED'
+                          AND COALESCE(recipient_user_id, beneficiary_pseudonym_id, 'default') = :subject_key
+                        """
+                    ),
+                    {
+                        "day_start": day_start,
+                        "day_end": day_end,
+                        "subject_key": subject_key,
+                    },
+                )
+            )
+            or 0
+        )
+        return (existing_sent + 1) > daily_cap
+
+    _LOCAL_ROUTINE_DAILY_COUNTS[redis_key] += 1
+    return _LOCAL_ROUTINE_DAILY_COUNTS[redis_key] > daily_cap
+
+
 class LiveNotificationDispatcher:
     """Dev B live notification dispatcher implementing NotificationDispatcherProtocol."""
+
+    def __init__(self) -> None:
+        self.last_status_by_id: dict[str, str] = {}
 
     async def dispatch(self, db: AsyncSession | None, dto: NotificationRequestDTO) -> str:
         assert_no_pii_in_template_vars(dto.template_vars)
@@ -90,7 +145,25 @@ class LiveNotificationDispatcher:
         settings = get_settings()
         demo_mode = settings.env == "demo"
         mock_sms = settings.mock_sms
-        delivery_status = "MOCK_SENT" if (demo_mode and mock_sms) else "DISPATCHED"
+
+        digest_queued = False
+        if dto.urgency == UrgencyTier.ROUTINE:
+            subject_key = dto.recipient_user_id or dto.beneficiary_pseudonym_id or "default"
+            digest_queued = await _check_and_record_routine_cap(
+                db,
+                subject_key=subject_key,
+                now_utc=now_utc,
+                daily_cap=settings.routine_daily_cap,
+            )
+
+        if digest_queued:
+            delivery_status = "DIGEST_QUEUED"
+            sent_at = None
+        else:
+            delivery_status = "MOCK_SENT" if (demo_mode and mock_sms) else "DISPATCHED"
+            sent_at = now_utc
+
+        self.last_status_by_id[notif_id] = delivery_status
 
         if db is not None:
             await db.execute(
@@ -118,11 +191,11 @@ class LiveNotificationDispatcher:
                     "rendered_body": masked_body,
                     "delivery_status": delivery_status,
                     "created_at": now_utc,
-                    "sent_at": now_utc,
+                    "sent_at": sent_at,
                 },
             )
 
-        if demo_mode and mock_sms:
+        if demo_mode and mock_sms and not digest_queued:
             preview = {
                 "notif_id": notif_id,
                 "recipient_user_id": dto.recipient_user_id,
@@ -188,6 +261,9 @@ async def render_and_dispatch_notification(
 
     active_dispatcher = dispatcher or LiveNotificationDispatcher()
     notif_id = await active_dispatcher.dispatch(db, req_dto)
+    delivery_status = getattr(active_dispatcher, "last_status_by_id", {}).get(
+        notif_id, "DISPATCHED"
+    )
 
     record = {
         "notif_id": notif_id,
@@ -196,6 +272,7 @@ async def render_and_dispatch_notification(
         "language": payload.language,
         "urgency": payload.urgency.value,
         "rendered_body": rendered_body,
+        "delivery_status": delivery_status,
         "dispatched_at": get_now().isoformat(),
     }
     _DISPATCH_LOG.append(record)

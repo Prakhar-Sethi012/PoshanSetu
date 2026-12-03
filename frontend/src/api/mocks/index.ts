@@ -12,6 +12,7 @@ import type {
   CaseWorklistItem,
   ConsentGrantsPayload,
   ConsentHistoryResponse,
+  CrossPortalConvergenceResponse,
   DemoResetResponse,
   DemoSwitchRoleResponse,
   DemoTimeWarpResponse,
@@ -596,6 +597,41 @@ export const MOCK_ML_RANK: MlRankResult = {
     "Long distance to PHC (14.2 km)",
     "2 consecutive faltering months",
   ],
+  recommended_protocol_actions: [
+    {
+      feature_key: "whz",
+      risk_driver: "Low weight-for-height SD indicating acute wasting risk",
+      action_code: "CMAM_MUAC_APPETITE_ASSESS",
+      protocol_action:
+        "Conduct MUAC verification, appetite check, and EDNP/CMAM counselling per Poshan 2.0 SAM/MAM protocol",
+      responsible_role: "AWW / ANM",
+      sla_window: "Within 24h",
+      protocol_reference: "MoHFW / Mission Poshan 2.0",
+      advisory_only: true,
+    },
+    {
+      feature_key: "distance_to_phc_km",
+      risk_driver: "High distance to facility or seasonal migration",
+      action_code: "OFFLINE_QR_PASSPORT_ESCORT",
+      protocol_action:
+        "Issue offline QR continuity passport and arrange ASHA facility escort if danger signs appear",
+      responsible_role: "ASHA / Supervisor",
+      sla_window: "Priority / 48h",
+      protocol_reference: "MoHFW / Mission Poshan 2.0",
+      advisory_only: true,
+    },
+    {
+      feature_key: "consecutive_faltering_months",
+      risk_driver: "Acute weight-for-height drop or growth faltering",
+      action_code: "AWW_BIWEEKLY_TRACKING_THR",
+      protocol_action:
+        "Initiate bi-weekly weight/length tracking, feeding counselling, and THR compliance verification",
+      responsible_role: "AWW",
+      sla_window: "Bi-weekly",
+      protocol_reference: "MoHFW / Mission Poshan 2.0",
+      advisory_only: true,
+    },
+  ],
   model_version: "lgbm-gadchiroli-v1",
   mode: "shadow_only",
 };
@@ -905,7 +941,7 @@ export const MOCK_AUDIT_VERIFY: AuditVerifyResult = {
 export const MOCK_DISTRICT_SUMMARY: DistrictSummaryKPI = {
   computed_at: "2026-11-28T11:00:00Z",
   district_id: "GDC",
-  total_children: 9000,
+  total_children: 6000,
   total_measurements: 22100,
   valid_measurements: 20850,
   biv_flagged_count: 320,
@@ -929,7 +965,7 @@ export const MOCK_SUPPLY_FORECAST: SuppressedSupplyForecastRow[] = [
     complicated_sam_count: "<5",
     anaemic_pw_count: 6,
     rutf_sachets_30d: 1050,
-    f75_f100_packets_30d: 120,
+    f75_f100_packets_30d: "<5",
     ifa_tablets_30d: 210,
     current_rutf_stock: 350,
     current_ifa_stock: 77,
@@ -937,6 +973,10 @@ export const MOCK_SUPPLY_FORECAST: SuppressedSupplyForecastRow[] = [
     ifa_days_of_stock: 11.0,
     rutf_stockout_alert: true,
     ifa_stockout_alert: true,
+    weekly_thr_packets: 98,
+    weekly_ifa_doses: 49,
+    weekly_ors_zinc_kits: "<5",
+    nrc_bed_utilization_pct: "<5",
   },
   {
     block_id: "GDC-BLK-02",
@@ -2227,6 +2267,9 @@ export function getMockFixture<T>(
   if (m === "GET" && normalized === "/api/v1/ingest/batches") {
     return MOCK_INGESTION_BATCHES as T;
   }
+  if (m === "GET" && /^\/api\/v1\/ingest\/batches\/[^/]+\/receipt$/.test(normalized)) {
+    return MOCK_INGESTION_BATCHES[0] as T;
+  }
   if (m === "GET" && normalized === "/api/v1/measurements") {
     return MOCK_MEASUREMENT_LIST as T;
   }
@@ -2272,6 +2315,26 @@ export function getMockFixture<T>(
   if (m === "GET" && normalized === "/api/v1/ml/model-info") {
     return MOCK_ML_MODEL_INFO as T;
   }
+  if (m === "GET" && normalized === "/api/v1/ml/evaluation-metrics") {
+    return {
+      model_version: MOCK_ML_MODEL_INFO.model_version,
+      mode: MOCK_ML_MODEL_INFO.mode,
+      feature_count: MOCK_ML_MODEL_INFO.feature_names.length,
+      training_rows: MOCK_ML_MODEL_INFO.training_rows,
+      training_seconds: MOCK_ML_MODEL_INFO.training_seconds,
+      trained_at: "2026-11-28T11:00:00Z",
+      metrics: { deterioration_f1: 0.9311, deterioration_pr_auc: 0.9848 },
+    } as T;
+  }
+  if (m === "POST" && normalized === "/api/v1/ml/toggle-mode") {
+    return {
+      model_version: MOCK_ML_MODEL_INFO.model_version,
+      previous_mode: MOCK_ML_MODEL_INFO.mode,
+      mode: "active",
+      updated_by: effectiveRole,
+      updated_at: "2026-11-28T11:00:00Z",
+    } as T;
+  }
 
   // Voice & Webhooks
   if (m === "GET" && normalized === "/api/v1/voice/supported-languages") {
@@ -2295,6 +2358,15 @@ export function getMockFixture<T>(
   if (m === "POST" && normalized === "/api/v1/webhooks/dispatch-safe") {
     return MOCK_DISPATCH_SAFE as T;
   }
+  if (m === "POST" && normalized === "/api/v1/webhooks/notifications") {
+    return {
+      notif_id: "stub-notif-001",
+      delivery_status: "DELIVERED",
+      sent_at: "2026-11-28T11:00:00Z",
+      delivered_at: "2026-11-28T11:01:00Z",
+      clicked_at: null,
+    } as T;
+  }
 
   // Analytics
   if (m === "GET" && normalized === "/api/v1/analytics/district-summary") {
@@ -2306,6 +2378,103 @@ export function getMockFixture<T>(
       normalized === "/api/v1/analytics/supply-forecast/suppressed")
   ) {
     return MOCK_SUPPLY_FORECAST as T;
+  }
+  if (m === "GET" && normalized === "/api/v1/analytics/nfhs-benchmarks") {
+    return {
+      district_id: "GDC",
+      computed_at: "2026-11-28T11:00:00Z",
+      total_children: 6000,
+      sam_count: 720,
+      mam_count: 1950,
+      live_wasting_pct: 29.8,
+      live_severe_wasting_pct: 16.4,
+      nfhs5_gadchiroli_wasting_pct: 30.0,
+      nfhs5_gadchiroli_severe_wasting_pct: 16.5,
+      nfhs5_maharashtra_wasting_pct: 25.6,
+      nfhs5_maharashtra_severe_wasting_pct: 10.9,
+      nfhs5_india_wasting_pct: 19.3,
+      nfhs5_india_severe_wasting_pct: 7.7,
+      wasting_delta_vs_gadchiroli_pp: -0.2,
+      severe_wasting_delta_vs_gadchiroli_pp: -0.1,
+    } as T;
+  }
+  if (m === "GET" && normalized === "/api/v1/analytics/random-audit-sample") {
+    return {
+      computed_at: "2026-11-28T11:00:00Z",
+      requested_sample_size: 10,
+      sample_size: 1,
+      criteria: "NORMAL_VALID_UNFLAGGED",
+      items: [
+        {
+          pseudonym_id: "PS-GDC-AUDIT01",
+          awc_id: "AWC-GDC-001",
+          village_lgd_code: "538401",
+          sector_id: "GDC-SEC-01",
+          block_id: "GDC-BLK-01",
+          measurement_id: "MEAS-AUDIT-01",
+          measurement_date: "2026-11-25",
+          whz: -0.35,
+          waz: -0.4,
+          haz: -0.5,
+          care_level: "ROUTINE_AWC",
+          quality_status: "VALID",
+        },
+      ],
+    } as T;
+  }
+  if (
+    (m === "GET" && normalized === "/api/v1/analytics/cross-portal-dropoffs") ||
+    (m === "POST" && normalized === "/api/v1/analytics/cross-portal-dropoffs/reconcile")
+  ) {
+    const mockConvergence: CrossPortalConvergenceResponse = {
+      reference_date: "2026-12-03",
+      total_rch_high_risk_events: 12,
+      silent_dropoff_count: 2,
+      sla_14d_breach_rate_pct: 16.67,
+      alerts: [
+        {
+          pseudonym_id: "PS-GDC-88F79D",
+          awc_id: "AWC-GDC-010",
+          gap_type: "UNLINKED_HIGH_RISK_PREGNANCY",
+          rch_event_type: "RCH_ANC_SEVERE_ANAEMIA",
+          rch_event_date: "2026-11-14",
+          days_since_rch_event: 19,
+          days_overdue_beyond_14d: 5,
+          convergence_urgency_score: 79.4,
+          referral_dropout_prob: 0.876,
+          shap_reasons: [
+            "2 prior missed follow-ups",
+            "Maternal anaemia risk factor",
+            "Long distance to PHC (14.2 km)",
+          ],
+          assigned_frontline_workflow:
+            "ASHA + AWW Joint 14-Day Home Visit, Hb Re-Check & MCP Card Sync",
+          sla_window: "Within 48h",
+          advisory_only: true,
+        },
+        {
+          pseudonym_id: "PS-GDC-06776E",
+          awc_id: "AWC-GDC-009",
+          gap_type: "UNLINKED_LBW_PRETERM_NEWBORN",
+          rch_event_type: "RCH_DELIVERY_LBW",
+          rch_event_date: "2026-11-17",
+          days_since_rch_event: 16,
+          days_overdue_beyond_14d: 2,
+          convergence_urgency_score: 52.8,
+          referral_dropout_prob: 0.712,
+          shap_reasons: [
+            "Low birth weight (<2.5 kg) history",
+            "1 prior missed follow-up",
+            "High-vulnerability age (0 months)",
+          ],
+          assigned_frontline_workflow:
+            "ASHA + AWW Joint HBNC Home Visit, Thermal/Feeding Check & MCP Card Sync",
+          sla_window: "Within 72h",
+          advisory_only: true,
+        },
+      ],
+    };
+    return mockConvergence as T;
   }
 
   // Demo Harness
