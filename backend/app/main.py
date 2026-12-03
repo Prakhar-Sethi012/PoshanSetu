@@ -29,7 +29,11 @@ from app.quality.router import router as quality_router
 from app.clinical.router import router as clinical_router
 from app.ml_ranker.router import router as ml_router
 from app.voice.router import router as voice_router
-from app.notifications.router import router as webhooks_router, demo_outbox_router
+from app.notifications.router import (
+    demo_outbox_router,
+    notifications_router,
+    router as webhooks_router,
+)
 from app.analytics.router import router as analytics_router
 
 _http_logger = logging.getLogger("poshan_setu.http")
@@ -210,6 +214,7 @@ def create_app() -> FastAPI:
     application.include_router(ml_router, prefix="/api/v1/ml")
     application.include_router(voice_router, prefix="/api/v1/voice")
     application.include_router(webhooks_router, prefix="/api/v1/webhooks")
+    application.include_router(notifications_router, prefix="/api/v1/notifications")
     application.include_router(analytics_router, prefix="/api/v1/analytics")
 
     # Hard production guard: never mount /api/v1/demo* outside ENV=demo

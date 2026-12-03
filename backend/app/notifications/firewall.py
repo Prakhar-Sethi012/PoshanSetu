@@ -17,6 +17,12 @@ def assert_no_pii_in_text(value: str, field_name: str = "text") -> None:
         raise ValueError(f"PII_LEAK_BLOCKED: ABHA identifier detected in {field_name}")
 
 
+def sanitize_notification_text(value: str, field_name: str = "text") -> str:
+    """Validate notification text against the PII firewall and return the validated string."""
+    assert_no_pii_in_text(value, field_name=field_name)
+    return value
+
+
 def assert_no_pii_in_template_vars(template_vars: BaseModel | dict[str, Any]) -> None:
     """Validate every string field in template vars against the PII regex firewall."""
     data = template_vars.model_dump() if isinstance(template_vars, BaseModel) else dict(template_vars)

@@ -14,6 +14,7 @@ class SafeTemplateVars(BaseModel):
     otp_code: str | None = None
     ack_url: str | None = None
     item_count: int | None = None
+    cap_bypassed: bool | None = None
 
 
 class NotificationRequestDTO(BaseModel):

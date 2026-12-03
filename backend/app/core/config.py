@@ -51,6 +51,7 @@ _TRACKED_ENV_KEYS = frozenset(
         "BHASHINI_USER_ID",
         "MOCK_BHASHINI",
         "ROUTINE_DAILY_CAP",
+        "DIGEST_FLUSH_INTERVAL_MINUTES",
         "RATE_LIMIT_FAIL_CLOSED",
     }
 )
@@ -100,6 +101,7 @@ class Settings(BaseSettings):
     bhashini_user_id: str = ""
     mock_bhashini: bool = True
     routine_daily_cap: int = Field(default=3, ge=1, le=100)
+    digest_flush_interval_minutes: int = Field(default=240, ge=1, le=1440)
     rate_limit_fail_closed: bool = True
 
     @field_validator("env", mode="before")

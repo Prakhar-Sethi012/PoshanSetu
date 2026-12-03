@@ -156,6 +156,9 @@ ROUTE_ROLE_POLICY: dict[str, tuple[Role, ...]] = {
 AnyAuthenticatedPrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["any_authenticated"]))
 ]
+AllDomainRolesPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["all_domain_roles"]))
+]
 FieldStaffPrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["field_staff"]))
 ]

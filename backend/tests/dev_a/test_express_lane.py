@@ -204,8 +204,8 @@ async def test_daily_mo_cap_overflow_and_measurement_only_sam_isolation(
                         quality_status=QualityStatus.VALID,
                         tier1_flags=[ClinicalFlag.SAM_COMPLICATED],
                         care_level=CareLevel.EXPRESS_LANE_NRC,
-                        oedema_grade="++",
-                        danger_signs=["LETHARGY"],
+                        oedema_grade="+",
+                        danger_signs=[],
                         requires_express_lane=True,
                     ),
                 )

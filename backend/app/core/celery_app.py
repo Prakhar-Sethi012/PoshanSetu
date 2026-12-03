@@ -8,7 +8,7 @@ celery_app = Celery(
     "poshan_setu",
     broker=REDIS_URL,
     backend=REDIS_URL,
-    include=["app.cases.tasks", "app.handovers.tasks", "app.quality.tasks"],
+    include=["app.cases.tasks", "app.handovers.tasks", "app.quality.tasks", "app.notifications.tasks"],
 )
 
 celery_app.conf.update(
@@ -34,6 +34,10 @@ celery_app.conf.update(
         "compute-nightly-awc-quality-scores": {
             "task": "app.quality.tasks.compute_nightly_awc_quality_scores",
             "schedule": crontab(hour=23, minute=45),  # 05:15 IST nightly
+        },
+        "flush-notification-digests": {
+            "task": "app.notifications.tasks.flush_notification_digests",
+            "schedule": float(get_settings().digest_flush_interval_minutes * 60),
         },
     },
 )

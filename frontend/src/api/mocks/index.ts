@@ -15,6 +15,7 @@ import type {
   DemoResetResponse,
   DemoSwitchRoleResponse,
   DemoTimeWarpResponse,
+  DigestFlushResponse,
   DispatchSafeResponse,
   DistrictSummaryKPI,
   EvaluatedMeasurement,
@@ -1055,6 +1056,29 @@ export const MOCK_DISPATCH_SAFE: DispatchSafeResponse = {
   delivery_status: "MOCK_SENT",
 };
 
+export const MOCK_DIGEST_FLUSH: DigestFlushResponse = {
+  flushed_groups: 1,
+  bundled_notifications_count: 2,
+  summary_messages_sent: 1,
+  dry_run: false,
+  summaries: [
+    {
+      recipient_user_id: "demo-phc-01",
+      recipient_role: "PHC_MO",
+      channel: "SMS",
+      locale: "mr",
+      overflow_count: 1,
+      routine_count: 1,
+      bundled_count: 2,
+      pseudonym_ids: ["PS-GDC-104A2B", "PS-GDC-209C4D"],
+      summary_notif_id: "notif-digest-001",
+      delivery_status: "MOCK_SENT",
+      rendered_summary:
+        "[PoshanSetu Digest] 2 alerts (1 Same-Day Overflow, 1 Routine) for IDs: PS-GDC-104A2B, PS-GDC-209C4D. Open PHC Inbox.",
+    },
+  ],
+};
+
 /** The doctor's demo inbox hides this case, so its detail page must hide it too. */
 function isRedactedForPhc(caseId: string): boolean {
   return MOCK_PHC_INBOX.routine_referrals.some(
@@ -1700,6 +1724,28 @@ export function getMockFixture<T>(
       sent_at: "2026-11-28T11:00:00Z",
       delivered_at: "2026-11-28T11:01:00Z",
       clicked_at: null,
+    } as T;
+  }
+  if (m === "POST" && normalized === "/api/v1/notifications/flush-digest") {
+    const reqBody = mockBody(body);
+    const params = new URLSearchParams(queryString);
+    const dryRun = Boolean(reqBody.dry_run) || params.get("dry_run") === "true";
+    const recipient =
+      (typeof reqBody.recipient_user_id === "string" && reqBody.recipient_user_id) ||
+      params.get("recipient_user_id");
+    const summaries = MOCK_DIGEST_FLUSH.summaries
+      .filter((s) => !recipient || s.recipient_user_id === recipient)
+      .map((s) => ({
+        ...s,
+        summary_notif_id: dryRun ? null : s.summary_notif_id,
+        delivery_status: dryRun ? "DRY_RUN_PREVIEW" : s.delivery_status,
+      }));
+    return {
+      flushed_groups: summaries.length,
+      bundled_notifications_count: summaries.reduce((acc, s) => acc + s.bundled_count, 0),
+      summary_messages_sent: dryRun ? 0 : summaries.length,
+      dry_run: dryRun,
+      summaries,
     } as T;
   }
 

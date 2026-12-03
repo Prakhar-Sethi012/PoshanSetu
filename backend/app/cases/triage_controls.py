@@ -110,6 +110,7 @@ async def check_or_trigger_batch_triage(
     actor_id: str = "system-triage",
     surge_min_alerts_24h: int = 6,
     surge_multiplier: float = 3.0,
+    allow_auto_trigger: bool = True,
 ) -> bool:
     state = await db.scalar(
         select(BlockTriageState).where(BlockTriageState.block_id == block_id)
@@ -119,6 +120,9 @@ async def check_or_trigger_batch_triage(
             return True
         state.batch_triage_active = False
         state.updated_at = now
+
+    if not allow_auto_trigger:
+        return False
 
     window_24h = now - timedelta(hours=24)
     window_7d = now - timedelta(days=7)
@@ -192,6 +196,7 @@ async def apply_express_lane_routing(
     actor_id: str = "system-intake",
     surge_min_alerts_24h: int = 6,
     surge_multiplier: float = 3.0,
+    life_threatening: bool = False,
 ) -> str:
     """Apply Pilot Shadow Mode, Surge/Batch-Triage Circuit Breaker, and Daily Per-MO Cap."""
     dispatcher = notifier or LiveNotificationDispatcher()
@@ -232,6 +237,7 @@ async def apply_express_lane_routing(
         actor_id=actor_id,
         surge_min_alerts_24h=surge_min_alerts_24h,
         surge_multiplier=surge_multiplier,
+        allow_auto_trigger=not life_threatening,
     ):
         case.is_express_lane = True
         case.is_overflow_queue = True
@@ -269,7 +275,8 @@ async def apply_express_lane_routing(
     case.owner_user_id = mo_id
     case.owner_role = Role.PHC_MO.value
 
-    if count <= cap:
+    if count <= cap or life_threatening:
+        cap_bypassed = count > cap and life_threatening
         case.is_overflow_queue = False
         case.sla_due_at = now + timedelta(hours=2)
         safe_vars = SafeTemplateVars(
@@ -277,6 +284,7 @@ async def apply_express_lane_routing(
             urgency_tier="EXPRESS",
             sla_deadline=case.sla_due_at.isoformat(),
             deep_link=f"/cases/{case.case_id}",
+            cap_bypassed=True if cap_bypassed else None,
         )
         for recipient in (supervisor_id, mo_id):
             await dispatcher.dispatch(
@@ -294,11 +302,17 @@ async def apply_express_lane_routing(
         await log_audit_event(
             db,
             actor_id=actor_id,
-            action="EXPRESS_LANE_DISPATCHED",
+            action="EXPRESS_LANE_CAP_BYPASSED" if cap_bypassed else "EXPRESS_LANE_DISPATCHED",
             target_id=case.case_id,
-            payload={"mo_id": mo_id, "cap_count": count, "cap_limit": cap},
+            payload={
+                "mo_id": mo_id,
+                "cap_count": count,
+                "cap_limit": cap,
+                "cap_bypassed": cap_bypassed,
+                "trigger_reason": trigger_reason,
+            },
         )
-        return "EXPRESS_SENT"
+        return "EXPRESS_CAP_BYPASSED" if cap_bypassed else "EXPRESS_SENT"
 
     case.is_overflow_queue = True
     case.sla_due_at = now + timedelta(hours=4)
@@ -313,7 +327,7 @@ async def apply_express_lane_routing(
             urgency=UrgencyTier.ROUTINE,
             template_vars=SafeTemplateVars(
                 pseudonym_id=case.pseudonym_id,
-                urgency_tier="ROUTINE",
+                urgency_tier="OVERFLOW_DIGEST",
                 sla_deadline=case.sla_due_at.isoformat(),
                 deep_link=f"/phc/inbox",
                 item_count=count,
@@ -325,6 +339,11 @@ async def apply_express_lane_routing(
         actor_id=actor_id,
         action="EXPRESS_LANE_OVERFLOW_QUEUED",
         target_id=case.case_id,
-        payload={"mo_id": mo_id, "cap_count": count, "cap_limit": cap},
+        payload={
+            "mo_id": mo_id,
+            "cap_count": count,
+            "cap_limit": cap,
+            "urgency_tier": "OVERFLOW_DIGEST",
+        },
     )
     return "OVERFLOW_DIGEST"

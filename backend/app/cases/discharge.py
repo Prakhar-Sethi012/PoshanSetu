@@ -26,6 +26,7 @@ from app.cases.schemas import (
 )
 from app.cases.triage_controls import apply_express_lane_routing
 from app.handovers.qr import sign_referral_slip_qr
+from app.notifications.digest import is_life_threatening_emergency
 from app.shared import clock
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import Principal, set_system_rls_context
@@ -221,6 +222,11 @@ class CaseDischargeService:
                 supervisor_id=supervisor_id,
                 mo_id=mo_id,
                 actor_id=principal.user_id,
+                life_threatening=is_life_threatening_emergency(
+                    clinical_flag=ClinicalFlag.POST_DISCHARGE_RELAPSE.value,
+                    danger_signs=req.danger_signs,
+                    oedema_grade=req.oedema_grade,
+                ),
             )
             routed_express = True
             db.add(

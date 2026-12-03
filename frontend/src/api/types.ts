@@ -600,15 +600,46 @@ export interface AppetiteTestResponse {
   passed: boolean;
 }
 
+export type NotificationDeliveryStatus =
+  | "MOCK_SENT"
+  | "SENT"
+  | "DELIVERED"
+  | "FAILED"
+  | "CLICKED"
+  | "DIGEST_QUEUED"
+  | "DIGEST_SENT";
+
 export interface DispatchSafeResponse {
   notif_id: string;
   pseudonym_id: string;
   rendered_body: string;
-  delivery_status: string;
+  delivery_status: NotificationDeliveryStatus | string;
   template_code?: string;
   language?: LocaleCode;
-  urgency?: UrgencyTier;
-  dispatched_at?: string;
+  urgency?: UrgencyTier | "OVERFLOW_DIGEST" | "DIGEST_SUMMARY" | string;
+  dispatched_at?: string | null;
+}
+
+export interface DigestGroupSummary {
+  recipient_user_id: string | null;
+  recipient_role: string | null;
+  channel: string;
+  locale: string;
+  overflow_count: number;
+  routine_count: number;
+  bundled_count: number;
+  pseudonym_ids: string[];
+  summary_notif_id: string | null;
+  delivery_status: string;
+  rendered_summary: string;
+}
+
+export interface DigestFlushResponse {
+  flushed_groups: number;
+  bundled_notifications_count: number;
+  summary_messages_sent: number;
+  dry_run: boolean;
+  summaries: DigestGroupSummary[];
 }
 
 export interface NotificationWebhookRequest {
