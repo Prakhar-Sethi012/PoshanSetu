@@ -13,7 +13,7 @@ import { usePrincipal } from "../../core/auth/AuthContext";
 import { newEventId, saveEvent, type OutboxState } from "../../core/outbox";
 import { Checks, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
-import { FieldError, Header, LanguageSelect, Main, MockBadge, Screen } from "../../core/ui/layout";
+import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 import { ageInMonths, toDateKey } from "./aww/dates";
@@ -171,7 +171,7 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
   if (outcome?.kind === "flagged") {
     return (
       <>
-        <PersonCard name={name} right={<MockBadge />} />
+        <PersonCard name={name} />
         <Notice tone="warn" icon="warning">
           <p className="text-lg">{t("result.again")}</p>
           <p className="font-normal">{t(`result.${outcome.cause ?? "SUSPECT_MULTIPLE"}`)}</p>
@@ -202,7 +202,7 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
       <PersonCard
         name={name}
         sub={`${t(child.sex === "F" ? "add.girl" : "add.boy")}, ${t("measure.months", { count: months })}`}
-        right={<MockBadge />}
+       
       />
       <Link to={`/child/${path}/voice`} className="btn-outline">
         <Icon name="mic" />
@@ -287,7 +287,7 @@ function MeasureResult({
   const { evaluation, saved } = outcome;
   return (
     <>
-      <PersonCard name={name} right={<MockBadge />} />
+      <PersonCard name={name} />
       {saved === "problem" ? (
         <Notice tone="danger" icon="warning">
           {t("result.not_accepted")}
@@ -452,7 +452,6 @@ export function VoicePage() {
           <section className="card p-4">
             <div className="mb-2 flex items-center justify-between">
               <h2 className="font-bold">{t("voice.please_check")}</h2>
-              <MockBadge />
             </div>
             <Row label={t("measure.weight")} value={show("weight_kg")} />
             <Row label={t("measure.height")} value={show("height_cm")} />
@@ -559,7 +558,6 @@ export function AppetitePage() {
             <section className="card p-4">
               <div className="flex items-center justify-between">
                 <h2 className="font-bold">{t("result.title")}</h2>
-                <MockBadge />
               </div>
               <Row label={t("appetite.needed")} value={`${answer.required_min_dose_g} g`} />
             </section>

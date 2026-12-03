@@ -3,10 +3,9 @@ import { useSettings, type Settings } from "../../../core/settings/SettingsConte
 import { Icon, type IconName } from "../../../core/ui/Icon";
 import { Header, LanguageSelect, Main, Screen, SectionTitle } from "../../../core/ui/layout";
 
-type ToggleKey = "sunlight" | "dark" | "largeText";
+type ToggleKey = "dark" | "largeText";
 
 const TOGGLES: Array<{ key: ToggleKey; label: string; icon: IconName }> = [
-  { key: "sunlight", label: "settings.sunlight", icon: "sun" },
   { key: "dark", label: "settings.dark", icon: "moon" },
   { key: "largeText", label: "settings.large", icon: "text" },
 ];
@@ -17,9 +16,6 @@ export default function SettingsPage() {
 
   const toggle = (key: ToggleKey) => {
     const patch: Partial<Settings> = { [key]: !settings[key] };
-    // The two colour modes cannot be shown together.
-    if (key === "sunlight" && !settings.sunlight) patch.dark = false;
-    if (key === "dark" && !settings.dark) patch.sunlight = false;
     settings.update(patch);
   };
 

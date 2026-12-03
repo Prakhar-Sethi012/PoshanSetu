@@ -1,8 +1,9 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import type { Role } from "./api/types";
 import { useAuth } from "./core/auth/AuthContext";
+import { rememberPath } from "./core/help";
 import { Main, Screen } from "./core/ui/layout";
 import {
   FamilyHelpPage,
@@ -26,16 +27,18 @@ import {
   MoveToLactatingPage,
   TenurePage,
 } from "./portals/frontline/aww/MovePages";
-import ProfilePage from "./portals/frontline/aww/ProfilePage";
+import ProfilePage, { ProfileEditPage } from "./portals/frontline/aww/ProfilePage";
 import { AddOtherPage, AddPregnantPage, AddTypePage } from "./portals/frontline/aww/RegisterPages";
 import SettingsPage from "./portals/frontline/aww/SettingsPage";
 import { CasePage, CloseCasePage, ReferralPage, VisitPage } from "./portals/frontline/CasePages";
 import { ChildCardPage, ChildProfilePage, FindAbhaPage, VerifyPage } from "./portals/frontline/ChildPages";
 import ConsentPage from "./portals/frontline/ConsentPage";
+import { GrowthChildPage, GrowthPage } from "./portals/frontline/GrowthPages";
 import { NewbornPage, PregnantPage } from "./portals/frontline/MaternalPages";
 import { AppetitePage, MeasurePage, VoicePage } from "./portals/frontline/MeasurePages";
 import { HelpPage, OutboxPage } from "./portals/frontline/MorePages";
 import { CosignPage, GiveRationPage, RationConfirmPage } from "./portals/frontline/RationPages";
+import { HomeVisitPage, HomeVisitsPage } from "./portals/frontline/VisitPages";
 import WorklistPage from "./portals/frontline/WorklistPage";
 import {
   FieldVisitPage,
@@ -112,10 +115,12 @@ function CaseRoute() {
 
 function ScrollToTop() {
   const { pathname } = useLocation();
+  const kind = useNavigationType();
   useEffect(() => {
+    rememberPath(pathname, kind);
     // Braces matter: newer browsers return a promise here, which React would call as a clean-up.
     void window.scrollTo(0, 0);
-  }, [pathname]);
+  }, [pathname, kind]);
   return null;
 }
 
@@ -139,6 +144,7 @@ export default function App() {
         <Route element={<RoleOnly roles={EVERYONE} />}>
           <Route path="/home" element={<HomePage />} />
           <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/profile/edit" element={<ProfileEditPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Route>
         <Route element={<RoleOnly roles={["AWW", "ASHA", "SUPERVISOR", "PHC_MO", "CDPO"]} />}>
@@ -188,6 +194,10 @@ export default function App() {
           <Route path="/pregnant" element={<PregnantPage />} />
           <Route path="/newborn" element={<NewbornPage />} />
           <Route path="/outbox" element={<OutboxPage />} />
+          <Route path="/visits" element={<HomeVisitsPage />} />
+          <Route path="/home-visit/:caseId" element={<HomeVisitPage />} />
+          <Route path="/growth" element={<GrowthPage />} />
+          <Route path="/growth/:pid" element={<GrowthChildPage />} />
         </Route>
         <Route element={<RoleOnly roles={["ASHA"]} />}>
           <Route path="/ration-check" element={<CosignPage />} />

@@ -10,7 +10,7 @@ import type {
 } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { AskBox, Notice, Row, Tag } from "../../../core/ui/forms";
-import { FieldError, MockBadge, SectionTitle } from "../../../core/ui/layout";
+import { FieldError, SectionTitle } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useDateText } from "../../frontline/ChildPages";
 import { MenuRow, OfficerScreen, Tile } from "../shared";
@@ -30,9 +30,6 @@ export function CdpoHome() {
       <LoadView result={result} reload={reload}>
         {({ inbox, kpi }) => (
           <>
-            <div className="flex justify-end">
-              <MockBadge />
-            </div>
             <div className="grid grid-cols-3 gap-2">
               <Tile value={inbox.express_lane.length} label={t("work.tab_urgent")} tone="danger" />
               <Tile value={inbox.same_day_overflow.length} label={t("inbox.today")} tone="warn" />
@@ -92,7 +89,7 @@ function AlertControls({ batchOn }: { batchOn: boolean }) {
 
   return (
     <>
-      <SectionTitle right={<MockBadge />}>{t("alerts.title")}</SectionTitle>
+      <SectionTitle>{t("alerts.title")}</SectionTitle>
       <section className="card flex flex-col gap-3 p-4">
         <p className="font-bold">{t("alerts.quiet")}</p>
         <p className="text-sm text-muted">{t("alerts.quiet_sub")}</p>
@@ -154,7 +151,7 @@ export function StockPage() {
       <LoadView result={result} reload={reload}>
         {(rows) => (
           <>
-            <SectionTitle right={<MockBadge />}>{t("stock.sub")}</SectionTitle>
+            <SectionTitle>{t("stock.sub")}</SectionTitle>
             {rows.length === 0 && <p className="card p-4">{t("consent.nothing")}</p>}
             {rows.map((row) => (
               <article key={row.block_id} className="card flex flex-col gap-2 p-4">

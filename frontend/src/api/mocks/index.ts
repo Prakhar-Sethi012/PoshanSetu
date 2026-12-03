@@ -1151,6 +1151,47 @@ function mockPrincipal(role: Role): Principal {
 }
 
 /** What was done to a case in this demo session; a page reload starts again. */
+/** Rations given in the demo; kept in the browser so the family's phone (another tab) sees the same list. */
+interface MockGiven {
+  id: string;
+  token: string;
+  pid: string;
+  at: string;
+  ack?: "CONFIRMED" | "DISPUTED";
+}
+
+const GIVEN_KEY = "ps:mock:given";
+
+function mockGiven(): MockGiven[] {
+  try {
+    return JSON.parse(localStorage.getItem(GIVEN_KEY) ?? "[]") as MockGiven[];
+  } catch {
+    return [];
+  }
+}
+
+function saveMockGiven(list: MockGiven[]) {
+  try {
+    localStorage.setItem(GIVEN_KEY, JSON.stringify(list));
+  } catch {
+    // The demo keeps working without the shared list.
+  }
+}
+
+function givenToHandover(item: MockGiven): HandoverEvent {
+  const status = item.ack === "CONFIRMED" ? "VERIFIED_COMPLETED" : item.ack === "DISPUTED" ? "DISPUTED" : "PENDING_BENEFICIARY_ACK";
+  return {
+    ...MOCK_HANDOVERS[1],
+    handover_id: item.id,
+    pseudonym_id: item.pid,
+    status,
+    verification_path: item.ack === "CONFIRMED" ? "ONE_TAP_ACK" : null,
+    initiated_at: item.at,
+    captured_at_device_utc: item.at,
+    verified_at: item.ack === "CONFIRMED" ? item.at : null,
+  };
+}
+
 const mockChanges = new Map<string, Partial<CaseNamedResponse>>();
 
 function mockCase(caseId: string): CaseNamedResponse {
@@ -1483,14 +1524,28 @@ export function getMockFixture<T>(
   }
   if (m === "GET" && normalized === "/api/v1/handovers") {
     const status = new URLSearchParams(queryString).get("status");
-    const items = MOCK_HANDOVERS.filter((item) => !status || item.status === status);
+    const all = [...mockGiven().map(givenToHandover), ...MOCK_HANDOVERS];
+    const items = all.filter((item) => !status || item.status === status);
     return { ...MOCK_HANDOVER_LIST, items, total: items.length } as T;
   }
   if (m === "GET" && normalized === "/api/v1/handovers/kpi") {
     return MOCK_HANDOVER_KPI as T;
   }
   if (m === "POST" && normalized === "/api/v1/handovers/initiate") {
-    return MOCK_HANDOVER_INITIATE as T;
+    const stamp = Date.now().toString(36).toUpperCase();
+    const sent = mockBody(body) as { child_qr?: string };
+    const pid = sent.child_qr?.split(":")[2] || MOCK_HANDOVER_INITIATE.pseudonym_id;
+    const given: MockGiven = { id: `HO-${stamp}`, token: `mock-ack-${stamp}`, pid, at: new Date().toISOString() };
+    saveMockGiven([given, ...mockGiven()].slice(0, 30));
+    return {
+      ...MOCK_HANDOVER_INITIATE,
+      handover_id: given.id,
+      pseudonym_id: pid,
+      initiated_at: given.at,
+      captured_at_device_utc: given.at,
+      debug_otp: null,
+      debug_ack_token: given.token,
+    } as T;
   }
   const handoverOtpMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/handovers\/([^/]+)\/confirm-otp$/) : null;
@@ -1518,11 +1573,26 @@ export function getMockFixture<T>(
   }
   const ackMatch = normalized.match(/^\/api\/v1\/ack\/([^/]+)$/);
   if (ackMatch && ackMatch[1] !== "status") {
+    const given = mockGiven().find((item) => item.token === decodeURIComponent(ackMatch[1]));
     if (m === "GET") {
-      return MOCK_HANDOVER_ACK_VIEW as T;
+      if (!given) return MOCK_HANDOVER_ACK_VIEW as T;
+      const status = givenToHandover(given).status;
+      return {
+        ...MOCK_HANDOVER_ACK_VIEW,
+        handover_id: given.id,
+        initiated_at: given.at,
+        status,
+        can_respond: status === "PENDING_BENEFICIARY_ACK",
+      } as T;
     }
     if (m === "POST") {
-      return MOCK_HANDOVER_ACK_SUBMIT as T;
+      const choice = (mockBody(body) as { choice?: string }).choice === "DISPUTED" ? "DISPUTED" : "CONFIRMED";
+      if (given) saveMockGiven(mockGiven().map((item) => (item === given || item.id === given.id ? { ...item, ack: choice } : item)));
+      return {
+        ...MOCK_HANDOVER_ACK_SUBMIT,
+        handover_id: given?.id ?? MOCK_HANDOVER_ACK_SUBMIT.handover_id,
+        status: choice === "DISPUTED" ? "DISPUTED" : "VERIFIED_COMPLETED",
+      } as T;
     }
   }
 

@@ -1,114 +1,135 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import avatar from "../../../assets/art/avatar-worker.jpg";
 import { useAuth, usePrincipal } from "../../../core/auth/AuthContext";
+import { readJson, scopedKey, writeJson } from "../../../core/storage";
+import { TextField } from "../../../core/ui/forms";
 import { Icon, type IconName } from "../../../core/ui/Icon";
-import {
-  DemoBadge,
-  Header,
-  LanguageSelect,
-  Main,
-  MockBadge,
-  Screen,
-  SectionTitle,
-} from "../../../core/ui/layout";
+import { Header, LanguageSelect, Main, Screen, SectionTitle } from "../../../core/ui/layout";
+import { PhotoProof, type Photo } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
 import { isDemo } from "../../entry/DemoPage";
+import { normalizeLoginId } from "../../entry/loginRules";
+import { abhaProblem, nameProblem, phoneProblem } from "./women";
+
+interface Profile {
+  name: string;
+  mobile: string;
+  address: string;
+  abha: string;
+  aadhaarLast4: string;
+  photo: Photo | null;
+}
+
+type Owner = { role: string; user_id: string };
+
+function profileKey(owner: Owner) {
+  return scopedKey(owner, "profile");
+}
+
+/** The worker's own details, kept on this phone. */
+function readProfile(owner: Owner, address: string): Profile {
+  return readJson<Profile>(profileKey(owner), {
+    name: owner.user_id,
+    mobile: "9876543210",
+    address,
+    abha: "",
+    aadhaarLast4: "4821",
+    photo: null,
+  });
+}
+
+function showMobile(mobile: string) {
+  return mobile ? `+91 ${mobile.slice(0, 5)} ${mobile.slice(5)}` : "—";
+}
+
+function showAbha(abha: string) {
+  return abha ? abha.replace(/^(\d{2})(\d{4})(\d{4})(\d{4})$/, "$1-$2-$3-$4") : "—";
+}
 
 export default function ProfilePage() {
   const { t } = useTranslation("common");
   const principal = usePrincipal();
   const { logout } = useAuth();
-  const toast = useToast();
+  const profile = readProfile(principal, t("profile.demo_address"));
+  const place = [principal.awc_id ?? principal.phc_id ?? principal.sector_id ?? principal.block_id, principal.district_id]
+    .filter(Boolean)
+    .join(" · ");
 
-  // Demo values: the backend has no endpoint for a worker's Aadhaar, ABHA, phone or address.
   const details: Array<{ key: string; icon: IconName; value: string }> = [
-    { key: "aadhaar", icon: "id", value: "XXXX XXXX 4821" },
-    { key: "abha", icon: "shield", value: "91-4821-XXXX-XXXX" },
-    { key: "mobile", icon: "phone", value: "+91 98765 43210" },
-    { key: "address", icon: "home", value: t("profile.demo_address") },
+    { key: "name", icon: "user", value: profile.name },
+    { key: "mobile", icon: "phone", value: showMobile(profile.mobile) },
+    { key: "address", icon: "home", value: profile.address || "—" },
+    { key: "aadhaar", icon: "id", value: `XXXX XXXX ${profile.aadhaarLast4}` },
+    { key: "abha", icon: "shield", value: showAbha(profile.abha) },
+    { key: "centre", icon: "home", value: place || "—" },
   ];
+
+  const row = "flex min-h-[64px] items-center gap-3 px-4 font-semibold";
 
   return (
     <Screen nav>
-      <Header
-        title={t("profile.title")}
-        backTo="/home"
-        action={
-          <>
-            <LanguageSelect />
-            <Link to="/settings" className="tap" aria-label={t("profile.settings")}>
-              <Icon name="settings" />
-            </Link>
-          </>
-        }
-      />
+      <Header title={t("profile.title")} backTo="/home" action={<LanguageSelect />} />
       <Main>
-        <section className="card flex items-center gap-4 p-4">
-          <img src={avatar} alt="" className="h-20 w-20 rounded-full bg-white object-cover" />
-          <div className="min-w-0 flex-1">
-            {/* The server sends no name for the signed-in worker, so the user ID is shown. */}
-            <p className="break-words text-lg font-bold">{principal.user_id}</p>
-            <p className="font-semibold">{t(`roles.${principal.role}`)}</p>
-            <p className="text-sm text-muted">
-              {[principal.awc_id ?? principal.phc_id ?? principal.sector_id ?? principal.block_id, principal.district_id].filter(Boolean).join(" · ")}
-            </p>
-            <MockBadge />
-          </div>
+        <section className="card flex flex-col items-center gap-2 p-5 text-center">
+          <img
+            src={profile.photo?.dataUrl ?? avatar}
+            alt=""
+            className="h-24 w-24 rounded-full border-4 border-brand-soft bg-white object-cover"
+          />
+          <p className="break-words text-xl font-bold">{profile.name}</p>
+          <p className="font-semibold text-muted">{t(`roles.${principal.role}`)}</p>
+          <Link to="/profile/edit" className="btn-primary mt-2 w-full">
+            <Icon name="text" size={20} />
+            {t("profile.edit")}
+          </Link>
         </section>
 
-        <SectionTitle right={<DemoBadge />}>{t("profile.details")}</SectionTitle>
+        <SectionTitle>{t("profile.details")}</SectionTitle>
         <div className="card divide-y divide-line">
           {details.map((item) => (
-            <div key={item.key} className="flex min-h-[72px] items-center gap-3 px-4 py-2">
+            <div key={item.key} className="flex min-h-[64px] items-center gap-3 px-4 py-2">
               <span className="rounded-xl bg-brand-soft p-2.5">
                 <Icon name={item.icon} size={22} />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-sm text-muted">{t(`profile.${item.key}`)}</span>
-                <span className="block font-bold">{item.value}</span>
+                <span className="block break-words font-bold">{item.value}</span>
               </span>
-              <button
-                type="button"
-                className="tap font-semibold underline"
-                aria-label={`${t("profile.update")}: ${t(`profile.${item.key}`)}`}
-                onClick={() => toast(t("ui.coming_soon"))}
-              >
-                {t("profile.update")}
-              </button>
             </div>
           ))}
         </div>
 
         <SectionTitle>{t("profile.account")}</SectionTitle>
         <div className="card divide-y divide-line">
-          <Link to="/settings" className="flex min-h-[64px] items-center gap-3 px-4 font-semibold">
+          <Link to="/settings" className={row}>
             <Icon name="settings" />
             <span className="flex-1">{t("profile.settings")}</span>
             <Icon name="right" size={20} />
           </Link>
-          <Link to="/help" className="flex min-h-[64px] items-center gap-3 px-4 font-semibold">
+          <Link to="/help?topic=profile&from=%2Fprofile" className={row}>
             <Icon name="help" />
             <span className="flex-1">{t("help.title")}</span>
             <Icon name="right" size={20} />
           </Link>
           {(principal.role === "AWW" || principal.role === "ASHA") && (
-            <Link to="/outbox" className="flex min-h-[64px] items-center gap-3 px-4 font-semibold">
+            <Link to="/outbox" className={row}>
               <Icon name="cloud" />
               <span className="flex-1">{t("outbox.title")}</span>
               <Icon name="right" size={20} />
             </Link>
           )}
           {isDemo() && (
-            <Link to="/demo" className="flex min-h-[64px] items-center gap-3 px-4 font-semibold">
+            <Link to="/demo" className={row}>
               <Icon name="play" />
               <span className="flex-1">{t("demo.title")}</span>
               <Icon name="right" size={20} />
             </Link>
           )}
-          <p className="flex min-h-[64px] items-center gap-3 px-4 font-semibold">
+          <p className={row}>
             <Icon name="phone" />
-            {t("ui.helpline")} 1800-XXX-XXXX
+            <span className="flex-1">{t("ui.helpline")} 1800-XXX-XXXX</span>
           </p>
           <button
             type="button"
@@ -119,6 +140,96 @@ export default function ProfilePage() {
             {t("profile.logout")}
           </button>
         </div>
+      </Main>
+    </Screen>
+  );
+}
+
+type Field = "name" | "mobile" | "address" | "abha";
+
+/** Change the worker's own name, photo, mobile, address and ABHA. Aadhaar is not changed here. */
+export function ProfileEditPage() {
+  const { t } = useTranslation(["common", "errors"]);
+  const principal = usePrincipal();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const saved = readProfile(principal, t("profile.demo_address"));
+  const [photo, setPhoto] = useState<Photo | null>(saved.photo);
+  const [name, setName] = useState(saved.name);
+  const [mobile, setMobile] = useState(saved.mobile);
+  const [address, setAddress] = useState(saved.address);
+  const [abha, setAbha] = useState(saved.abha);
+  const [problems, setProblems] = useState<Partial<Record<Field, string>>>({});
+  const err = (field: Field) => (problems[field] ? t(problems[field] as string, { ns: "errors" }) : null);
+
+  const save = () => {
+    const found: Partial<Record<Field, string>> = {};
+    const nameIssue = nameProblem(name);
+    if (nameIssue) found.name = nameIssue;
+    if (!mobile.trim() || phoneProblem(mobile)) found.mobile = "phone";
+    if (address.trim().length < 5) found.address = "address";
+    if (abhaProblem(abha)) found.abha = "abha";
+    setProblems(found);
+    if (Object.keys(found).length > 0) return toast(t("add.fix_red"));
+    const next: Profile = {
+      ...saved,
+      photo,
+      name: name.trim().replace(/\s+/g, " "),
+      mobile: normalizeLoginId(mobile),
+      address: address.trim(),
+      abha: abha.replace(/[\s-]/g, ""),
+    };
+    if (!writeJson(profileKey(principal), next)) return toast(t("storage", { ns: "errors" }));
+    toast(t("profile.saved"));
+    navigate("/profile", { replace: true });
+  };
+
+  return (
+    <Screen nav>
+      <Header title={t("profile.edit")} backTo="/profile" action={<LanguageSelect />} />
+      <Main>
+        <section className="card flex flex-col gap-3 p-4">
+          <h2 className="font-bold">{t("profile.photo")}</h2>
+          <PhotoProof label={t("profile.take_photo")} value={photo} onChange={setPhoto} />
+        </section>
+        <section className="card flex flex-col gap-4 p-4">
+          <TextField label={`${t("profile.name")} *`} value={name} maxLength={80} error={err("name")} onChange={(event) => setName(event.target.value)} />
+          <TextField
+            label={`${t("profile.mobile")} *`}
+            inputMode="tel"
+            maxLength={14}
+            value={mobile}
+            hint={t("add.phone_hint")}
+            error={err("mobile")}
+            onChange={(event) => setMobile(event.target.value.replace(/[^\d+ -]/g, ""))}
+          />
+          <TextField
+            label={`${t("profile.address")} *`}
+            value={address}
+            maxLength={200}
+            error={err("address")}
+            onChange={(event) => setAddress(event.target.value)}
+          />
+          <TextField
+            label={t("profile.abha")}
+            inputMode="numeric"
+            maxLength={17}
+            value={abha}
+            hint={t("add.abha_hint")}
+            error={err("abha")}
+            onChange={(event) => setAbha(event.target.value.replace(/[^\d -]/g, ""))}
+          />
+          <p className="flex items-center gap-2 text-sm text-muted">
+            <Icon name="lock" size={18} />
+            {t("profile.aadhaar_locked")}
+          </p>
+        </section>
+        <button type="button" className="btn-primary" onClick={save}>
+          {t("add.save")}
+        </button>
+        <Link to="/profile" className="btn-outline">
+          {t("ui.cancel")}
+        </Link>
       </Main>
     </Screen>
   );

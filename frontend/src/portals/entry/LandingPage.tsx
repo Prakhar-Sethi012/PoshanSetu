@@ -30,7 +30,7 @@ export default function LandingPage() {
             <Icon name="right" size={32} />
           </Link>
         ))}
-        <Link to="/help" className="btn-outline">
+        <Link to="/help?topic=start&from=%2F" className="btn-outline">
           <Icon name="help" />
           {t("help.title")}
         </Link>

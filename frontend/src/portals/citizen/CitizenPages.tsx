@@ -6,7 +6,6 @@ import infantArt from "../../assets/art/cat-infant.jpg";
 import toddlerArt from "../../assets/art/cat-toddler.jpg";
 import preschoolArt from "../../assets/art/cat-preschool.jpg";
 import adolescentArt from "../../assets/art/cat-adolescent.jpg";
-import { DemoBadge } from "../../core/ui/layout";
 import { LanguagePill, PhotoButton, useStitch, useWords } from "../../core/ui/stitch";
 
 const DATE_LABELS = [
@@ -50,7 +49,6 @@ export function FamilyRegisterPage() {
         </div>
       </header>
       <main className="flex-1 flex flex-col relative w-full flex-1 pt-0 pb-8 bg-[#F7F5F2]">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full pb-8">
           <div className="bg-brand text-on-primary px-4 py-2 flex items-center justify-between shadow-sm">
             <div className="flex items-center gap-1.5">
@@ -373,7 +371,6 @@ export function FamilyVerifyPage() {
         </div>
       </header>
       <main className="flex-1 flex flex-col relative w-full flex-1 pt-0 pb-8 bg-[#F7F5F2]">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full pb-8">
           <div className="px-4 mt-2">
             <div className="bg-surface-container-lowest rounded-xl p-3.5 shadow-sm flex items-center justify-between gap-3 border border-[#E5E7EB]">
@@ -632,7 +629,6 @@ export function FamilyServicesPage() {
         </div>
       </header>
       <main className="flex-1 flex flex-col relative w-full flex-1 pt-0 pb-8 bg-[#F7F5F2]">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full px-4 py-4 space-y-4">
           <section className="grid grid-cols-3 gap-1" aria-label={x("Monthly Nutrition & Vaccine Metrics")}>
             <div className="bg-surface-container-lowest rounded-lg p-2.5 flex flex-col justify-between shadow-sm min-h-[96px] border border-[#E5E7EB]">
@@ -1041,7 +1037,6 @@ export function FamilyHelpPage() {
         </div>
       </header>
       <main className="flex-1 flex flex-col relative w-full flex-1 pt-0 pb-8 bg-[#F7F5F2]">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full">
           <div className="px-4 pt-4 pb-8 space-y-5">
             <div className="bg-surface-container-lowest rounded-xl p-3.5 shadow-sm flex items-start gap-3.5 border border-[#E5E7EB]">

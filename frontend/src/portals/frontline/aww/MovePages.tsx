@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { DemoBadge } from "../../../core/ui/layout";
 import { useStitch, useWords } from "../../../core/ui/stitch";
 
 export function MigrationPage() {
@@ -30,7 +29,6 @@ function MigrateIn() {
         </div>
       </header>
       <main className="flex flex-col relative w-full flex-1 px-4 pt-0 pb-8 bg-surface" style={{ backgroundColor: "rgb(247, 245, 242)" }}>
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full gap-4 py-4">
           <div className="bg-surface-container-low p-1 rounded-xl flex items-center gap-1 shadow-sm" aria-label={x("Migration direction")}>
             <button type="button" className="flex-1 min-h-[48px] rounded-lg bg-primary text-on-primary font-outfit text-a-label-lg flex items-center justify-center transition-all shadow-sm" style={{ backgroundColor: "rgb(11, 127, 138)", color: "rgb(255, 255, 255)" }} aria-pressed="true">
@@ -183,7 +181,6 @@ function MigratedOut() {
         </div>
       </header>
       <main className="flex flex-col relative w-full flex-1 px-4 pt-0 pb-8 bg-surface">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full gap-4 py-4">
           <div className="grid grid-cols-2 gap-2 p-1 bg-surface-container-low rounded-xl shadow-sm" aria-label={x("Migration Direction")}>
             <button type="button" className="min-h-[48px] rounded-lg bg-surface-container-lowest text-muted font-outfit text-a-label-lg flex items-center justify-center gap-1 transition-all active:scale-[0.98]" onClick={() => navigate("/migration", { replace: true })}>
@@ -354,7 +351,6 @@ export function MoveToLactatingPage() {
         </div>
       </header>
       <main className="flex flex-col relative w-full flex-1 px-4 pt-0 pb-8 bg-[#F7F5F2]">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full gap-4 py-4">
           <section className="p-4 flex items-start gap-3 bg-[#FFFFFF] border border-[#E5E7EB] rounded-lg">
             <div className="w-10 h-10 rounded-full bg-tertiary-fixed text-tertiary flex items-center justify-center font-outfit text-a-headline-sm shrink-0">
@@ -517,7 +513,6 @@ export function CategoryChangesPage() {
         </div>
       </header>
       <main className="flex flex-col relative w-full flex-1 px-4 pt-0 pb-8 bg-[#F7F5F2]">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full gap-4 pt-2">
           <div className="grid grid-cols-2 gap-1 p-1 bg-surface-container rounded-xl" aria-label={x("Category change views")}>
             <button type="button" className={tab === 0 ? "flex-1 min-h-[48px] px-2 rounded-lg bg-[#0B7F8A] text-on-primary font-outfit text-a-label-lg flex items-center justify-center text-center transition-all shadow-sm" : "flex-1 min-h-[48px] px-2 rounded-lg bg-surface-container-lowest text-muted font-outfit text-a-label-lg flex items-center justify-center text-center transition-all"} role="tab" aria-selected={tab === 0} onClick={() => setTab(0)}>
@@ -735,7 +730,6 @@ export function TenurePage() {
         </div>
       </header>
       <main className="flex flex-col relative w-full flex-1 px-4 pt-0 pb-8 bg-surface" style={{ backgroundColor: "rgb(247, 245, 242)" }}>
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full gap-4 pb-6">
           <div className="bg-surface-container-low p-1 rounded-xl flex items-center gap-1 shadow-sm" aria-label={x("Tenure and Inactive Views")}>
             <button type="button" className={tab === 0 ? "flex-1 min-h-[48px] px-2 rounded-lg bg-[#0B7F8A] text-on-primary font-outfit text-a-label-lg flex items-center justify-center text-center transition-all shadow-sm" : "flex-1 min-h-[48px] px-2 rounded-lg bg-surface-container-lowest text-muted font-outfit text-a-label-lg flex items-center justify-center text-center transition-all"} role="tab" aria-selected={tab === 0} onClick={() => setTab(0)}>

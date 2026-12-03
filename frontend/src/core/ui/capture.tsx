@@ -99,27 +99,41 @@ export function QrInput({
   const { t } = useTranslation("common");
   const regionId = `qr-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const [mode, setMode] = useState<"idle" | "camera" | "type">("idle");
-  const [blocked, setBlocked] = useState(false);
+  const [note, setNote] = useState<"" | "no_camera" | "secure" | "not_read" | "reading">("");
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
   useEffect(() => {
     if (mode !== "camera") return;
+    // Phones open the camera only on https (or localhost); on a plain http link the photo option still works.
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setNote("secure");
+      setMode("idle");
+      return;
+    }
     let live = true;
     let stopCamera: () => Promise<void> = () => Promise.resolve();
     void (async () => {
       try {
         const { Html5Qrcode } = await import("html5-qrcode");
         if (!live) return;
-        const scanner = new Html5Qrcode(regionId);
+        const scanner = new Html5Qrcode(regionId, { verbose: false });
         let scanned = false;
         const started = scanner.start(
           { facingMode: "environment" },
-          { fps: 8, qrbox: 200 },
+          {
+            fps: 10,
+            aspectRatio: 1,
+            qrbox: (width: number, height: number) => {
+              const side = Math.max(150, Math.floor(Math.min(width, height) * 0.7));
+              return { width: side, height: side };
+            },
+          },
           (text) => {
             if (scanned || !live) return;
             scanned = true;
-            onChangeRef.current(text);
+            navigator.vibrate?.(60);
+            onChangeRef.current(text.trim());
             setMode("idle");
           },
           () => undefined,
@@ -127,12 +141,13 @@ export function QrInput({
         stopCamera = async () => {
           await started.catch(() => undefined);
           await scanner.stop().catch(() => undefined);
+          scanner.clear();
         };
         await started;
       } catch {
         if (!live) return;
-        setBlocked(true);
-        setMode("type");
+        setNote("no_camera");
+        setMode("idle");
       }
     })();
     return () => {
@@ -140,6 +155,23 @@ export function QrInput({
       void stopCamera();
     };
   }, [mode, regionId]);
+
+  /** Reads the QR from a photo: works on every phone, even where the live camera is blocked. */
+  const readPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setMode("idle");
+    setNote("reading");
+    try {
+      const { Html5Qrcode } = await import("html5-qrcode");
+      const scanner = new Html5Qrcode(`${regionId}-file`, { verbose: false });
+      const text = await scanner.scanFile(file, false);
+      scanner.clear();
+      onChange(text.trim());
+      setNote("");
+    } catch {
+      setNote("not_read");
+    }
+  };
 
   return (
     <section className="card flex flex-col gap-3 p-4">
@@ -152,8 +184,14 @@ export function QrInput({
           </span>
         )}
       </div>
-      {mode === "camera" && <div id={regionId} className="overflow-hidden rounded-xl bg-black" />}
-      {blocked && <p className="text-sm text-muted">{t("cap.no_camera")}</p>}
+      {value && mode !== "type" && <p className="break-all rounded-lg bg-brand-soft px-3 py-2 text-sm">{value}</p>}
+      {mode === "camera" && <div id={regionId} className="min-h-[240px] overflow-hidden rounded-xl bg-black" />}
+      <div id={`${regionId}-file`} className="hidden" />
+      {note && (
+        <p role={note === "reading" ? "status" : "alert"} className={note === "reading" ? "text-muted" : "font-semibold text-warn"}>
+          {t(`cap.${note}`)}
+        </p>
+      )}
       {mode === "type" && (
         <input
           className="field"
@@ -164,16 +202,41 @@ export function QrInput({
           onChange={(event) => onChange(event.target.value.trim())}
         />
       )}
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-3 gap-2">
         <button
           type="button"
-          className="btn-outline"
-          onClick={() => setMode(mode === "camera" ? "idle" : "camera")}
+          className="btn-outline flex-col gap-0 px-1 text-sm leading-tight"
+          onClick={() => {
+            setNote("");
+            setMode(mode === "camera" ? "idle" : "camera");
+          }}
         >
-          <Icon name="camera" size={20} />
+          <Icon name="qr" size={20} />
           {t(mode === "camera" ? "ui.close" : "cap.scan")}
         </button>
-        <button type="button" className="btn-outline" onClick={() => setMode("type")}>
+        <label className="btn-outline cursor-pointer flex-col gap-0 px-1 text-center text-sm leading-tight">
+          <Icon name="camera" size={20} />
+          {t("cap.photo")}
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="sr-only"
+            onChange={(event) => {
+              void readPhoto(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          className="btn-outline flex-col gap-0 px-1 text-sm leading-tight"
+          onClick={() => {
+            setNote("");
+            setMode("type");
+          }}
+        >
+          <Icon name="text" size={20} />
           {t("cap.type")}
         </button>
       </div>

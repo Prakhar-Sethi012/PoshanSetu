@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { BottomNav, DemoBadge, Header, LanguageSelect } from "../../../core/ui/layout";
+import { BottomNav, Header, LanguageSelect } from "../../../core/ui/layout";
 import { hideBroken, PhotoButton, useStitch, useWords } from "../../../core/ui/stitch";
 
 export function FieldVisitPage() {
@@ -11,7 +11,6 @@ export function FieldVisitPage() {
     <div className="font-outfit mx-auto w-full max-w-[480px] bg-surface text-ink antialiased flex flex-col min-h-screen">
       <Header title={x("Field supervision")} backTo="/home" action={<LanguageSelect />} />
       <main className="flex flex-col relative w-full flex-1 px-4 pt-0 pb-8 bg-surface">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full mx-auto gap-4 pb-6">
           <section className="bg-surface-container-lowest rounded-xl p-4 shadow-sm flex flex-col gap-3 text-ink border border-[#E5E7EB]">
             <div className="flex items-start justify-between gap-2">
@@ -250,7 +249,6 @@ export function WatchPage() {
         </div>
       </div>
       <main className="px-4 pt-3 space-y-4 flex-1 pb-4">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="bg-gray-200/80 p-1 rounded-xl flex items-center">
           <button type="button" className={tab === 0 ? "flex-1 bg-white text-[#0E9AA7] font-bold text-sm py-2 rounded-lg shadow-sm touch-btn" : "flex-1 text-muted font-semibold text-sm py-2 rounded-lg touch-btn hover:text-ink"} aria-pressed={tab === 0} onClick={() => setTab(0)}>
             {x("Escalation Inbox (6)")}
@@ -458,7 +456,6 @@ export function IncentivesPage() {
     <div className="font-outfit mx-auto w-full max-w-[480px] bg-surface text-ink antialiased flex flex-col min-h-screen">
       <Header title={x("Incentives, CAP & Safety")} backTo="/home" action={<LanguageSelect />} />
       <main className="flex flex-col relative w-full flex-1 px-4 pt-0 pb-8 bg-surface">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full pb-6 space-y-4">
           <section className="bg-surface-container-lowest rounded-xl p-4 shadow-sm border border-[#E5E7EB]">
             <div className="flex items-center gap-1 mb-3">
@@ -709,7 +706,6 @@ export function VisitLogsPage() {
     <div className="font-outfit mx-auto w-full max-w-[480px] bg-surface text-ink antialiased flex flex-col min-h-screen">
       <Header title={x("Sync & visit logs")} backTo="/home" action={<LanguageSelect />} />
       <main className="flex flex-col relative w-full flex-1 px-4 pt-0 pb-8 bg-surface">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full space-y-4">
           <div className="flex flex-col rounded-xl shadow-sm p-4 bg-surface-container-lowest border border-outline-variant/30 text-ink">
             <div className="flex items-start justify-between gap-1">
@@ -951,7 +947,6 @@ export function OversightPage() {
     <div className="font-outfit mx-auto w-full max-w-[480px] bg-surface text-ink antialiased flex flex-col min-h-screen">
       <Header title={x("Oversight summary")} backTo="/home" action={<LanguageSelect />} />
       <main className="flex flex-col relative w-full flex-1 px-4 pt-0 pb-8 bg-surface">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="flex flex-col w-full mx-auto gap-4 pb-6">
           <div className="bg-white rounded-xl p-3.5 border border-[#E5E7EB] shadow-sm flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
@@ -1333,7 +1328,6 @@ export function StaffPage() {
         </span>
       </div>
       <main className="p-4 space-y-4 flex-1 pb-4">
-        <div className="flex w-full justify-end px-4 py-2"><DemoBadge /></div>
         <div className="space-y-2.5">
           <div className="relative">
             <input className="w-full bg-white border border-gray-300 rounded-lg pl-10 pr-4 touch-btn text-sm text-ink placeholder-slate-400 focus:outline-none focus:border-[#0E9AA7]" type="text" placeholder={x("Search worker, 11-digit AWC code, mobile...")} aria-label={x("Search worker, 11-digit AWC code, mobile...")} value={search} onChange={(event) => setSearch(event.target.value)} />

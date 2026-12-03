@@ -134,7 +134,13 @@ export default function LoginPage() {
             </button>
           )}
         </form>
-        <p className="text-center text-muted">{t("login.need_help")}</p>
+        <Link
+          to={`/help?topic=login&from=${encodeURIComponent(`/login/${persona}`)}`}
+          className="btn-outline"
+        >
+          <Icon name="help" />
+          {t("login.need_help")}
+        </Link>
         <Helpline />
       </Main>
     </Screen>

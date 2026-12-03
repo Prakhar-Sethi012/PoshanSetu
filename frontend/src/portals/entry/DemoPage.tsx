@@ -5,7 +5,7 @@ import { apiClient } from "../../api/client";
 import type { DemoResetResponse, DemoTimeWarpResponse, MockSmsOutboxResponse, Role } from "../../api/types";
 import { useAuth } from "../../core/auth/AuthContext";
 import { AskBox, Notice, Row } from "../../core/ui/forms";
-import { FieldError, Header, LanguageSelect, Main, MockBadge, Screen } from "../../core/ui/layout";
+import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 
@@ -80,7 +80,6 @@ function Demo() {
         <section className="card p-4">
           <div className="flex items-center justify-between">
             <h2 className="font-bold">{t("demo.time")}</h2>
-            <MockBadge />
           </div>
           <Row label={t("demo.now")} value={now} />
           <div className="mt-2 grid grid-cols-3 gap-2">
@@ -111,7 +110,6 @@ function Demo() {
         <section className="card p-4">
           <div className="flex items-center justify-between">
             <h2 className="font-bold">{t("demo.sms")}</h2>
-            <MockBadge />
           </div>
           <LoadView result={sms} reload={reloadSms}>
             {(data) => (
