@@ -12,6 +12,7 @@ import type {
   CaseWorklistItem,
   ConsentGrantsPayload,
   ConsentHistoryResponse,
+  CrossPortalConvergenceResponse,
   DemoResetResponse,
   DemoSwitchRoleResponse,
   DemoTimeWarpResponse,
@@ -1756,6 +1757,60 @@ export function getMockFixture<T>(
         },
       ],
     } as T;
+  }
+  if (
+    (m === "GET" && normalized === "/api/v1/analytics/cross-portal-dropoffs") ||
+    (m === "POST" && normalized === "/api/v1/analytics/cross-portal-dropoffs/reconcile")
+  ) {
+    const mockConvergence: CrossPortalConvergenceResponse = {
+      reference_date: "2026-12-03",
+      total_rch_high_risk_events: 12,
+      silent_dropoff_count: 2,
+      sla_14d_breach_rate_pct: 16.67,
+      alerts: [
+        {
+          pseudonym_id: "PS-GDC-88F79D",
+          awc_id: "AWC-GDC-010",
+          gap_type: "UNLINKED_HIGH_RISK_PREGNANCY",
+          rch_event_type: "RCH_ANC_SEVERE_ANAEMIA",
+          rch_event_date: "2026-11-14",
+          days_since_rch_event: 19,
+          days_overdue_beyond_14d: 5,
+          convergence_urgency_score: 79.4,
+          referral_dropout_prob: 0.876,
+          shap_reasons: [
+            "2 prior missed follow-ups",
+            "Maternal anaemia risk factor",
+            "Long distance to PHC (14.2 km)",
+          ],
+          assigned_frontline_workflow:
+            "ASHA + AWW Joint 14-Day Home Visit, Hb Re-Check & MCP Card Sync",
+          sla_window: "Within 48h",
+          advisory_only: true,
+        },
+        {
+          pseudonym_id: "PS-GDC-06776E",
+          awc_id: "AWC-GDC-009",
+          gap_type: "UNLINKED_LBW_PRETERM_NEWBORN",
+          rch_event_type: "RCH_DELIVERY_LBW",
+          rch_event_date: "2026-11-17",
+          days_since_rch_event: 16,
+          days_overdue_beyond_14d: 2,
+          convergence_urgency_score: 52.8,
+          referral_dropout_prob: 0.712,
+          shap_reasons: [
+            "Low birth weight (<2.5 kg) history",
+            "1 prior missed follow-up",
+            "High-vulnerability age (0 months)",
+          ],
+          assigned_frontline_workflow:
+            "ASHA + AWW Joint HBNC Home Visit, Thermal/Feeding Check & MCP Card Sync",
+          sla_window: "Within 72h",
+          advisory_only: true,
+        },
+      ],
+    };
+    return mockConvergence as T;
   }
 
   // Demo Harness

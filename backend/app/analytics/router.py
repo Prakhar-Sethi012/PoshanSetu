@@ -5,6 +5,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analytics.convergence import (
+    CrossPortalConvergenceResponse,
+    CrossPortalReconcileRequest,
+    detect_cross_portal_dropoffs,
+    run_gadchiroli_convergence_demo,
+)
 from app.analytics.district_summary import DistrictSummaryKPI
 from app.analytics.live_queries import (
     query_live_district_summary,
@@ -76,4 +82,30 @@ async def random_audit_sample(
         principal,
         sample_size=sample_size,
         block_id=block_id,
+    )
+
+
+@router.get(
+    "/cross-portal-dropoffs",
+    response_model=CrossPortalConvergenceResponse,
+    dependencies=[RequireAnyAuthenticated],
+)
+async def cross_portal_dropoffs(
+    awc_id: str | None = Query(default=None, max_length=64),
+) -> CrossPortalConvergenceResponse:
+    return run_gadchiroli_convergence_demo(awc_id=awc_id)
+
+
+@router.post(
+    "/cross-portal-dropoffs/reconcile",
+    response_model=CrossPortalConvergenceResponse,
+    dependencies=[RequireAnyAuthenticated],
+)
+async def reconcile_cross_portal_dropoffs(
+    payload: CrossPortalReconcileRequest,
+) -> CrossPortalConvergenceResponse:
+    return detect_cross_portal_dropoffs(
+        rch_events=payload.rch_events,
+        awc_visits=payload.awc_visits,
+        reference_date=payload.reference_date,
     )

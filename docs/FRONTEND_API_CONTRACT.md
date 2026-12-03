@@ -1840,6 +1840,16 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 - **Query Parameters:** `sample_size` (`1..50`, default `10`), `block_id` (`string | null`, optional)
 - **Response (`200` `RandomAuditSampleResponse`):** Randomized zero-PII sample of children whose latest measurement is `VALID` + `ROUTINE_AWC` (`["NORMAL"]`) with zero quality flags and no open cases, for false-negative clinical audits.
 
+#### `GET /api/v1/analytics/cross-portal-dropoffs`
+- **Allowed Roles:** Any authenticated domain role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
+- **Query Parameters:** `awc_id` (`string | null`, optional)
+- **Response (`200` `CrossPortalConvergenceResponse`):** Reconciles high-risk RCH/U-WIN maternal (`hb_g_dl < 9.0` / `RCH_ANC_SEVERE_ANAEMIA` / `RCH_ANC_HIGH_RISK`) and newborn (`birth_weight_kg < 2.5` / `gestational_weeks < 37` / `RCH_DELIVERY_LBW` / `RCH_DELIVERY_PRETERM`) events against AWC visit logs to surface `>14`-day silent drop-offs ranked by `convergence_urgency_score` (`0.0–100.0`, combining >14d clinical acuity + read-only LightGBM `referral_dropout_prob` + `pred_contrib=True` TreeSHAP `shap_reasons`, `advisory_only: true`).
+
+#### `POST /api/v1/analytics/cross-portal-dropoffs/reconcile`
+- **Allowed Roles:** Any authenticated domain role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
+- **Request Body (`CrossPortalReconcileRequest`):** `{ "rch_events": RchSharedEvent[], "awc_visits": AwcVisitRecord[], "reference_date": "YYYY-MM-DD" | null }`
+- **Response (`200` `CrossPortalConvergenceResponse`):** Deterministic reconciliation + read-only LightGBM/TreeSHAP urgency ranking over the submitted RCH and AWC records.
+
 ---
 
 ### 3.23 Demo Harness & Mock SMS Viewer (`/api/v1/demo` — `ENV=demo` Only)
