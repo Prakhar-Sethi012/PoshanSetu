@@ -23,7 +23,7 @@ export default function SettingsPage() {
     <Screen nav>
       <Header title={t("settings.title")} backTo="/profile" />
       <Main>
-        <SectionTitle>{t("settings.display")}</SectionTitle>
+        <SectionTitle icon="sun">{t("settings.display")}</SectionTitle>
         <div className="card divide-y divide-line">
           {TOGGLES.map((item) => (
             <button
@@ -52,7 +52,7 @@ export default function SettingsPage() {
             </button>
           ))}
         </div>
-        <SectionTitle>{t("language")}</SectionTitle>
+        <SectionTitle icon="translate">{t("language")}</SectionTitle>
         <div className="card flex min-h-[72px] flex-wrap items-center gap-3 px-4 py-2">
           <span className="flex-1 text-lg font-semibold">{t("settings.language")}</span>
           <LanguageSelect onHeader={false} />

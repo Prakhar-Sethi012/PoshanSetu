@@ -8,7 +8,7 @@ import { useSettings } from "../../core/settings/SettingsContext";
 import { speak } from "../../core/ui/capture";
 import { Notice, Tag, type Tone } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
-import { Header, LanguageSelect, Main, Screen, SectionTitle, useOnline } from "../../core/ui/layout";
+import { Header, LanguageSelect, Main, Screen, SectionTitle, useOnline, Empty } from "../../core/ui/layout";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
 
@@ -42,7 +42,7 @@ export function OutboxPage() {
             {t("outbox.offline")}
           </Notice>
         )}
-        {items.length === 0 && <p className="card p-4">{t("outbox.none")}</p>}
+        {items.length === 0 && <Empty>{t("outbox.none")}</Empty>}
         {items.map((item) => (
           <div key={item.client_event_id} className="card flex min-h-[68px] items-center gap-3 px-4">
             <span className="min-w-0 flex-1">
@@ -110,7 +110,7 @@ export function HelpPage() {
             {t("ack.listen")}
           </button>
         </section>
-        <SectionTitle>{t("help.other")}</SectionTitle>
+        <SectionTitle icon="help">{t("help.other")}</SectionTitle>
         <div className="card divide-y divide-line">
           {others.map((item) => (
             <Link

@@ -11,6 +11,7 @@ import {
   FamilyServicesPage,
   FamilyVerifyPage,
 } from "./portals/citizen/CitizenPages";
+import { FamilyLoginPage, FamilyOnly } from "./portals/citizen/FamilyLogin";
 import AckPage from "./portals/entry/AckPage";
 import DemoPage from "./portals/entry/DemoPage";
 import LandingPage from "./portals/entry/LandingPage";
@@ -30,12 +31,13 @@ import {
 import ProfilePage, { ProfileEditPage } from "./portals/frontline/aww/ProfilePage";
 import { AddOtherPage, AddPregnantPage, AddTypePage } from "./portals/frontline/aww/RegisterPages";
 import SettingsPage from "./portals/frontline/aww/SettingsPage";
+import WomanPage from "./portals/frontline/aww/WomanPage";
 import { CasePage, CloseCasePage, ReferralPage, VisitPage } from "./portals/frontline/CasePages";
 import { ChildCardPage, ChildProfilePage, FindAbhaPage, VerifyPage } from "./portals/frontline/ChildPages";
 import ConsentPage from "./portals/frontline/ConsentPage";
 import { GrowthChildPage, GrowthPage } from "./portals/frontline/GrowthPages";
 import { NewbornPage, PregnantPage } from "./portals/frontline/MaternalPages";
-import { AppetitePage, MeasurePage, VoicePage } from "./portals/frontline/MeasurePages";
+import { MeasurePage, VoicePage } from "./portals/frontline/MeasurePages";
 import { HelpPage, OutboxPage } from "./portals/frontline/MorePages";
 import { CosignPage, GiveRationPage, RationConfirmPage } from "./portals/frontline/RationPages";
 import { HomeVisitPage, HomeVisitsPage } from "./portals/frontline/VisitPages";
@@ -130,8 +132,9 @@ export default function App() {
       <ScrollToTop />
       <Routes>
         <Route path="/family/register" element={<FamilyRegisterPage />} />
-        <Route path="/family/services" element={<FamilyServicesPage />} />
-        <Route path="/family/verify" element={<FamilyVerifyPage />} />
+        <Route path="/family/login" element={<FamilyLoginPage />} />
+        <Route path="/family/services" element={<FamilyOnly><FamilyServicesPage /></FamilyOnly>} />
+        <Route path="/family/verify" element={<FamilyOnly><FamilyVerifyPage /></FamilyOnly>} />
         <Route path="/family/help" element={<FamilyHelpPage />} />
         <Route path="/ack/:token" element={<AckPage />} />
         <Route path="/help" element={<HelpPage />} />
@@ -190,7 +193,6 @@ export default function App() {
           <Route path="/cases/:caseId/referral" element={<ReferralPage />} />
           <Route path="/cases/:caseId/close" element={<CloseCasePage />} />
           <Route path="/cases/:caseId/visit" element={<VisitPage />} />
-          <Route path="/appetite" element={<AppetitePage />} />
           <Route path="/pregnant" element={<PregnantPage />} />
           <Route path="/newborn" element={<NewbornPage />} />
           <Route path="/outbox" element={<OutboxPage />} />
@@ -206,6 +208,7 @@ export default function App() {
           <Route path="/worklist" element={<WorklistPage />} />
           <Route path="/beneficiaries" element={<BeneficiariesPage />} />
           <Route path="/beneficiaries/list/:category" element={<BeneficiaryListPage />} />
+          <Route path="/beneficiaries/woman/:id" element={<WomanPage />} />
           <Route path="/beneficiaries/add" element={<AddTypePage />} />
           <Route path="/beneficiaries/add/child" element={<AddBeneficiaryPage />} />
           <Route path="/beneficiaries/add/pregnant" element={<AddPregnantPage />} />

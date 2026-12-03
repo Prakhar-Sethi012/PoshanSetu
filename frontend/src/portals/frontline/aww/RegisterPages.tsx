@@ -161,10 +161,16 @@ function WomanForm({ category }: { category: WomanCategory }) {
             <p className="text-lg font-bold">{t(editing ? "add.updated" : "add.saved_person", { name: saved.name })}</p>
           </div>
           {category === "pregnant" && (
-            <Link to={`/pregnant?woman=${encodeURIComponent(saved.id)}`} className="btn-primary">
-              <Icon name="heart" />
-              {t("add.check_now")}
-            </Link>
+            <>
+              <Link to={`/pregnant?woman=${encodeURIComponent(saved.id)}`} className="btn-primary">
+                <Icon name="heart" />
+                {t("add.check_now")}
+              </Link>
+              <Link to="/beneficiaries/list/pregnant" className="btn-outline">
+                <Icon name="right" />
+                {t("ben.move_lactating")}
+              </Link>
+            </>
           )}
           <Link to={listTo} className={category === "pregnant" ? "btn-outline" : "btn-primary"}>
             {t("ben.view_list")}
@@ -189,24 +195,6 @@ function WomanForm({ category }: { category: WomanCategory }) {
       />
       <Main>
         <Free />
-        {!editing && category !== "pregnant" && (
-          <div className="grid grid-cols-2 gap-2" role="tablist">
-            {(["lactating", "adolescent"] as const).map((item) => (
-              <button
-                key={item}
-                type="button"
-                role="tab"
-                aria-selected={item === category}
-                className={`min-h-[52px] rounded-xl border-2 px-2 font-semibold ${
-                  item === category ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
-                }`}
-                onClick={() => navigate(`/beneficiaries/add/${item}`, { replace: true })}
-              >
-                {t(`cat.${item}`)}
-              </button>
-            ))}
-          </div>
-        )}
         <section className="card flex flex-col gap-4 p-4">
           <TextField
             label={`${t("person.name")} *`}

@@ -6,10 +6,10 @@ import type { CaseListResponse, MeasurementHistoryItem, MeasurementListResponse 
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { Notice, Tag, type Tone } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
-import { Header, LanguageSelect, Main, Screen, SectionTitle } from "../../core/ui/layout";
+import { Header, LanguageSelect, Main, Screen, SectionTitle, Empty } from "../../core/ui/layout";
 import { LoadView, useLoad } from "../../core/ui/request";
 import { toDateKey } from "./aww/dates";
-import { GrowthTable, useDateText } from "./ChildPages";
+import { fetchChild, GrowthTable, useDateText } from "./ChildPages";
 import { personName } from "./people";
 
 export type GrowthStatus = "sam" | "mam" | "normal" | "unknown";
@@ -127,7 +127,7 @@ export function GrowthPage() {
                     </button>
                   ))}
                 </div>
-                {shown.length === 0 && <p className="card p-4">{t("work.none")}</p>}
+                {shown.length === 0 && <Empty>{t("work.none")}</Empty>}
                 {shown.map((row) => (
                   <Link key={row.pid} to={`/growth/${encodeURIComponent(row.pid)}`} className="card flex items-center gap-3 p-3">
                     <span
@@ -211,16 +211,22 @@ export function GrowthChildPage() {
   const { pid = "" } = useParams();
   const path = encodeURIComponent(pid);
   const dateText = useDateText();
-  const [result, reload] = useLoad(`growth:${pid}`, () =>
-    apiClient.get<MeasurementListResponse>(`/api/v1/measurements?pseudonym_id=${path}`),
-  );
+  const [result, reload] = useLoad(`growth:${pid}`, async () => {
+    const [data, child] = await Promise.all([
+      apiClient.get<MeasurementListResponse>(`/api/v1/measurements?pseudonym_id=${path}`),
+      // The name is shown when this role may see it; otherwise the ID stays.
+      fetchChild(path).catch(() => null),
+    ]);
+    return { data, name: child ? personName(child) : pid };
+  });
+  const name = result.state === "ok" ? result.data.name : pid;
 
   return (
     <Screen nav>
-      <Header title={t("dash.growth")} subtitle={pid} backTo="/growth" action={<LanguageSelect />} />
+      <Header title={t("dash.growth")} subtitle={name} backTo="/growth" action={<LanguageSelect />} />
       <Main>
         <LoadView result={result} reload={reload}>
-          {(data) => {
+          {({ data }) => {
             const items = newestFirst(data.items.filter((item) => item.pseudonym_id === pid));
             const [last, before] = items;
             const status = growthStatus(last);
@@ -257,7 +263,7 @@ export function GrowthChildPage() {
                   <WeightChart items={items} />
                 </section>
                 <section className="card p-4">
-                  <SectionTitle>{t("person.growth")}</SectionTitle>
+                  <SectionTitle icon="scale">{t("person.growth")}</SectionTitle>
                   <GrowthTable items={items} />
                 </section>
                 <div className="grid grid-cols-2 gap-2">

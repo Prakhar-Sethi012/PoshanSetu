@@ -39,8 +39,8 @@ describe("translations", () => {
     expect(missing).toEqual([]);
   });
 
-  it("lists 24 languages and falls back to English formatting", () => {
-    expect(new Set(LANGUAGES.map((item) => item.code)).size).toBe(24);
+  it("lists the 3 app languages and falls back to English formatting", () => {
+    expect(LANGUAGES.map((item) => item.code)).toEqual(["mr", "hi", "en"]);
     expect(isTranslated("ta")).toBe(false);
     expect(intlLocale("ta")).toBe("en-IN-u-nu-latn");
     expect(intlLocale("mr")).toBe("mr-IN-u-nu-latn");

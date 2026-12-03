@@ -4,8 +4,9 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import type { Role } from "../../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { helpTopic, previousPath } from "../help";
-import { LANGUAGES, isTranslated } from "../../i18n/languages";
+import { LANGUAGES, isTranslated, shortName } from "../../i18n/languages";
 import { useSettings } from "../settings/SettingsContext";
+import emptyArt from "../../assets/art/role-beneficiary.jpg";
 import { Icon, type IconName } from "./Icon";
 import { useToast } from "./Toast";
 
@@ -28,17 +29,23 @@ interface HeaderProps {
   subtitle?: string;
   backTo?: string;
   action?: ReactNode;
+  /** Shown right beside the title, such as the online dot. */
+  beside?: ReactNode;
   children?: ReactNode;
 }
 
-export function Header({ title, subtitle, backTo, action, children }: HeaderProps) {
+export function Header({ title, subtitle, backTo, action, beside, children }: HeaderProps) {
   const { t } = useTranslation("common");
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const { principal } = useAuth();
   const here = pathname + search;
-  // Going back to the page we came from keeps the phone's back button in step.
-  const goBack = (to: string) => (previousPath() === to ? navigate(-1) : navigate(to, { replace: true }));
+  // Back always returns to the page the user came from; only the first page of a visit uses the default.
+  const goBack = (to: string) => {
+    const previous = previousPath();
+    if (previous && previous !== pathname) navigate(-1);
+    else navigate(to, { replace: true });
+  };
   return (
     <header className="sticky top-0 z-20 bg-brand px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] text-white">
       <div className="flex items-center gap-2">
@@ -53,17 +60,25 @@ export function Header({ title, subtitle, backTo, action, children }: HeaderProp
           </button>
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="break-words text-xl font-bold leading-tight">{title}</h1>
+          <div className="flex items-center gap-1.5">
+            <h1 className="break-words text-xl font-bold leading-tight">{title}</h1>
+            {beside}
+          </div>
           {subtitle && <p className="text-sm leading-tight">{subtitle}</p>}
         </div>
         {action}
         {pathname !== "/help" && (
           <Link
             to={`/help?topic=${helpTopic(pathname, principal?.role)}&from=${encodeURIComponent(here)}`}
-            className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-brand-dark shadow-sm"
             aria-label={t("help.this_page")}
           >
-            <Icon name="help" size={26} />
+            <span className="flex items-center justify-center">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 9.2a3 3 0 1 1 4.2 2.75c-.75.33-1.2.95-1.2 1.75v.5" />
+                <circle cx="12" cy="18" r="0.6" fill="currentColor" />
+              </svg>
+            </span>
           </Link>
         )}
       </div>
@@ -72,16 +87,16 @@ export function Header({ title, subtitle, backTo, action, children }: HeaderProp
   );
 }
 
-/** The pill shows only the language's short code (EN, HI, MR…); the list opened from it shows full names. */
+/** The pill shows the language's short name in its own script (EN, हिं, मरा…); the list opened from it shows full names. */
 export function LanguageSelect({ onHeader = true }: { onHeader?: boolean }) {
   const { t } = useTranslation("common");
   const { language, update } = useSettings();
   const toast = useToast();
   const pill = onHeader ? "border-white text-white" : "border-line text-ink";
   return (
-    <span className={`relative flex min-h-[44px] min-w-[64px] items-center justify-center gap-1 rounded-full border px-3 font-bold ${pill}`}>
+    <span className={`relative flex h-10 min-w-[64px] items-center justify-center gap-1 rounded-full border px-3 font-bold ${pill}`}>
       <Icon name="translate" size={18} />
-      <span aria-hidden="true">{language.toUpperCase()}</span>
+      <span aria-hidden="true">{shortName(language)}</span>
       <select
         aria-label={t("language")}
         className="absolute inset-0 h-full w-full cursor-pointer appearance-none rounded-full opacity-0"
@@ -166,14 +181,30 @@ export function BottomNav() {
   );
 }
 
-export function SectionTitle({ children, right }: { children: ReactNode; right?: ReactNode }) {
+export function SectionTitle({ children, right, icon }: { children: ReactNode; right?: ReactNode; icon?: IconName }) {
   return (
     <div className="flex items-center justify-between gap-2">
       <h2 className="flex items-center gap-2 font-bold">
-        <span className="h-5 w-1 rounded-full bg-brand" />
+        {icon ? (
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-dark">
+            <Icon name={icon} size={18} />
+          </span>
+        ) : (
+          <span className="h-5 w-1 rounded-full bg-brand" />
+        )}
         {children}
       </h2>
       {right}
+    </div>
+  );
+}
+
+/** An empty list: a soft picture with the message, so the page never looks broken. */
+export function Empty({ children }: { children: ReactNode }) {
+  return (
+    <div className="card flex flex-col items-center gap-3 p-6 text-center">
+      <img src={emptyArt} alt="" className="h-20 w-20 rounded-full bg-white object-cover opacity-80" />
+      <p className="font-semibold text-muted">{children}</p>
     </div>
   );
 }
@@ -207,7 +238,7 @@ export function OnlinePill() {
   return (
     <Link
       to="/outbox"
-      className="inline-flex h-10 w-10 items-center justify-center rounded-full"
+      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
       aria-label={t(online ? "ui.online" : "ui.offline")}
       title={t(online ? "ui.online" : "ui.offline")}
     >

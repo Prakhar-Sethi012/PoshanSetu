@@ -23,7 +23,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings>(() => {
     // Older phones may still have the removed sunlight mode saved; it is dropped here.
     const { dark, largeText, language } = { ...DEFAULTS, ...readJson<Partial<Settings>>(KEY, {}) };
-    return { dark, largeText, language };
+    // Only Marathi, Hindi and English are offered; any other saved choice goes back to the default.
+    return { dark, largeText, language: isTranslated(language) ? language : DEFAULTS.language };
   });
 
   useEffect(() => {

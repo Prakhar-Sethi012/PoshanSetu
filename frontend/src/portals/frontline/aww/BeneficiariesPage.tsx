@@ -3,8 +3,9 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Icon } from "../../../core/ui/Icon";
 import { Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
-import { CATEGORIES, DEMO_TOTAL, type CategoryId } from "./categories";
+import { CATEGORIES, type CategoryId } from "./categories";
 import { CategoryCard } from "./CategoryCard";
+import { useCategoryCounts } from "./counts";
 
 const MENU = [
   { to: "/migration", key: "move.title" },
@@ -14,6 +15,7 @@ const MENU = [
 
 export default function BeneficiariesPage() {
   const { t } = useTranslation("common");
+  const { counts, total } = useCategoryCounts();
   const [menu, setMenu] = useState<CategoryId | null>(null);
 
   return (
@@ -22,7 +24,7 @@ export default function BeneficiariesPage() {
       <Main>
         <div className="flex items-center justify-between">
           <span className="rounded-full border border-line bg-card px-3 py-1 font-semibold">
-            {t("dash.total", { count: DEMO_TOTAL })}
+            {(total === null ? t("ui.loading") : t("dash.total", { count: total }))}
           </span>
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -30,6 +32,7 @@ export default function BeneficiariesPage() {
             <CategoryCard
               key={item.id}
               category={item}
+              count={counts[item.id]}
               corner={
                 <>
                   <Link
@@ -63,14 +66,6 @@ export default function BeneficiariesPage() {
                           {t(row.key)}
                         </Link>
                       ))}
-                      {item.id === "pregnant" && (
-                        <Link
-                          to="/move-to-lactating"
-                          className="flex min-h-[48px] items-center border-t border-line px-3"
-                        >
-                          {t("ben.move_lactating")}
-                        </Link>
-                      )}
                     </div>
                   )}
                 </>

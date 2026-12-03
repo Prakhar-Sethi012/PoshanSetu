@@ -122,7 +122,6 @@ export default function LoginPage() {
             {t(busy ? "ui.loading" : "login.submit")}
             {!busy && <Icon name="right" />}
           </button>
-          {isMock && <p className="text-center text-sm text-muted">{t("login.mock_hint")}</p>}
           {showDemoLogin && (
             <button
               type="button"

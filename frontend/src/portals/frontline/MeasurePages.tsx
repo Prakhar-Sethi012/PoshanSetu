@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { apiClient, ApiError } from "../../api/client";
 import type {
-  AppetiteTestResponse,
   BeneficiaryDetailNamedResponse,
   EvaluatedMeasurement,
   QualityEvaluationResult,
@@ -11,8 +10,8 @@ import type {
 } from "../../api/types";
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { newEventId, saveEvent, type OutboxState } from "../../core/outbox";
-import { Checks, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
-import { Icon } from "../../core/ui/Icon";
+import { CheckRow, Checks, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
+import { Icon, type IconName } from "../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { PhotoProof, type Photo } from "../../core/ui/proof";
@@ -91,6 +90,7 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [needPhoto, setNeedPhoto] = useState(false);
+  const [healthDone, setHealthDone] = useState(false);
   const name = personName(child);
 
   const onSubmit = (event: FormEvent) => {
@@ -205,15 +205,27 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
   }
 
   const fieldError = (field: string) => (bad === field ? t("number", { ns: "errors" }) : null);
+  const muac = readNumber(arm, 5, 30);
+  const kg = readNumber(weight, 0.3, 60);
+  // Steps open in order: photo, then body measurements (weight at least), then health signs, then appetite.
+  const bodyDone = photo !== null && kg !== null && !Number.isNaN(kg);
+  const band = muac === null || Number.isNaN(muac) ? null : muac < 11.5 ? "red" : muac < 12.5 ? "yellow" : "green";
+  const step = (number: number, icon: IconName, title: string) => (
+    <h2 className="flex items-center gap-2 text-lg font-bold">
+      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-white">
+        <Icon name={icon} size={20} />
+      </span>
+      {number}. {title}
+    </h2>
+  );
+  const unit = (label: string) => <span className="text-sm font-semibold text-muted">{label}</span>;
+
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-      <PersonCard
-        name={name}
-        sub={`${t(child.sex === "F" ? "add.girl" : "add.boy")}, ${t("measure.months", { count: months })}`}
-       
-      />
+      <PersonCard name={name} sub={`${t(child.sex === "F" ? "add.girl" : "add.boy")}, ${t("measure.months", { count: months })}`} />
+
       <section className="card flex flex-col gap-3 p-4">
-        <h2 className="font-bold">{t("measure.photo_title")}</h2>
+        {step(1, "camera", t("measure.photo_title"))}
         <PhotoProof
           label={t("measure.photo_button")}
           value={photo}
@@ -224,43 +236,83 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
           error={needPhoto ? t("measure.photo_needed") : null}
         />
       </section>
-      <Link to={`/child/${path}/voice`} className="btn-outline">
-        <Icon name="mic" />
-        {t("voice.title")}
-      </Link>
-      <section className="card flex flex-col gap-4 p-4">
-        <TextField
-          label={t("measure.weight")}
-          inputMode="decimal"
-          value={weight}
-          error={fieldError("weight")}
-          onChange={(event) => setWeight(event.target.value)}
-        />
-        <TextField
-          label={t("measure.height")}
-          inputMode="decimal"
-          value={height}
-          error={fieldError("height")}
-          onChange={(event) => setHeight(event.target.value)}
-        />
-        <Choices
-          label={t("measure.posture")}
-          value={posture}
-          options={[
-            { value: "RECUMBENT", label: t("measure.lying") },
-            { value: "STANDING", label: t("measure.standing") },
-          ]}
-          onChange={setPosture}
-        />
-        <TextField
-          label={t("measure.arm")}
-          inputMode="decimal"
-          value={arm}
-          disabled={months < 6}
-          hint={t("measure.arm_hint")}
-          error={fieldError("arm")}
-          onChange={(event) => setArm(event.target.value)}
-        />
+
+      <section className={`card flex flex-col gap-4 p-4 transition-opacity ${photo ? "" : "opacity-50"}`}>
+        {step(2, "scale", t("measure.step_body"))}
+        {!photo && <Locked text={t("measure.locked_photo")} />}
+        <fieldset disabled={!photo} className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-3">
+          <TextField
+            label={t("measure.weight")}
+            inputMode="decimal"
+            value={weight}
+            error={fieldError("weight")}
+            hint={t("measure.weight_hint")}
+            onChange={(event) => setWeight(event.target.value)}
+          />
+          <TextField
+            label={t("measure.height")}
+            inputMode="decimal"
+            value={height}
+            error={fieldError("height")}
+            onChange={(event) => setHeight(event.target.value)}
+          />
+        </div>
+        <div role="group" aria-labelledby="posture-label">
+          <p id="posture-label" className="mb-2 font-semibold">
+            {t("measure.posture")}
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            {(["RECUMBENT", "STANDING"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={posture === value}
+                className={`flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-xl border-2 font-semibold ${
+                  posture === value ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
+                }`}
+                onClick={() => setPosture(value)}
+              >
+                <span aria-hidden="true" className={`block h-2 rounded-full bg-current ${value === "RECUMBENT" ? "w-10" : "h-8 w-2"}`} />
+                {t(value === "RECUMBENT" ? "measure.lying" : "measure.standing")}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1 text-sm text-muted">{t(months < 24 ? "measure.lying_hint" : "measure.standing_hint")}</p>
+        </div>
+        <div>
+          <TextField
+            label={t("measure.arm")}
+            inputMode="decimal"
+            value={arm}
+            disabled={months < 6}
+            hint={t("measure.arm_hint")}
+            error={fieldError("arm")}
+            onChange={(event) => setArm(event.target.value)}
+          />
+          {months >= 6 && (
+            <div className="mt-2">
+              <div className="grid grid-cols-3 overflow-hidden rounded-full text-center text-sm font-bold text-white">
+                <span className={`py-1 ${band === "red" ? "bg-red-700 ring-4 ring-inset ring-black/30" : "bg-red-700/40"}`}>&lt;11.5</span>
+                <span className={`py-1 ${band === "yellow" ? "bg-amber-500 ring-4 ring-inset ring-black/30" : "bg-amber-500/40"}`}>11.5–12.5</span>
+                <span className={`py-1 ${band === "green" ? "bg-green-700 ring-4 ring-inset ring-black/30" : "bg-green-700/40"}`}>&gt;12.5</span>
+              </div>
+              {band && (
+                <p className={`mt-1 font-semibold ${band === "red" ? "text-danger" : band === "yellow" ? "text-warn" : "text-ok"}`} role="status">
+                  {t(`measure.muac_${band}`)}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+        {unit(t("measure.units"))}
+        </fieldset>
+      </section>
+
+      <section className={`card flex flex-col gap-4 p-4 transition-opacity ${bodyDone ? "" : "opacity-50"}`}>
+        {step(3, "heart", t("measure.step_health"))}
+        {!bodyDone && <Locked text={t("measure.locked_body")} />}
+        <fieldset disabled={!bodyDone} className="flex flex-col gap-4">
         <Choices label={t("measure.swelling")} value={swelling} options={oedema} onChange={setSwelling} />
         <Choices label={t("measure.feeding")} value={feeding} options={yesNo} onChange={setFeeding} />
         <TextField
@@ -271,26 +323,58 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
           onChange={(event) => setTemperature(event.target.value)}
         />
         <Checks label={t("measure.danger")} options={signs} values={danger} onChange={setDanger} />
+        <CheckRow label={t("measure.health_done")} checked={healthDone} onChange={setHealthDone} />
+        </fieldset>
       </section>
-      <section className="card p-4">
-        <Choices
-          label={t("appetite.title")}
-          value={appetite}
-          options={[
-            { value: "yes", label: t("measure.ate") },
-            { value: "no", label: t("measure.not_ate") },
-          ]}
-          onChange={setAppetite}
-        />
-        <Link to="/appetite" className="tap mt-2 font-semibold underline">
-          {t("appetite.open")}
-        </Link>
+
+      <section className={`card flex flex-col gap-3 p-4 transition-opacity ${healthDone && bodyDone ? "" : "opacity-50"}`}>
+        {step(4, "bowl", t("measure.step_appetite"))}
+        {!(healthDone && bodyDone) && <Locked text={t("measure.locked_health")} />}
+        <fieldset disabled={!(healthDone && bodyDone)} className="flex flex-col gap-3">
+        <p className="font-semibold">{t("measure.appetite_ask")}</p>
+        <div className="grid grid-cols-2 gap-3">
+          {(["yes", "no"] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={appetite === value}
+              className={`flex min-h-[64px] items-center justify-center gap-2 rounded-xl border-2 font-bold ${
+                appetite === value
+                  ? value === "yes"
+                    ? "border-transparent bg-green-700 text-white"
+                    : "border-transparent bg-red-700 text-white"
+                  : "border-line bg-card"
+              }`}
+              onClick={() => setAppetite(value)}
+            >
+              <Icon name={value === "yes" ? "check" : "close"} />
+              {t(value === "yes" ? "measure.ate" : "measure.not_ate")}
+            </button>
+          ))}
+        </div>
+        </fieldset>
       </section>
+
+      <Link to={`/child/${path}/voice`} className="btn-outline">
+        <Icon name="mic" />
+        {t("measure.speak")}
+      </Link>
       <FieldError id="measure-error">{submit.error}</FieldError>
-      <button type="submit" className="btn-primary" disabled={submit.busy}>
+      <button type="submit" className="btn-primary" disabled={submit.busy || !photo || !bodyDone || !healthDone || appetite === null}>
+        <Icon name="check" />
         {t(submit.busy ? "ui.loading" : "add.save")}
       </button>
     </form>
+  );
+}
+
+/** Says what must be done first before a step opens. */
+function Locked({ text }: { text: string }) {
+  return (
+    <p className="flex items-center gap-2 rounded-lg bg-line/60 px-3 py-2 text-sm font-semibold text-muted">
+      <Icon name="lock" size={16} />
+      {text}
+    </p>
   );
 }
 
@@ -500,91 +584,6 @@ export function VoicePage() {
             <button type="button" className="btn-outline" onClick={() => setAnswer(null)}>
               {t("ui.retry")}
             </button>
-          </>
-        )}
-      </Main>
-    </Screen>
-  );
-}
-
-export function AppetitePage() {
-  const { t } = useTranslation(["common", "errors"]);
-  const { role } = usePrincipal();
-  const submit = useSubmit();
-  const [weight, setWeight] = useState("");
-  const [age, setAge] = useState("");
-  const [eaten, setEaten] = useState("");
-  const [bad, setBad] = useState<string | null>(null);
-  const [answer, setAnswer] = useState<AppetiteTestResponse | null>(null);
-
-  const check = () => {
-    const weightKg = readNumber(weight, 0.3, 60);
-    const ageMonths = readNumber(age, 0, 72);
-    const consumed = readNumber(eaten, 0, 500);
-    setAnswer(null);
-    if (weightKg === null || Number.isNaN(weightKg)) return setBad("weight");
-    if (ageMonths === null || Number.isNaN(ageMonths)) return setBad("age");
-    if (consumed === null || Number.isNaN(consumed)) return setBad("eaten");
-    setBad(null);
-    void submit.run(async () => {
-      setAnswer(
-        await apiClient.post<AppetiteTestResponse>("/api/v1/clinical/appetite-test", {
-          weight_kg: weightKg,
-          age_months: ageMonths,
-          consumed_g: consumed,
-        }),
-      );
-    });
-  };
-  const fieldError = (field: string) => (bad === field ? t("number", { ns: "errors" }) : null);
-
-  return (
-    <Screen nav>
-      <Header
-        title={t("appetite.title")}
-        backTo={role === "ASHA" ? "/home" : "/worklist"}
-        action={<LanguageSelect />}
-      />
-      <Main>
-        <section className="card flex flex-col gap-4 p-4">
-          <TextField
-            label={t("measure.weight")}
-            inputMode="decimal"
-            value={weight}
-            error={fieldError("weight")}
-            onChange={(event) => setWeight(event.target.value)}
-          />
-          <TextField
-            label={t("appetite.age")}
-            inputMode="numeric"
-            value={age}
-            error={fieldError("age")}
-            onChange={(event) => setAge(event.target.value)}
-          />
-          <TextField
-            label={t("appetite.eaten")}
-            inputMode="decimal"
-            value={eaten}
-            error={fieldError("eaten")}
-            onChange={(event) => setEaten(event.target.value)}
-          />
-          <FieldError id="appetite-error">{submit.error}</FieldError>
-          <button type="button" className="btn-primary" disabled={submit.busy} onClick={check}>
-            {t(submit.busy ? "ui.loading" : "ui.check")}
-          </button>
-        </section>
-        {answer && (
-          <>
-            <section className="card p-4">
-              <div className="flex items-center justify-between">
-                <h2 className="font-bold">{t("result.title")}</h2>
-              </div>
-              <Row label={t("appetite.needed")} value={`${answer.required_min_dose_g} g`} />
-            </section>
-            <Notice tone={answer.passed ? "ok" : "danger"} icon={answer.passed ? "check" : "warning"}>
-              {t(answer.passed ? "appetite.pass" : "appetite.fail")}
-            </Notice>
-            <p className="text-muted">{t("preg.not_saved")}</p>
           </>
         )}
       </Main>

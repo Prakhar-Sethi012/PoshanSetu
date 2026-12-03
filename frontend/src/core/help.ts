@@ -35,7 +35,7 @@ export function helpTopic(pathname: string, role?: string): string {
     [/^\/ration/, "ration"],
     [/^\/growth/, "growth"],
     [/^\/(visits|home-visit)|^\/cases\/[^/]+\/visit/, "visits"],
-    [/^\/child\/[^/]+\/(measure|voice)|^\/appetite/, "measure"],
+    [/^\/child\/[^/]+\/(measure|voice)/, "measure"],
     [/^\/child\//, "child"],
     [/^\/(pregnant|newborn)/, "pregnant"],
     [/^\/profile/, "profile"],
@@ -51,7 +51,11 @@ const visited: string[] = [];
 
 /** Called on every page change so the back arrow knows where the user came from. */
 export function rememberPath(path: string, kind: "PUSH" | "POP" | "REPLACE") {
-  if (kind === "REPLACE" && visited.length > 0) visited[visited.length - 1] = path;
+  if (kind === "REPLACE" && visited.length > 0) {
+    visited[visited.length - 1] = path;
+    // A replace that lands on the page before it would leave the same page twice in a row.
+    if (visited[visited.length - 2] === path) visited.pop();
+  }
   else if (kind === "POP" && visited[visited.length - 2] === path) visited.pop();
   else if (visited[visited.length - 1] !== path) visited.push(path);
   if (visited.length > 50) visited.shift();
