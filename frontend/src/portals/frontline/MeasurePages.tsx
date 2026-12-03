@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { apiClient, ApiError } from "../../api/client";
 import type {
   BeneficiaryDetailNamedResponse,
   EvaluatedMeasurement,
   QualityEvaluationResult,
-  VoiceTriageResponse,
 } from "../../api/types";
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { newEventId, saveEvent, type OutboxState } from "../../core/outbox";
@@ -15,7 +14,6 @@ import { Icon, type IconName } from "../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { PhotoProof, type Photo } from "../../core/ui/proof";
-import { useToast } from "../../core/ui/Toast";
 import { ageInMonths, toDateKey } from "./aww/dates";
 import { fetchChild, useChildId } from "./ChildPages";
 import { DANGER_SIGNS, flagTone, OEDEMA, personName } from "./people";
@@ -33,11 +31,19 @@ interface Prefill {
 
 const text = (value: unknown) => (typeof value === "number" ? String(value) : "");
 
+/** Swelling grades in words: + slight, ++ moderate, +++ severe. */
+export const OEDEMA_WORD: Record<string, string> = {
+  NONE: "measure.none",
+  "+": "measure.oedema_slight",
+  "++": "measure.oedema_moderate",
+  "+++": "measure.oedema_severe",
+};
+
 export function useSigns() {
   const { t } = useTranslation("common");
   return {
     signs: DANGER_SIGNS.map((value) => ({ value, label: t(`sign.${value}`) })),
-    oedema: OEDEMA.map((value) => ({ value, label: value === "NONE" ? t("measure.none") : value })),
+    oedema: OEDEMA.map((value) => ({ value, label: t(OEDEMA_WORD[value]) })),
     yesNo: [
       { value: "yes" as const, label: t("ui.yes") },
       { value: "no" as const, label: t("ui.no") },
@@ -355,10 +361,6 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
         </fieldset>
       </section>
 
-      <Link to={`/child/${path}/voice`} className="btn-outline">
-        <Icon name="mic" />
-        {t("measure.speak")}
-      </Link>
       <FieldError id="measure-error">{submit.error}</FieldError>
       <button type="submit" className="btn-primary" disabled={submit.busy || !photo || !bodyDone || !healthDone || appetite === null}>
         <Icon name="check" />
@@ -432,161 +434,5 @@ function MeasureResult({
         </Link>
       )}
     </>
-  );
-}
-
-const LANGS = [
-  { value: "mr", label: "मराठी" },
-  { value: "hi", label: "हिन्दी" },
-  { value: "en", label: "English" },
-  { value: "gon", label: "गोंडी" },
-];
-
-function toBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
-    reader.onerror = () => reject(new Error("read failed"));
-    reader.readAsDataURL(blob);
-  });
-}
-
-const MAX_AUDIO = 7_000_000;
-
-export function VoicePage() {
-  const { t } = useTranslation(["common", "errors"]);
-  const { pid, path } = useChildId();
-  const principal = usePrincipal();
-  const navigate = useNavigate();
-  const toast = useToast();
-  const submit = useSubmit();
-  const [lang, setLang] = useState("mr");
-  const [words, setWords] = useState("");
-  const [recording, setRecording] = useState(false);
-  const [answer, setAnswer] = useState<VoiceTriageResponse | null>(null);
-  const recorder = useRef<MediaRecorder | null>(null);
-  const gone = useRef(false);
-
-  useEffect(() => {
-    gone.current = false;
-    return () => {
-      gone.current = true;
-      if (recorder.current?.state === "recording") recorder.current.stop();
-    };
-  }, []);
-
-  const send = (extra: { transcript_text?: string; audio_base64?: string }) =>
-    submit.run(async () => {
-      setAnswer(
-        await apiClient.post<VoiceTriageResponse>("/api/v1/voice/triage", {
-          pseudonym_id: pid,
-          awc_id: principal.awc_id,
-          language: lang,
-          ...extra,
-        }),
-      );
-    });
-
-  const toggle = async () => {
-    if (recorder.current?.state === "recording") return recorder.current.stop();
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (gone.current) return stream.getTracks().forEach((track) => track.stop());
-      const parts: Blob[] = [];
-      const media = new MediaRecorder(stream);
-      recorder.current = media;
-      media.ondataavailable = (event) => parts.push(event.data);
-      media.onstop = () => {
-        stream.getTracks().forEach((track) => track.stop());
-        if (gone.current) return;
-        setRecording(false);
-        void toBase64(new Blob(parts)).then((audio) =>
-          audio.length > MAX_AUDIO ? toast(t("voice.too_long")) : send({ audio_base64: audio }),
-        );
-      };
-      media.start();
-      setRecording(true);
-    } catch {
-      toast(t("voice.no_mic"));
-    }
-  };
-
-  const found = answer?.extracted_measurements ?? {};
-  const show = (key: string) =>
-    typeof found[key] === "number" || typeof found[key] === "string" ? String(found[key]) : "—";
-
-  return (
-    <Screen nav>
-      <Header title={t("voice.title")} backTo={`/child/${path}/measure`} action={<LanguageSelect />} />
-      <Main>
-        <Choices label={t("language")} value={lang} options={LANGS} onChange={setLang} />
-        <div className="flex flex-col items-center gap-2">
-          <button
-            type="button"
-            aria-pressed={recording}
-            aria-label={t(recording ? "voice.stop" : "voice.tap")}
-            disabled={submit.busy}
-            className={`flex h-28 w-28 items-center justify-center rounded-full text-white disabled:opacity-50 ${
-              recording ? "bg-red-700" : "bg-brand-dark"
-            }`}
-            onClick={() => void toggle()}
-          >
-            <Icon name="mic" size={48} />
-          </button>
-          <p className="font-semibold">{t(recording ? "voice.stop" : "voice.tap")}</p>
-        </div>
-        <section className="card flex flex-col gap-3 p-4">
-          <TextField
-            label={t("voice.type")}
-            value={words}
-            maxLength={4000}
-            onChange={(event) => setWords(event.target.value)}
-          />
-          <button
-            type="button"
-            className="btn-outline"
-            disabled={submit.busy || !words.trim()}
-            onClick={() => void send({ transcript_text: words.trim() })}
-          >
-            {t(submit.busy ? "ui.loading" : "ui.check")}
-          </button>
-          <FieldError id="voice-error">{submit.error}</FieldError>
-        </section>
-        {answer && (
-          <section className="card p-4">
-            <div className="mb-2 flex items-center justify-between">
-              <h2 className="font-bold">{t("voice.please_check")}</h2>
-            </div>
-            <Row label={t("measure.weight")} value={show("weight_kg")} />
-            <Row label={t("measure.height")} value={show("height_cm")} />
-            <Row label={t("measure.arm")} value={show("muac_cm")} />
-            <Row label={t("measure.swelling")} value={show("oedema_grade")} />
-            <Row
-              label={t("measure.danger")}
-              value={answer.extracted_danger_signs.map((sign) => t(`sign.${sign}`)).join(", ") || "—"}
-            />
-          </section>
-        )}
-        {answer && (
-          <>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() =>
-                navigate(`/child/${path}/measure`, {
-                  replace: true,
-                  state: { prefill: { ...found, danger_signs: answer.extracted_danger_signs } },
-                })
-              }
-            >
-              {t("voice.use")}
-            </button>
-            <button type="button" className="btn-outline" onClick={() => setAnswer(null)}>
-              {t("ui.retry")}
-            </button>
-          </>
-        )}
-      </Main>
-    </Screen>
   );
 }

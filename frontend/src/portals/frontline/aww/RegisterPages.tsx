@@ -7,6 +7,7 @@ import { Icon } from "../../../core/ui/Icon";
 import { Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
 import { useToast } from "../../../core/ui/Toast";
 import { CATEGORIES, type CategoryId } from "./categories";
+import { CategoryCard } from "./CategoryCard";
 import { normalizeLoginId } from "../../entry/loginRules";
 import { shiftDay, toDateKey } from "./dates";
 import {
@@ -30,8 +31,6 @@ const TARGET: Record<CategoryId, string> = {
   adolescent: "/beneficiaries/add/adolescent",
 };
 
-const ORDER: CategoryId[] = ["infant", "toddler", "preschool", "pregnant", "lactating", "adolescent"];
-
 export function AddTypePage() {
   const { t } = useTranslation("common");
   return (
@@ -40,18 +39,9 @@ export function AddTypePage() {
       <Main>
         <h2 className="text-xl font-bold">{t("type.ask")}</h2>
         <div className="grid grid-cols-2 gap-3">
-          {ORDER.map((id) => (
-            <Link
-              key={id}
-              to={TARGET[id]}
-              className="flex min-h-[170px] flex-col items-center justify-between rounded-2xl border-2 border-brand-dark bg-card p-3 text-center font-bold"
-            >
-              <img
-                src={CATEGORIES.find((item) => item.id === id)?.art}
-                alt=""
-                className="h-24 w-24 rounded-full bg-white object-cover"
-              />
-              {t(`cat.${id}`)}
+          {CATEGORIES.map((item) => (
+            <Link key={item.id} to={TARGET[item.id]} className="block rounded-2xl" aria-label={t(`cat.${item.id}`)}>
+              <CategoryCard category={item} showCount={false} />
             </Link>
           ))}
         </div>

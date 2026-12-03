@@ -355,7 +355,10 @@
     "locked_photo": "Take the photo first.",
     "locked_body": "Fill the weight first.",
     "locked_health": "Finish the health signs first.",
-    "health_done": "I have checked all health signs"
+    "health_done": "I have checked all health signs",
+    "oedema_slight": "Slight",
+    "oedema_moderate": "Moderate",
+    "oedema_severe": "Severe"
   },
   "sign": {
     "NOT_ABLE_TO_DRINK": "Cannot drink",
