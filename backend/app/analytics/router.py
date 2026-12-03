@@ -2,11 +2,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analytics.district_summary import DistrictSummaryKPI
-from app.analytics.live_queries import query_live_district_summary, query_live_supply_forecast
+from app.analytics.live_queries import (
+    query_live_district_summary,
+    query_live_supply_forecast,
+    query_nfhs_benchmarks,
+    query_random_audit_sample,
+)
 from app.analytics.supply_forecast import (
     BlockSupplyForecast,
     suppress_supply_forecasts,
@@ -49,3 +54,26 @@ async def supply_forecast_suppressed(
 ) -> list[dict[str, Any]]:
     rows = await query_live_supply_forecast(db, principal)
     return suppress_supply_forecasts(rows)
+
+
+@router.get("/nfhs-benchmarks")
+async def nfhs_benchmarks(
+    principal: DistrictExecutivePrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    return await query_nfhs_benchmarks(db, principal)
+
+
+@router.get("/random-audit-sample")
+async def random_audit_sample(
+    principal: DistrictQualityAlertsPrincipal,
+    sample_size: int = Query(default=10, ge=1, le=50),
+    block_id: str | None = Query(default=None, max_length=64),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    return await query_random_audit_sample(
+        db,
+        principal,
+        sample_size=sample_size,
+        block_id=block_id,
+    )

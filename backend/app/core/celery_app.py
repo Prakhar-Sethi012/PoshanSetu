@@ -8,7 +8,7 @@ celery_app = Celery(
     "poshan_setu",
     broker=REDIS_URL,
     backend=REDIS_URL,
-    include=["app.cases.tasks", "app.handovers.tasks"],
+    include=["app.cases.tasks", "app.handovers.tasks", "app.quality.tasks"],
 )
 
 celery_app.conf.update(
@@ -30,6 +30,10 @@ celery_app.conf.update(
         "handover-anticollusion-1h": {
             "task": "app.handovers.tasks.handover_anticollusion_check",
             "schedule": 3600.0,
+        },
+        "compute-nightly-awc-quality-scores": {
+            "task": "app.quality.tasks.compute_nightly_awc_quality_scores",
+            "schedule": crontab(hour=23, minute=45),  # 05:15 IST nightly
         },
     },
 )

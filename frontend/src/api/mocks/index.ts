@@ -798,7 +798,7 @@ export const MOCK_AUDIT_VERIFY: AuditVerifyResult = {
 export const MOCK_DISTRICT_SUMMARY: DistrictSummaryKPI = {
   computed_at: "2026-11-28T11:00:00Z",
   district_id: "GDC",
-  total_children: 9000,
+  total_children: 6000,
   total_measurements: 22100,
   valid_measurements: 20850,
   biv_flagged_count: 320,
@@ -822,7 +822,7 @@ export const MOCK_SUPPLY_FORECAST: SuppressedSupplyForecastRow[] = [
     complicated_sam_count: "<5",
     anaemic_pw_count: 6,
     rutf_sachets_30d: 1050,
-    f75_f100_packets_30d: 120,
+    f75_f100_packets_30d: "<5",
     ifa_tablets_30d: 210,
     current_rutf_stock: 350,
     current_ifa_stock: 77,
@@ -830,6 +830,10 @@ export const MOCK_SUPPLY_FORECAST: SuppressedSupplyForecastRow[] = [
     ifa_days_of_stock: 11.0,
     rutf_stockout_alert: true,
     ifa_stockout_alert: true,
+    weekly_thr_packets: 98,
+    weekly_ifa_doses: 49,
+    weekly_ors_zinc_kits: "<5",
+    nrc_bed_utilization_pct: "<5",
   },
 ];
 
@@ -1418,6 +1422,9 @@ export function getMockFixture<T>(
   if (m === "GET" && normalized === "/api/v1/ingest/batches") {
     return MOCK_INGESTION_BATCHES as T;
   }
+  if (m === "GET" && /^\/api\/v1\/ingest\/batches\/[^/]+\/receipt$/.test(normalized)) {
+    return MOCK_INGESTION_BATCHES[0] as T;
+  }
   if (m === "GET" && normalized === "/api/v1/measurements") {
     return MOCK_MEASUREMENT_LIST as T;
   }
@@ -1463,6 +1470,26 @@ export function getMockFixture<T>(
   if (m === "GET" && normalized === "/api/v1/ml/model-info") {
     return MOCK_ML_MODEL_INFO as T;
   }
+  if (m === "GET" && normalized === "/api/v1/ml/evaluation-metrics") {
+    return {
+      model_version: MOCK_ML_MODEL_INFO.model_version,
+      mode: MOCK_ML_MODEL_INFO.mode,
+      feature_count: MOCK_ML_MODEL_INFO.feature_names.length,
+      training_rows: MOCK_ML_MODEL_INFO.training_rows,
+      training_seconds: MOCK_ML_MODEL_INFO.training_seconds,
+      trained_at: "2026-11-28T11:00:00Z",
+      metrics: { deterioration_f1: 0.9311, deterioration_pr_auc: 0.9848 },
+    } as T;
+  }
+  if (m === "POST" && normalized === "/api/v1/ml/toggle-mode") {
+    return {
+      model_version: MOCK_ML_MODEL_INFO.model_version,
+      previous_mode: MOCK_ML_MODEL_INFO.mode,
+      mode: "active",
+      updated_by: effectiveRole,
+      updated_at: "2026-11-28T11:00:00Z",
+    } as T;
+  }
 
   // Voice & Webhooks
   if (m === "GET" && normalized === "/api/v1/voice/supported-languages") {
@@ -1486,6 +1513,15 @@ export function getMockFixture<T>(
   if (m === "POST" && normalized === "/api/v1/webhooks/dispatch-safe") {
     return MOCK_DISPATCH_SAFE as T;
   }
+  if (m === "POST" && normalized === "/api/v1/webhooks/notifications") {
+    return {
+      notif_id: "stub-notif-001",
+      delivery_status: "DELIVERED",
+      sent_at: "2026-11-28T11:00:00Z",
+      delivered_at: "2026-11-28T11:01:00Z",
+      clicked_at: null,
+    } as T;
+  }
 
   // Analytics
   if (m === "GET" && normalized === "/api/v1/analytics/district-summary") {
@@ -1497,6 +1533,49 @@ export function getMockFixture<T>(
       normalized === "/api/v1/analytics/supply-forecast/suppressed")
   ) {
     return MOCK_SUPPLY_FORECAST as T;
+  }
+  if (m === "GET" && normalized === "/api/v1/analytics/nfhs-benchmarks") {
+    return {
+      district_id: "GDC",
+      computed_at: "2026-11-28T11:00:00Z",
+      total_children: 6000,
+      sam_count: 720,
+      mam_count: 1950,
+      live_wasting_pct: 29.8,
+      live_severe_wasting_pct: 16.4,
+      nfhs5_gadchiroli_wasting_pct: 30.0,
+      nfhs5_gadchiroli_severe_wasting_pct: 16.5,
+      nfhs5_maharashtra_wasting_pct: 25.6,
+      nfhs5_maharashtra_severe_wasting_pct: 10.9,
+      nfhs5_india_wasting_pct: 19.3,
+      nfhs5_india_severe_wasting_pct: 7.7,
+      wasting_delta_vs_gadchiroli_pp: -0.2,
+      severe_wasting_delta_vs_gadchiroli_pp: -0.1,
+    } as T;
+  }
+  if (m === "GET" && normalized === "/api/v1/analytics/random-audit-sample") {
+    return {
+      computed_at: "2026-11-28T11:00:00Z",
+      requested_sample_size: 10,
+      sample_size: 1,
+      criteria: "NORMAL_VALID_UNFLAGGED",
+      items: [
+        {
+          pseudonym_id: "PS-GDC-AUDIT01",
+          awc_id: "AWC-GDC-001",
+          village_lgd_code: "538401",
+          sector_id: "GDC-SEC-01",
+          block_id: "GDC-BLK-01",
+          measurement_id: "MEAS-AUDIT-01",
+          measurement_date: "2026-11-25",
+          whz: -0.35,
+          waz: -0.4,
+          haz: -0.5,
+          care_level: "ROUTINE_AWC",
+          quality_status: "VALID",
+        },
+      ],
+    } as T;
   }
 
   // Demo Harness
