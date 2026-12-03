@@ -35,7 +35,7 @@ export function helpTopic(pathname: string, role?: string): string {
     [/^\/ration/, "ration"],
     [/^\/growth/, "growth"],
     [/^\/(visits|home-visit)|^\/cases\/[^/]+\/visit/, "visits"],
-    [/^\/child\/[^/]+\/(measure|voice)/, "measure"],
+    [/^\/child\/[^/]+\/measure/, "measure"],
     [/^\/child\//, "child"],
     [/^\/(pregnant|newborn)/, "pregnant"],
     [/^\/profile/, "profile"],

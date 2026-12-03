@@ -355,7 +355,10 @@
     "locked_photo": "पहले फ़ोटो लें।",
     "locked_body": "पहले वज़न भरें।",
     "locked_health": "पहले स्वास्थ्य के लक्षण पूरे करें।",
-    "health_done": "मैंने सभी स्वास्थ्य लक्षण जाँच लिए"
+    "health_done": "मैंने सभी स्वास्थ्य लक्षण जाँच लिए",
+    "oedema_slight": "हल्की",
+    "oedema_moderate": "मध्यम",
+    "oedema_severe": "गंभीर"
   },
   "sign": {
     "NOT_ABLE_TO_DRINK": "पी नहीं पाता",

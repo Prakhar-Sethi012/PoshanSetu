@@ -37,7 +37,7 @@ import { ChildCardPage, ChildProfilePage, FindAbhaPage, VerifyPage } from "./por
 import ConsentPage from "./portals/frontline/ConsentPage";
 import { GrowthChildPage, GrowthPage } from "./portals/frontline/GrowthPages";
 import { NewbornPage, PregnantPage } from "./portals/frontline/MaternalPages";
-import { MeasurePage, VoicePage } from "./portals/frontline/MeasurePages";
+import { MeasurePage } from "./portals/frontline/MeasurePages";
 import { HelpPage, OutboxPage } from "./portals/frontline/MorePages";
 import { CosignPage, GiveRationPage, RationConfirmPage } from "./portals/frontline/RationPages";
 import { HomeVisitPage, HomeVisitsPage } from "./portals/frontline/VisitPages";
@@ -185,7 +185,6 @@ export default function App() {
         <Route element={<RoleOnly roles={FRONTLINE} />}>
           <Route path="/child/:pid" element={<ChildProfilePage />} />
           <Route path="/child/:pid/measure" element={<MeasurePage />} />
-          <Route path="/child/:pid/voice" element={<VoicePage />} />
           <Route path="/child/:pid/card" element={<ChildCardPage />} />
           <Route path="/child/:pid/consent" element={<ConsentPage />} />
           <Route path="/child/:pid/verify" element={<VerifyPage />} />
