@@ -26,7 +26,6 @@
     "demo_data": "Demo data",
     "coming_soon": "This will come in the next version.",
     "lang_fallback": "{{language}} is not translated yet. Showing English.",
-    "helpline": "Helpline",
     "online": "Online",
     "offline": "No internet",
     "yes": "Yes",
@@ -89,7 +88,7 @@
     "confirm_password": "Type it again",
     "save": "Save password",
     "done": "Demo finished. Your real password was not changed.",
-    "no_otp": "Not getting the OTP? Call the helpline"
+    "no_otp": "Not getting the OTP? Ask your supervisor."
   },
   "beneficiary_info": {
     "title": "For mothers and families",
@@ -337,7 +336,10 @@
     "danger": "Danger signs",
     "months": "{{count}} months",
     "ate": "Ate well",
-    "not_ate": "Did not eat"
+    "not_ate": "Did not eat",
+    "photo_title": "Photo at the check-up",
+    "photo_button": "Take a photo of the child",
+    "photo_needed": "Take a photo of the child first."
   },
   "sign": {
     "NOT_ABLE_TO_DRINK": "Cannot drink",
@@ -834,9 +836,8 @@
     "ration": {
       "title": "Giving ration",
       "s1": "Step 1: scan the child's QR card.",
-      "s2": "Step 2: scan the QR on the packet.",
-      "s3": "Step 3: the beneficiary confirms on their own phone, and you hold Ration given on yours.",
-      "s4": "If the camera does not open, tap Photo of QR or Type code."
+      "s2": "Step 2: the beneficiary confirms on their own phone, and you hold Ration given on yours.",
+      "s3": "If the camera does not open, tap Photo of QR or Type code."
     },
     "growth": {
       "title": "Growth monitoring",
@@ -905,7 +906,7 @@
       "title": "Using the app",
       "s1": "Use the bottom bar to move between pages.",
       "s2": "Tap ? at the top of any page for help on that page.",
-      "s3": "If you are stuck, call the helpline."
+      "s3": "If you are stuck, ask your supervisor."
     }
   },
   "hold": {

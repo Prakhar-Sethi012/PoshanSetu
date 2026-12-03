@@ -5,7 +5,6 @@ import { Icon } from "../../core/ui/Icon";
 import {
   FieldError,
   Header,
-  Helpline,
   LanguageSelect,
   Main,
   Screen,
@@ -176,7 +175,6 @@ export default function ResetPasswordPage() {
         </form>
         <div className="card bg-warn-soft p-4 text-center text-warn">
           {t("reset.no_otp")}
-          <Helpline />
         </div>
       </Main>
     </Screen>

@@ -61,6 +61,15 @@
   font-size: 120%;
 }
 
+/* Hindi letters read small, so the whole app is a little bigger in Hindi. */
+:root[lang="hi"] {
+  font-size: 112.5%;
+}
+
+:root[lang="hi"][data-font-size="large"] {
+  font-size: 135%;
+}
+
 body {
   @apply bg-line text-ink antialiased;
   font-family: "Outfit", "Noto Sans", "Noto Sans Devanagari", "Nirmala UI", system-ui, sans-serif;

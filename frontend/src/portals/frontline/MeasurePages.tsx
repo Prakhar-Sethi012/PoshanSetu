@@ -15,6 +15,7 @@ import { Checks, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } 
 import { Icon } from "../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
+import { PhotoProof, type Photo } from "../../core/ui/proof";
 import { useToast } from "../../core/ui/Toast";
 import { ageInMonths, toDateKey } from "./aww/dates";
 import { fetchChild, useChildId } from "./ChildPages";
@@ -88,6 +89,8 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
   const [appetite, setAppetite] = useState<YesNo | null>(null);
   const [bad, setBad] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [needPhoto, setNeedPhoto] = useState(false);
   const name = personName(child);
 
   const onSubmit = (event: FormEvent) => {
@@ -97,6 +100,11 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
     const muacCm = readNumber(arm, 5, 30);
     const temperatureC = readNumber(temperature, 30, 45);
     setBad(null);
+    // The photo proves the child was there for the check-up.
+    if (!photo) {
+      setNeedPhoto(true);
+      return;
+    }
     if (weightKg === null || Number.isNaN(weightKg)) return setBad("weight");
     if (Number.isNaN(heightCm)) return setBad("height");
     if (Number.isNaN(muacCm)) return setBad("arm");
@@ -204,6 +212,18 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
         sub={`${t(child.sex === "F" ? "add.girl" : "add.boy")}, ${t("measure.months", { count: months })}`}
        
       />
+      <section className="card flex flex-col gap-3 p-4">
+        <h2 className="font-bold">{t("measure.photo_title")}</h2>
+        <PhotoProof
+          label={t("measure.photo_button")}
+          value={photo}
+          onChange={(next) => {
+            setPhoto(next);
+            setNeedPhoto(false);
+          }}
+          error={needPhoto ? t("measure.photo_needed") : null}
+        />
+      </section>
       <Link to={`/child/${path}/voice`} className="btn-outline">
         <Icon name="mic" />
         {t("voice.title")}

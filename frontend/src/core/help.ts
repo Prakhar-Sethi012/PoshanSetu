@@ -7,7 +7,7 @@ export const HELP_STEPS: Record<string, number> = {
   beneficiaries: 4,
   add: 5,
   daily: 4,
-  ration: 4,
+  ration: 3,
   growth: 4,
   visits: 3,
   child: 3,

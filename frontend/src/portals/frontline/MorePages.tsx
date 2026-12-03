@@ -8,7 +8,7 @@ import { useSettings } from "../../core/settings/SettingsContext";
 import { speak } from "../../core/ui/capture";
 import { Notice, Tag, type Tone } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
-import { Header, Helpline, LanguageSelect, Main, Screen, SectionTitle, useOnline } from "../../core/ui/layout";
+import { Header, LanguageSelect, Main, Screen, SectionTitle, useOnline } from "../../core/ui/layout";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
 
@@ -124,7 +124,6 @@ export function HelpPage() {
             </Link>
           ))}
         </div>
-        <Helpline />
       </Main>
     </Screen>
   );

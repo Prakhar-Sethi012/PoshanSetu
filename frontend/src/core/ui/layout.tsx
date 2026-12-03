@@ -4,7 +4,6 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import type { Role } from "../../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { helpTopic, previousPath } from "../help";
-import { readOutbox } from "../outbox";
 import { LANGUAGES, isTranslated } from "../../i18n/languages";
 import { useSettings } from "../settings/SettingsContext";
 import { Icon, type IconName } from "./Icon";
@@ -57,35 +56,35 @@ export function Header({ title, subtitle, backTo, action, children }: HeaderProp
           <h1 className="break-words text-xl font-bold leading-tight">{title}</h1>
           {subtitle && <p className="text-sm leading-tight">{subtitle}</p>}
         </div>
+        {action}
         {pathname !== "/help" && (
           <Link
             to={`/help?topic=${helpTopic(pathname, principal?.role)}&from=${encodeURIComponent(here)}`}
-            className="tap -mr-1 rounded-full"
+            className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
             aria-label={t("help.this_page")}
           >
-            <Icon name="help" />
+            <Icon name="help" size={26} />
           </Link>
         )}
-        {action}
       </div>
       {children}
     </header>
   );
 }
 
+/** The pill shows only the language's short code (EN, HI, MR…); the list opened from it shows full names. */
 export function LanguageSelect({ onHeader = true }: { onHeader?: boolean }) {
   const { t } = useTranslation("common");
   const { language, update } = useSettings();
   const toast = useToast();
   const pill = onHeader ? "border-white text-white" : "border-line text-ink";
   return (
-    <span className={`relative flex min-h-[48px] items-center rounded-full border ${pill}`}>
-      <span className="pointer-events-none absolute left-3">
-        <Icon name="translate" size={18} />
-      </span>
+    <span className={`relative flex min-h-[44px] min-w-[64px] items-center justify-center gap-1 rounded-full border px-3 font-bold ${pill}`}>
+      <Icon name="translate" size={18} />
+      <span aria-hidden="true">{language.toUpperCase()}</span>
       <select
         aria-label={t("language")}
-        className="min-h-[48px] max-w-[8.5rem] cursor-pointer appearance-none truncate rounded-full bg-transparent pl-9 pr-8 font-semibold"
+        className="absolute inset-0 h-full w-full cursor-pointer appearance-none rounded-full opacity-0"
         value={language}
         onChange={(event) => {
           const code = event.target.value;
@@ -102,9 +101,6 @@ export function LanguageSelect({ onHeader = true }: { onHeader?: boolean }) {
           </option>
         ))}
       </select>
-      <span className="pointer-events-none absolute right-3">
-        <Icon name="down" size={16} />
-      </span>
     </span>
   );
 }
@@ -190,16 +186,6 @@ export function FieldError({ id, children }: { id: string; children: ReactNode }
   ) : null;
 }
 
-export function Helpline() {
-  const { t } = useTranslation("common");
-  return (
-    <p className="flex items-center justify-center gap-2 py-2 text-muted">
-      <Icon name="phone" size={18} />
-      {t("ui.helpline")} 1800-XXX-XXXX
-    </p>
-  );
-}
-
 export function useOnline(): boolean {
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
@@ -214,21 +200,18 @@ export function useOnline(): boolean {
   return online;
 }
 
+/** A small dot: green when online, red when there is no internet. Tapping it opens the records waiting to be sent. */
 export function OnlinePill() {
   const { t } = useTranslation("common");
   const online = useOnline();
-  const { principal } = useAuth();
-  const waiting = principal
-    ? readOutbox(principal).filter((item) => item.state === "waiting" || item.state === "problem").length
-    : 0;
   return (
     <Link
       to="/outbox"
-      className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-white px-3 py-1 text-sm"
+      className="inline-flex h-10 w-10 items-center justify-center rounded-full"
+      aria-label={t(online ? "ui.online" : "ui.offline")}
+      title={t(online ? "ui.online" : "ui.offline")}
     >
-      <span className={`h-2.5 w-2.5 rounded-full ${online ? "bg-green-400" : "bg-amber-400"}`} />
-      {t(online ? "ui.online" : "ui.offline")}
-      {waiting > 0 && ` · ${t("outbox.waiting")}: ${waiting}`}
+      <span className={`h-3.5 w-3.5 rounded-full ring-2 ring-white ${online ? "bg-green-500" : "bg-red-600"}`} />
     </Link>
   );
 }
