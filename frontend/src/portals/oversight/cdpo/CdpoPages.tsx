@@ -10,8 +10,9 @@ import type {
 } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { AskBox, Notice, Row, Tag } from "../../../core/ui/forms";
-import { FieldError, SectionTitle } from "../../../core/ui/layout";
+import { FieldError, SectionTitle, Empty } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
+import { Icon, type IconName } from "../../../core/ui/Icon";
 import { useDateText } from "../../frontline/ChildPages";
 import { MenuRow, OfficerScreen, Tile } from "../shared";
 
@@ -89,7 +90,7 @@ function AlertControls({ batchOn }: { batchOn: boolean }) {
 
   return (
     <>
-      <SectionTitle>{t("alerts.title")}</SectionTitle>
+      <SectionTitle icon="warning">{t("alerts.title")}</SectionTitle>
       <section className="card flex flex-col gap-3 p-4">
         <p className="font-bold">{t("alerts.quiet")}</p>
         <p className="text-sm text-muted">{t("alerts.quiet_sub")}</p>
@@ -149,50 +150,72 @@ export function StockPage() {
   return (
     <OfficerScreen title={t("stock.title")} backTo="/home">
       <LoadView result={result} reload={reload}>
-        {(rows) => (
-          <>
-            <SectionTitle>{t("stock.sub")}</SectionTitle>
-            {rows.length === 0 && <p className="card p-4">{t("consent.nothing")}</p>}
-            {rows.map((row) => (
-              <article key={row.block_id} className="card flex flex-col gap-2 p-4">
-                <h2 className="text-lg font-bold">{row.block_name}</h2>
-                <div className="grid grid-cols-3 gap-2">
-                  <Tile value={row.uncomplicated_sam_count} label={t("flag.SAM_UNCOMPLICATED")} tone="warn" />
-                  <Tile value={row.complicated_sam_count} label={t("flag.SAM_COMPLICATED")} tone="danger" />
-                  <Tile value={row.anaemic_pw_count} label={t("flag.PW_ANAEMIA")} tone="warn" />
-                </div>
-                <Item
-                  name={t("stock.rutf")}
-                  need={row.rutf_sachets_30d}
-                  have={row.current_rutf_stock}
-                  days={row.rutf_days_of_stock}
-                  low={row.rutf_stockout_alert}
-                />
-                <Item
-                  name={t("stock.ifa")}
-                  need={row.ifa_tablets_30d}
-                  have={row.current_ifa_stock}
-                  days={row.ifa_days_of_stock}
-                  low={row.ifa_stockout_alert}
-                />
-                <Row label={t("stock.milk")} value={row.f75_f100_packets_30d} />
-              </article>
-            ))}
-          </>
-        )}
+        {(rows) => {
+          const low = rows.reduce(
+            (sum, row) => sum + (row.rutf_stockout_alert ? 1 : 0) + (row.ifa_stockout_alert ? 1 : 0),
+            0,
+          );
+          return (
+            <>
+              {rows.length > 0 && (
+                <Notice tone={low > 0 ? "danger" : "ok"} icon={low > 0 ? "warning" : "check"}>
+                  {low > 0 ? t("stock.summary_low", { count: low }) : t("stock.summary_ok")}
+                </Notice>
+              )}
+              <SectionTitle icon="box">{t("stock.sub")}</SectionTitle>
+              {rows.length === 0 && <Empty>{t("consent.nothing")}</Empty>}
+              {rows.map((row) => (
+                <article key={row.block_id} className="card flex flex-col gap-3 p-4">
+                  <h2 className="flex items-center gap-2 text-lg font-bold">
+                    <Icon name="home" size={20} />
+                    {row.block_name}
+                  </h2>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Tile value={row.uncomplicated_sam_count} label={t("flag.SAM_UNCOMPLICATED")} tone="warn" />
+                    <Tile value={row.complicated_sam_count} label={t("flag.SAM_COMPLICATED")} tone="danger" />
+                    <Tile value={row.anaemic_pw_count} label={t("flag.PW_ANAEMIA")} tone="warn" />
+                  </div>
+                  <Item
+                    icon="box"
+                    name={t("stock.rutf")}
+                    need={row.rutf_sachets_30d}
+                    have={row.current_rutf_stock}
+                    days={row.rutf_days_of_stock}
+                    low={row.rutf_stockout_alert}
+                  />
+                  <Item
+                    icon="heart"
+                    name={t("stock.ifa")}
+                    need={row.ifa_tablets_30d}
+                    have={row.current_ifa_stock}
+                    days={row.ifa_days_of_stock}
+                    low={row.ifa_stockout_alert}
+                  />
+                  <div className="flex items-center gap-3 rounded-xl bg-brand-soft p-3">
+                    <Icon name="bowl" />
+                    <span className="min-w-0 flex-1 font-semibold">{t("stock.milk")}</span>
+                    <span className="text-lg font-bold">{row.f75_f100_packets_30d}</span>
+                  </div>
+                </article>
+              ))}
+            </>
+          );
+        }}
       </LoadView>
     </OfficerScreen>
   );
 }
 
-/** The server sends 0 when no stock was ever entered, so 0 must not be shown as "finished". */
+/** One item: a bar of stock against the month's need, days left, and how much to order. 0 means stock was never entered. */
 function Item({
+  icon,
   name,
   need,
   have,
   days,
   low,
 }: {
+  icon: IconName;
   name: string;
   need: number;
   have: number;
@@ -200,22 +223,46 @@ function Item({
   low: boolean;
 }) {
   const { t } = useTranslation("common");
+  const share = need > 0 ? Math.min(100, Math.round((have / need) * 100)) : 100;
+  const order = Math.max(0, need - have);
   return (
-    <div className="border-t border-line pt-2">
+    <div className="flex flex-col gap-2 rounded-xl border border-line p-3">
       <p className="flex items-center justify-between gap-2 font-bold">
-        {name}
+        <span className="flex items-center gap-2">
+          <span className={`flex h-9 w-9 items-center justify-center rounded-full ${low ? "bg-red-100 text-danger" : "bg-ok-soft text-ok"}`}>
+            <Icon name={icon} size={20} />
+          </span>
+          {name}
+        </span>
         {have > 0 && <Tag tone={low ? "danger" : "ok"}>{t(low ? "stock.low" : "stock.enough")}</Tag>}
       </p>
-      <Row label={t("stock.need")} value={need} />
       {have > 0 ? (
         <>
-          <Row label={t("stock.have")} value={have} />
-          <Row label={t("stock.days")} value={Math.floor(days)} />
+          <div className="flex items-end justify-between gap-2">
+            <span className="text-2xl font-bold">
+              {have}
+              <span className="text-base font-normal text-muted"> / {need}</span>
+            </span>
+            <span className={`font-bold ${low ? "text-danger" : "text-ok"}`}>{t("stock.lasts", { days: Math.floor(days) })}</span>
+          </div>
+          <span className="h-3 overflow-hidden rounded-full bg-line" aria-hidden="true">
+            <span className={`block h-full rounded-full ${low ? "bg-red-700" : "bg-green-700"}`} style={{ width: `${share}%` }} />
+          </span>
+          <p className="text-sm text-muted">{t("stock.of_need", { pct: share })}</p>
+          {order > 0 && (
+            <p className="flex items-center gap-2 rounded-lg bg-warn-soft px-3 py-2 font-bold text-warn">
+              <Icon name="plus" size={18} />
+              {t("stock.order", { count: order })}
+            </p>
+          )}
         </>
       ) : (
-        <Notice tone="grey" icon="warning">
-          {t("stock.none")}
-        </Notice>
+        <>
+          <Row label={t("stock.need")} value={need} />
+          <Notice tone="grey" icon="warning">
+            {t("stock.none")}
+          </Notice>
+        </>
       )}
     </div>
   );

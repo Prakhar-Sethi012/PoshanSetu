@@ -23,7 +23,7 @@
     "close": "Close",
     "loading": "Loading…",
     "retry": "Try again",
-    "demo_data": "Demo data",
+    "demo_data": "Sample data",
     "coming_soon": "This will come in the next version.",
     "lang_fallback": "{{language}} is not translated yet. Showing English.",
     "online": "Online",
@@ -66,8 +66,8 @@
     "hide": "Hide password",
     "forgot": "Forgot password?",
     "submit": "Login",
-    "mock_hint": "Demo mode: any number and any 4 digits work.",
-    "demo_button": "Demo login (no password)",
+    "mock_hint": "Prototype: any 10-digit number and any 4 digits work.",
+    "demo_button": "Quick login (no password)",
     "need_help": "Need help?"
   },
   "reset": {
@@ -79,7 +79,7 @@
     "send_otp": "Send OTP",
     "enter_otp": "Enter the 6-digit OTP",
     "sent_to": "For {{phone}}",
-    "demo_otp": "Demo OTP: {{otp}} (no SMS is sent)",
+    "demo_otp": "Your OTP: {{otp}}",
     "resend": "Resend OTP",
     "resend_in": "Resend OTP in {{time}}",
     "verify": "Verify OTP",
@@ -87,7 +87,7 @@
     "new_password": "New password (4 digits)",
     "confirm_password": "Type it again",
     "save": "Save password",
-    "done": "Demo finished. Your real password was not changed.",
+    "done": "Password changed. Log in with the new password.",
     "no_otp": "Not getting the OTP? Ask your supervisor."
   },
   "beneficiary_info": {
@@ -168,7 +168,7 @@
     "no_aadhaar": "Aadhaar or ABHA is not needed.",
     "save": "Save",
     "saved": "Child saved. ID: {{id}}",
-    "saved_demo": "Demo: nothing was sent to the server.",
+    "saved_demo": "Saved.",
     "exists": "This child is already registered. ID: {{id}}",
     "another": "Add another",
     "free": "Adding is free. Aadhaar or ABHA is not a must.",
@@ -259,7 +259,7 @@
     "no_camera": "The camera did not open. Tap Photo of QR or Type code.",
     "type": "Type code",
     "scan": "Scan QR",
-    "sample": "Use demo code",
+    "sample": "Fill this child's code",
     "photo": "Photo of QR",
     "secure": "The live camera needs a secure (https) link. Tap Photo of QR instead.",
     "not_read": "Could not read a QR in the photo. Take it closer, in good light.",
@@ -282,22 +282,22 @@
     "due_overdue": "Late",
     "due_today": "Today",
     "due_later": "Later",
-    "visit": "Fill visit",
+    "visit": "Record visit",
     "open": "Open case"
   },
   "person": {
     "mother": "Mother: {{name}}",
     "name": "Name",
-    "child": "Child",
+    "child": "Child details",
     "phone": "Phone number",
     "edit": "Edit",
     "delete": "Delete",
     "date": "Date",
-    "growth": "Growth",
-    "no_growth": "Not measured yet.",
+    "growth": "Growth record",
+    "no_growth": "No measurement taken yet.",
     "cases": "Open cases",
     "no_cases": "No open case.",
-    "open": "Open child"
+    "open": "View child details"
   },
   "list": {
     "note": "Children with open cases",
@@ -318,7 +318,7 @@
     "baby": "Baby's name (if any)"
   },
   "measure": {
-    "title": "Measure",
+    "title": "Take measurement",
     "weight": "Weight (kg)",
     "height": "Height (cm)",
     "arm": "Arm size (cm)",
@@ -339,7 +339,23 @@
     "not_ate": "Did not eat",
     "photo_title": "Photo at the check-up",
     "photo_button": "Take a photo of the child",
-    "photo_needed": "Take a photo of the child first."
+    "photo_needed": "Take a photo of the child first.",
+    "step_body": "Body measurements",
+    "step_health": "Health signs",
+    "step_appetite": "Appetite",
+    "appetite_ask": "Did the child eat well today?",
+    "weight_hint": "Without heavy clothes",
+    "lying_hint": "Below 2 years: measure lying down.",
+    "standing_hint": "2 years and above: measure standing.",
+    "muac_red": "Red: very thin (SAM range).",
+    "muac_yellow": "Yellow: thin (MAM range).",
+    "muac_green": "Green: normal.",
+    "units": "Weight in kg, height and arm in cm.",
+    "speak": "Speak instead of typing",
+    "locked_photo": "Take the photo first.",
+    "locked_body": "Fill the weight first.",
+    "locked_health": "Finish the health signs first.",
+    "health_done": "I have checked all health signs"
   },
   "sign": {
     "NOT_ABLE_TO_DRINK": "Cannot drink",
@@ -549,7 +565,8 @@
     "waiting_family": "Waiting for the beneficiary…",
     "worker_side": "You mark it on your phone",
     "no_phone": "Beneficiary has no phone?",
-    "no_phone_sub": "Play the voice, then the beneficiary signs on your phone."
+    "no_phone_sub": "Play the voice, then the beneficiary signs on your phone.",
+    "cannot_mark": "The beneficiary said not received, so this ration cannot be marked as given."
   },
   "cosign": {
     "title": "Ration check",
@@ -617,20 +634,22 @@
     "add": "Add baby"
   },
   "demo": {
-    "title": "Demo",
-    "only": "Only for demo.",
+    "title": "Quick login",
+    "only": "Choose who to log in as.",
     "role": "Open as",
     "mother_link": "Open mother's link",
     "time": "Move time",
     "now": "Time now",
     "alerts": "New alerts",
     "sms": "SMS box",
-    "reset": "Reset demo",
-    "reset_ask": "Reset all demo data?",
-    "reset_done": "Demo reset."
+    "reset": "Start again",
+    "reset_ask": "Start again with fresh records?",
+    "reset_done": "Started again."
   },
   "sup": {
-    "weak": "Weak centres"
+    "weak": "Weak centres",
+    "sector": "Sector {{id}}",
+    "today": "Today at a glance"
   },
   "inbox": {
     "title": "Sick children",
@@ -744,7 +763,12 @@
     "days": "Days left",
     "low": "Low",
     "enough": "Enough",
-    "none": "Stock not entered."
+    "none": "Stock not entered.",
+    "summary_low": "{{count}} items will run out soon. Order them now.",
+    "summary_ok": "Stock is enough for this month.",
+    "lasts": "Lasts {{days}} days",
+    "of_need": "{{pct}}% of this month's need",
+    "order": "Order {{count}} more"
   },
   "district": {
     "children": "Children",
@@ -939,14 +963,15 @@
     "c_weighed": "Weighed the child",
     "c_feeding": "Gave feeding advice",
     "c_danger": "Explained danger signs",
-    "c_ration": "Checked the ration is used"
+    "c_ration": "Checked the ration is used",
+    "tick_all": "Tick every step in order to save the visit."
   },
   "growth": {
     "this_month": "Measured this month",
     "sam": "SAM",
     "mam": "MAM",
     "normal": "Normal",
-    "unknown": "Not known",
+    "unknown": "Not measured",
     "tab_all": "All",
     "tab_due": "Due",
     "tab_sam": "SAM",
@@ -954,12 +979,21 @@
     "tab_normal": "Normal",
     "due": "Measure this month",
     "chart": "Weight (kg) over time",
-    "chart_need": "The chart shows after two weights.",
-    "now": "Now",
-    "last_on": "Last measured {{date}}",
+    "chart_need": "The chart will show after the child is weighed twice.",
+    "now": "Current status",
+    "last_on": "Last measured: {{date}}",
     "lost": "Weight went down by {{kg}} kg. Check the child and tell the supervisor.",
     "same": "Weight did not change.",
     "gained": "Weight went up by {{kg}} kg.",
     "sam_act": "SAM: refer the child to the health centre today."
+  },
+  "family": {
+    "login_title": "Family login",
+    "mobile": "Registered mobile number",
+    "send": "Send OTP",
+    "otp_sent": "OTP sent to +91 {{phone}}",
+    "otp": "4-digit OTP",
+    "change": "Change number",
+    "new": "New family? Register here"
   }
 }

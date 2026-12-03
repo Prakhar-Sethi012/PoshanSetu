@@ -5,7 +5,7 @@ import type { AuditVerifyResult, DistrictSummaryKPI, NdgfpExportResponse } from 
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { Notice, Row } from "../../../core/ui/forms";
 import { Icon } from "../../../core/ui/Icon";
-import { FieldError, SectionTitle } from "../../../core/ui/layout";
+import { FieldError, SectionTitle, Empty } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useDateText } from "../../frontline/ChildPages";
 import { MenuRow, OfficerScreen, Tile } from "../shared";
@@ -103,12 +103,12 @@ export function RecordsPage() {
         </button>
       </section>
 
-      <SectionTitle>{t("records.open")}</SectionTitle>
+      <SectionTitle icon="shield">{t("records.open")}</SectionTitle>
       <p className="text-muted">{t("records.open_sub")}</p>
       <LoadView result={result} reload={reload}>
         {(data) => (
           <>
-            {data.rows.length === 0 && <p className="card p-4">{t("consent.nothing")}</p>}
+            {data.rows.length === 0 && <Empty>{t("consent.nothing")}</Empty>}
             {data.rows.slice(0, 50).map((row) => (
               <article key={`${row.sector_id}:${row.village_lgd_code}`} className="card p-4">
                 <p className="font-bold">

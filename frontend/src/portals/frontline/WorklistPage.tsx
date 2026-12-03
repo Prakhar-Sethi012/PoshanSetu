@@ -6,7 +6,7 @@ import type { CaseListResponse, CaseWorklistItem, HandoverKpiResponse } from "..
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { Tag } from "../../core/ui/forms";
 import { Icon, type IconName } from "../../core/ui/Icon";
-import { Header, LanguageSelect, Main, OnlinePill, Screen } from "../../core/ui/layout";
+import { Header, LanguageSelect, Main, OnlinePill, Screen, Empty } from "../../core/ui/layout";
 import { LoadView, useLoad } from "../../core/ui/request";
 import { dueState, flagTone, matchesTab, namesOf, type WorkTab } from "./people";
 
@@ -34,12 +34,8 @@ export default function WorklistPage({ asha = false }: { asha?: boolean }) {
       <Header
         title={t(asha ? "work.visits" : "work.title")}
         backTo={asha ? undefined : "/home"}
-        action={
-          <>
-            {asha && <OnlinePill />}
-            <LanguageSelect />
-          </>
-        }
+        beside={asha ? <OnlinePill /> : undefined}
+        action={<LanguageSelect />}
       />
       <Main>
         <LoadView result={result} reload={reload}>
@@ -87,7 +83,7 @@ export default function WorklistPage({ asha = false }: { asha?: boolean }) {
                     </button>
                   ))}
                 </div>
-                {shown.length === 0 && <p className="card p-4">{t("work.none")}</p>}
+                {shown.length === 0 && <Empty>{t("work.none")}</Empty>}
                 {shown.map((item) => (
                   <CaseCard key={item.case_id} item={item} now={now} asha={asha} />
                 ))}

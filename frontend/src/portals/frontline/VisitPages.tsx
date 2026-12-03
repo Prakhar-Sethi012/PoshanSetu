@@ -5,9 +5,9 @@ import { apiClient } from "../../api/client";
 import type { CaseDetail, CaseListResponse } from "../../api/types";
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { readJson, scopedKey, writeJson } from "../../core/storage";
-import { Checks, Notice, PersonCard, Tag, TextField } from "../../core/ui/forms";
+import { Notice, PersonCard, Tag, TextField } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
-import { Header, LanguageSelect, Main, Screen, SectionTitle } from "../../core/ui/layout";
+import { Header, LanguageSelect, Main, Screen, SectionTitle, Empty } from "../../core/ui/layout";
 import { HoldButton, PhotoProof, type Photo } from "../../core/ui/proof";
 import { LoadView, useLoad } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
@@ -25,7 +25,8 @@ export interface HomeVisit {
   notes: string;
 }
 
-const CHECKS = ["seen", "weighed", "feeding", "danger", "ration"];
+// "Saw the child" is not asked: the photo with the child already proves it.
+const CHECKS = ["weighed", "feeding", "danger", "ration"];
 
 function visitsKey(owner: { role: string; user_id: string }) {
   return scopedKey(owner, "home-visits");
@@ -53,14 +54,14 @@ export function HomeVisitsPage() {
         <Notice tone="grey" icon="camera">
           {t("visit.photo_rule")}
         </Notice>
-        <SectionTitle>{t("visit.to_do")}</SectionTitle>
+        <SectionTitle icon="home">{t("visit.to_do")}</SectionTitle>
         <LoadView result={result} reload={reload}>
           {(cases) => {
             const now = new Date();
             const open = cases.items
               .filter((item) => matchesTab(item, "all"))
               .sort((a, b) => order[dueState(a.sla_due_at, now)] - order[dueState(b.sla_due_at, now)]);
-            if (open.length === 0) return <p className="card p-4">{t("work.none")}</p>;
+            if (open.length === 0) return <Empty>{t("work.none")}</Empty>;
             return open.map((item) => {
               const { name, mother } = namesOf(item);
               const due = dueState(item.sla_due_at, now);
@@ -90,7 +91,7 @@ export function HomeVisitsPage() {
         </LoadView>
         {done.length > 0 && (
           <>
-            <SectionTitle>{t("visit.done")}</SectionTitle>
+            <SectionTitle icon="check">{t("visit.done")}</SectionTitle>
             {done.slice(0, 10).map((visit) => (
               <div key={visit.at} className="card flex items-center gap-3 p-3">
                 <img src={visit.photo.dataUrl} alt="" className="h-14 w-14 rounded-lg object-cover" />
@@ -200,16 +201,51 @@ export function HomeVisitPage() {
                 <section className={`card flex flex-col gap-4 p-4 ${photo ? "" : "opacity-50"}`}>
                   <h2 className="font-bold">2. {t("visit.checked")}</h2>
                   <fieldset disabled={!photo} className="flex flex-col gap-4">
-                    <Checks
-                      label={t("visit.checked_sub")}
-                      options={CHECKS.map((value) => ({ value, label: t(`visit.c_${value}`) }))}
-                      values={checks}
-                      onChange={setChecks}
-                    />
+                    <fieldset>
+                      <legend className="mb-2 font-semibold">{t("visit.checked_sub")}</legend>
+                      <div className="flex flex-col gap-2">
+                        {CHECKS.map((value, index) => {
+                          // A step opens only after every step before it is ticked.
+                          const open = CHECKS.slice(0, index).every((before) => checks.includes(before));
+                          const ticked = checks.includes(value);
+                          return (
+                            <label
+                              key={value}
+                              className={`flex min-h-[52px] items-center gap-3 rounded-xl border px-3 transition-opacity ${
+                                open ? "border-line" : "border-line opacity-40"
+                              } ${ticked ? "bg-ok-soft" : ""}`}
+                            >
+                              <input
+                                type="checkbox"
+                                className="h-6 w-6 accent-[var(--brand-dark)]"
+                                checked={ticked}
+                                disabled={!open}
+                                onChange={(event) =>
+                                  // Unticking a step also unticks the steps after it.
+                                  setChecks(event.target.checked ? CHECKS.slice(0, index + 1) : CHECKS.slice(0, index))
+                                }
+                              />
+                              <span className="flex-1 font-semibold">
+                                {index + 1}. {t(`visit.c_${value}`)}
+                              </span>
+                              {!open && <Icon name="lock" size={18} />}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </fieldset>
                     <TextField label={t("close.notes")} maxLength={500} value={notes} onChange={(event) => setNotes(event.target.value)} />
                   </fieldset>
                 </section>
-                <HoldButton label={t("case.save_visit")} icon="check" disabled={!photo} onDone={() => save(who.name)} />
+                <HoldButton
+                  label={t("case.save_visit")}
+                  icon="check"
+                  disabled={!photo || checks.length < CHECKS.length}
+                  onDone={() => save(who.name)}
+                />
+                {photo && checks.length < CHECKS.length && (
+                  <p className="text-center text-sm text-muted">{t("visit.tick_all")}</p>
+                )}
                 {!photo && <p className="text-center text-sm text-muted">{t("visit.photo_needed")}</p>}
               </>
             );

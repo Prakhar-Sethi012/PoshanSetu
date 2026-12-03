@@ -1,7 +1,7 @@
 import { useState, type ReactNode, type SyntheticEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { LANGUAGES } from "../../i18n/languages";
+import { LANGUAGES, shortName } from "../../i18n/languages";
 import { STITCH_WORDS } from "../../i18n/stitchWords";
 import { useSettings } from "../settings/SettingsContext";
 import { useToast } from "./Toast";
@@ -31,7 +31,7 @@ export function useWords() {
 
 /** The chosen language's short code (EN, HI, MR…) for the designed pills. */
 export function LangCode() {
-  return <>{useSettings().language.toUpperCase()}</>;
+  return <>{shortName(useSettings().language)}</>;
 }
 
 /** Keeps the designed pill and puts the real language list on top of it. */

@@ -2,6 +2,11 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
+import lactatingArt from "../../../assets/art/cat-lactating.jpg";
+import preschoolArt from "../../../assets/art/cat-preschool.jpg";
+import toddlerArt from "../../../assets/art/cat-toddler.jpg";
+import beneficiaryArt from "../../../assets/art/role-beneficiary.jpg";
+import workerArt from "../../../assets/art/role-worker.jpg";
 import type {
   CaseListResponse,
   HandoverKpiResponse,
@@ -23,8 +28,9 @@ import {
 import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
 import { intlLocale } from "../../../i18n/languages";
-import { CATEGORIES, DEMO_TOTAL } from "./categories";
+import { CATEGORIES } from "./categories";
 import { CategoryCard } from "./CategoryCard";
+import { useCategoryCounts } from "./counts";
 import {
   DEMO_CHILDREN,
   EMPTY_DAY,
@@ -44,12 +50,12 @@ interface CentreDay {
 }
 
 /** The five main jobs of the worker, always on top of the home page. */
-const MAIN: Array<{ to: string; icon: IconName; key: string }> = [
-  { to: "/beneficiaries", icon: "people", key: "nav.beneficiaries" },
-  { to: "/daily-track", icon: "list", key: "nav.daily" },
-  { to: "/ration", icon: "box", key: "dash.ration_short" },
-  { to: "/visits", icon: "home", key: "dash.visits_short" },
-  { to: "/growth", icon: "scale", key: "dash.growth_short" },
+const MAIN: Array<{ to: string; icon: IconName; key: string; art: string }> = [
+  { to: "/beneficiaries", icon: "people", key: "nav.beneficiaries", art: beneficiaryArt },
+  { to: "/daily-track", icon: "list", key: "nav.daily", art: preschoolArt },
+  { to: "/ration", icon: "box", key: "dash.ration_short", art: lactatingArt },
+  { to: "/visits", icon: "home", key: "dash.visits_short", art: workerArt },
+  { to: "/growth", icon: "scale", key: "dash.growth_short", art: toddlerArt },
 ];
 
 const KIND_ICON: Record<string, IconName> = { attendance: "check", snack: "cookie", meal: "bowl" };
@@ -57,6 +63,7 @@ const IDS = DEMO_CHILDREN.map((child) => child.id);
 
 export default function DashboardPage() {
   const { t } = useTranslation(["common", "errors"]);
+  const { counts, total } = useCategoryCounts();
   const { language } = useSettings();
   const principal = usePrincipal();
   const toast = useToast();
@@ -107,12 +114,8 @@ export default function DashboardPage() {
       <Header
         title={t("app_name")}
         subtitle={principal.awc_id ? t("dash.centre", { id: principal.awc_id }) : undefined}
-        action={
-          <>
-            <OnlinePill />
-            <LanguageSelect />
-          </>
-        }
+        beside={<OnlinePill />}
+        action={<LanguageSelect />}
       />
       <Main>
         {load.state === "ok" && load.work.urgent > 0 && (
@@ -129,15 +132,18 @@ export default function DashboardPage() {
           </div>
         )}
 
-        <nav aria-label={t("dash.main")} className="grid grid-cols-5 gap-2">
-          {MAIN.map((item) => (
+        <nav aria-label={t("dash.main")} className="grid grid-cols-6 gap-3">
+          {MAIN.map((item, index) => (
             <Link
               key={item.to}
               to={item.to}
-              className="flex flex-col items-center gap-1 text-center text-sm font-semibold leading-tight"
+              className={`card relative flex min-h-[132px] flex-col items-center justify-center gap-2 p-2 text-center font-bold leading-tight transition-transform active:scale-95 ${
+                index < 3 ? "col-span-2" : "col-span-3"
+              }`}
             >
-              <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand text-white shadow-sm transition-transform active:scale-95">
-                <Icon name={item.icon} size={28} />
+              <img src={item.art} alt="" className="h-16 w-16 rounded-full bg-white object-cover" />
+              <span className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-brand text-white">
+                <Icon name={item.icon} size={18} />
               </span>
               <span className="break-words">{t(item.key)}</span>
             </Link>
@@ -181,18 +187,18 @@ export default function DashboardPage() {
           {opened !== null && <p className="text-sm text-muted">{t("dash.saved_phone")}</p>}
         </section>
 
-        <SectionTitle>
-          {t("dash.registry")} · {t("dash.total", { count: DEMO_TOTAL })}
+        <SectionTitle icon="people">
+          {t("dash.registry")} · {(total === null ? t("ui.loading") : t("dash.total", { count: total }))}
         </SectionTitle>
         <div className="grid grid-cols-2 gap-3">
           {CATEGORIES.map((item) => (
             <Link key={item.id} to={`/beneficiaries/list/${item.id}`} className="block">
-              <CategoryCard category={item} />
+              <CategoryCard category={item} count={counts[item.id]} />
             </Link>
           ))}
         </div>
 
-        <SectionTitle>{t("dash.tracking")}</SectionTitle>
+        <SectionTitle icon="list">{t("dash.tracking")}</SectionTitle>
         <div className="grid grid-cols-3 gap-3">
           {TRACK_KINDS.map((kind) => {
             const sum = summarize(day, kind, IDS);
@@ -221,7 +227,7 @@ export default function DashboardPage() {
           })}
         </div>
 
-        <SectionTitle>{t("dash.field")}</SectionTitle>
+        <SectionTitle icon="home">{t("dash.field")}</SectionTitle>
         {load.state === "loading" && <p role="status">{t("ui.loading")}</p>}
         {load.state === "error" && (
           <div role="alert" className="card flex flex-col gap-3 p-4">

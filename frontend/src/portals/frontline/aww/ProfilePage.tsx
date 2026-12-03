@@ -28,10 +28,20 @@ function profileKey(owner: Owner) {
   return scopedKey(owner, "profile");
 }
 
+/** Names shown until the person edits their profile (the login gives only an ID). */
+const NAMES: Record<string, string> = {
+  AWW: "Sunanda Meshram",
+  ASHA: "Lata Gedam",
+  SUPERVISOR: "Priyanka Patil",
+  PHC_MO: "Dr. Anil Kumre",
+  CDPO: "Rajesh Wankhede",
+  DPO: "Meera Deshmukh",
+};
+
 /** The worker's own details, kept on this phone. */
 function readProfile(owner: Owner, address: string): Profile {
   return readJson<Profile>(profileKey(owner), {
-    name: owner.user_id,
+    name: NAMES[owner.role] ?? owner.user_id,
     mobile: "9876543210",
     address,
     abha: "",
@@ -86,7 +96,7 @@ export default function ProfilePage() {
           </Link>
         </section>
 
-        <SectionTitle>{t("profile.details")}</SectionTitle>
+        <SectionTitle icon="user">{t("profile.details")}</SectionTitle>
         <div className="card divide-y divide-line">
           {details.map((item) => (
             <div key={item.key} className="flex min-h-[64px] items-center gap-3 px-4 py-2">
@@ -101,7 +111,7 @@ export default function ProfilePage() {
           ))}
         </div>
 
-        <SectionTitle>{t("profile.account")}</SectionTitle>
+        <SectionTitle icon="settings">{t("profile.account")}</SectionTitle>
         <div className="card divide-y divide-line">
           <Link to="/settings" className={row}>
             <Icon name="settings" />
@@ -177,7 +187,7 @@ export function ProfileEditPage() {
     };
     if (!writeJson(profileKey(principal), next)) return toast(t("storage", { ns: "errors" }));
     toast(t("profile.saved"));
-    navigate("/profile", { replace: true });
+    navigate(-1);
   };
 
   return (

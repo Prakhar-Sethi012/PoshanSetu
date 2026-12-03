@@ -10,7 +10,7 @@ import { Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 const CARDS = [
   { to: "/login/worker", art: workerArt, key: "roles.worker" },
   { to: "/login/supervisor", art: supervisorArt, key: "roles.supervisor" },
-  { to: "/family/register", art: beneficiaryArt, key: "roles.beneficiary" },
+  { to: "/family/login", art: beneficiaryArt, key: "roles.beneficiary" },
 ];
 
 export default function LandingPage() {

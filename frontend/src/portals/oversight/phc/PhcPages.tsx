@@ -13,7 +13,7 @@ import { usePrincipal } from "../../../core/auth/AuthContext";
 import { newEventId } from "../../../core/outbox";
 import { QrInput } from "../../../core/ui/capture";
 import { AskBox, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../../core/ui/forms";
-import { FieldError, SectionTitle } from "../../../core/ui/layout";
+import { FieldError, SectionTitle, Empty } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { GrowthTable, useDateText } from "../../frontline/ChildPages";
@@ -60,7 +60,7 @@ function Group({ title, items }: { title: string; items: PhcInboxItem[] }) {
   return (
     <>
       <SectionTitle>{title}</SectionTitle>
-      {items.length === 0 && <p className="card p-4">{t("work.none")}</p>}
+      {items.length === 0 && <Empty>{t("work.none")}</Empty>}
       {items.map((item) => {
         const due = dueState(item.sla_due_at, now);
         const hidden = item.status === "REDACTED";

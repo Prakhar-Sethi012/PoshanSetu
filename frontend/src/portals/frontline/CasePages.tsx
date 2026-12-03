@@ -161,9 +161,6 @@ export function CasePage() {
                   <Icon name="scale" size={20} />
                   {t("measure.title")}
                 </Link>
-                <Link to="/appetite" className="btn-outline">
-                  {t("appetite.title")}
-                </Link>
                 <Link to={child} className="btn-outline">
                   {t("person.open")}
                 </Link>
@@ -504,17 +501,9 @@ export function VisitPage() {
                     <button type="button" className="btn-primary" disabled={submit.busy} onClick={save}>
                       {t(submit.busy ? "ui.loading" : "case.save_visit")}
                     </button>
-                    <div className="grid grid-cols-2 gap-2">
-                      <Link to="/appetite" className="btn-outline">
-                        {t("appetite.title")}
-                      </Link>
-                      <Link
-                        to={`/child/${encodeURIComponent(item.pseudonym_id)}/consent`}
-                        className="btn-outline"
-                      >
-                        {t("consent.title")}
-                      </Link>
-                    </div>
+                    <Link to={`/child/${encodeURIComponent(item.pseudonym_id)}/consent`} className="btn-outline">
+                      {t("consent.title")}
+                    </Link>
                   </>
                 )}
               </>

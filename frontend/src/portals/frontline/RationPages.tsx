@@ -6,12 +6,12 @@ import type { HandoverInitiateResponse, HandoverListResponse, HandoverStatus } f
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { saveEvent } from "../../core/outbox";
 import { useSettings } from "../../core/settings/SettingsContext";
-import { readJson, scopedKey, writeJson } from "../../core/storage";
+import { readJson, removeKey, scopedKey, writeJson } from "../../core/storage";
 import { QrImage, QrInput, SignaturePad, speak } from "../../core/ui/capture";
 import { HoldButton } from "../../core/ui/proof";
 import { Notice, Tag, TextField, type Tone } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
-import { FieldError, Header, LanguageSelect, Main, Screen, SectionTitle } from "../../core/ui/layout";
+import { FieldError, Header, LanguageSelect, Main, Screen, SectionTitle, Empty } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
@@ -96,11 +96,11 @@ export function GiveRationPage() {
           {t(submit.busy ? "ui.loading" : "ration.start")}
           {!submit.busy && <Icon name="right" />}
         </button>
-        <SectionTitle>{t("ration.list")}</SectionTitle>
+        <SectionTitle icon="box">{t("ration.list")}</SectionTitle>
         <LoadView result={result} reload={reload}>
           {(data) => (
             <>
-              {data.items.length === 0 && <p className="card p-4">{t("ration.none")}</p>}
+              {data.items.length === 0 && <Empty>{t("ration.none")}</Empty>}
               {data.items.map((item) => {
                 const body = (
                   <>
@@ -171,7 +171,17 @@ export function RationConfirmPage() {
     };
   }, [id, answered]);
 
+  const disputed = status === "DISPUTED";
+
+  // Once the family says "not received", the worker's own mark is cancelled and cannot be made again.
+  useEffect(() => {
+    if (!disputed || given === null) return;
+    removeKey(givenKey);
+    setGiven(null);
+  }, [disputed, given, givenKey]);
+
   const markGiven = () => {
+    if (disputed) return;
     const at = new Date().toISOString();
     if (!writeJson(givenKey, at)) return toast(t("storage", { ns: "errors" }));
     setGiven(at);
@@ -262,7 +272,11 @@ export function RationConfirmPage() {
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft">B</span>
                 {t("ration.worker_side")}
               </h2>
-              {given ? (
+              {disputed ? (
+                <Notice tone="danger" icon="lock">
+                  {t("ration.cannot_mark")}
+                </Notice>
+              ) : given ? (
                 <Notice tone="ok" icon="check">
                   {t("ration.marked")}
                 </Notice>
@@ -271,7 +285,7 @@ export function RationConfirmPage() {
               )}
             </section>
 
-            {!beneficiaryOk && (
+            {!beneficiaryOk && !disputed && (
               <section className="card flex flex-col gap-3 p-4">
                 <button
                   type="button"
@@ -341,11 +355,11 @@ export function CosignPage() {
     <Screen nav>
       <Header title={t("cosign.title")} backTo="/home" action={<LanguageSelect />} />
       <Main>
-        <SectionTitle>{t("ration.PENDING_BENEFICIARY_ACK")}</SectionTitle>
+        <SectionTitle icon="box">{t("ration.PENDING_BENEFICIARY_ACK")}</SectionTitle>
         <LoadView result={result} reload={reload}>
           {(data) => {
             const waiting = data.items.filter((item) => item.status === "PENDING_BENEFICIARY_ACK");
-            if (waiting.length === 0) return <p className="card p-4">{t("cosign.none")}</p>;
+            if (waiting.length === 0) return <Empty>{t("cosign.none")}</Empty>;
             return (
               <>
                 {waiting.map((item) => (
