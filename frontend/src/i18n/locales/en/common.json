@@ -707,5 +707,12 @@
   },
   "tenure": {
     "title": "Tenure & Inactive"
+  },
+  "cdpo": {
+    "summary": "Oversight summary",
+    "visit": "Field supervision",
+    "logs": "Sync & visit logs",
+    "rewards": "Incentives, CAP & Safety",
+    "staff": "Credentials & AWC Mapping"
   }
 }

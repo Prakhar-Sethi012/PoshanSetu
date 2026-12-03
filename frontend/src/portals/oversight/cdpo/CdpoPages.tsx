@@ -46,6 +46,11 @@ export function CdpoHome() {
             <MenuRow to="/upload" icon="cloud" label={t("upload.title")} />
             <MenuRow to="/stock" icon="list" label={t("stock.title")} />
             <MenuRow to="/records" icon="shield" label={t("records.title")} />
+            <MenuRow to="/summary" icon="list" label={t("cdpo.summary")} />
+            <MenuRow to="/field-visit" icon="check" label={t("cdpo.visit")} />
+            <MenuRow to="/visit-logs" icon="calendar" label={t("cdpo.logs")} />
+            <MenuRow to="/rewards" icon="heart" label={t("cdpo.rewards")} />
+            <MenuRow to="/staff" icon="people" label={t("cdpo.staff")} />
             <AlertControls batchOn={inbox.batch_triage_active} />
           </>
         )}
