@@ -8190,6 +8190,132 @@
         }
       }
     },
+    "/api/v1/notifications/flush-digest": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Flush Digest Notifications",
+        "description": "Bundle and flush queued digest alerts per recipient/channel cleanly respecting RBAC scope.",
+        "operationId": "flush_digest_notifications_api_v1_notifications_flush_digest_post",
+        "parameters": [
+          {
+            "name": "recipient_user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Recipient User Id"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Dry Run"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-dev-role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          },
+          {
+            "name": "x-dev-scope-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Scope-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FlushDigestRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DigestFlushResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/analytics/status": {
       "get": {
         "tags": [
@@ -11947,6 +12073,124 @@
         ],
         "title": "DemoTimeWarpResponse"
       },
+      "DigestFlushResponse": {
+        "properties": {
+          "flushed_groups": {
+            "type": "integer",
+            "title": "Flushed Groups"
+          },
+          "bundled_notifications_count": {
+            "type": "integer",
+            "title": "Bundled Notifications Count"
+          },
+          "summary_messages_sent": {
+            "type": "integer",
+            "title": "Summary Messages Sent"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "summaries": {
+            "items": {
+              "$ref": "#/components/schemas/DigestGroupSummary"
+            },
+            "type": "array",
+            "title": "Summaries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "flushed_groups",
+          "bundled_notifications_count",
+          "summary_messages_sent",
+          "dry_run"
+        ],
+        "title": "DigestFlushResponse"
+      },
+      "DigestGroupSummary": {
+        "properties": {
+          "recipient_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipient User Id"
+          },
+          "recipient_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipient Role"
+          },
+          "channel": {
+            "type": "string",
+            "title": "Channel"
+          },
+          "locale": {
+            "type": "string",
+            "title": "Locale"
+          },
+          "overflow_count": {
+            "type": "integer",
+            "title": "Overflow Count"
+          },
+          "routine_count": {
+            "type": "integer",
+            "title": "Routine Count"
+          },
+          "bundled_count": {
+            "type": "integer",
+            "title": "Bundled Count"
+          },
+          "pseudonym_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pseudonym Ids"
+          },
+          "summary_notif_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Notif Id"
+          },
+          "delivery_status": {
+            "type": "string",
+            "title": "Delivery Status"
+          },
+          "rendered_summary": {
+            "type": "string",
+            "title": "Rendered Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "locale",
+          "overflow_count",
+          "routine_count",
+          "bundled_count",
+          "delivery_status",
+          "rendered_summary"
+        ],
+        "title": "DigestGroupSummary"
+      },
       "DistrictSummaryKPI": {
         "properties": {
           "computed_at": {
@@ -12238,6 +12482,30 @@
           "BIRTH"
         ],
         "title": "EvaluationSourceType"
+      },
+      "FlushDigestRequest": {
+        "properties": {
+          "recipient_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipient User Id"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "FlushDigestRequest"
       },
       "HTTPValidationError": {
         "properties": {

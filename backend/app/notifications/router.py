@@ -4,13 +4,14 @@ from datetime import datetime
 import json
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import require_demo_mode
 from app.core.redis_client import get_async_redis_client
+from app.notifications.digest import DigestFlushResponse, flush_queued_digests
 from app.notifications.dispatcher import (
     _MOCK_SMS_OUTBOX_KEY,
     SafeNotificationPayload,
@@ -19,11 +20,17 @@ from app.notifications.dispatcher import (
 )
 from app.notifications.templates import TEMPLATES
 from app.shared.audit_stub import log_audit_event
-from app.shared.auth_stub import ClinicalCarePrincipal, RequireAnyAuthenticated
+from app.shared.auth_stub import (
+    AllDomainRolesPrincipal,
+    ClinicalCarePrincipal,
+    RequireAnyAuthenticated,
+)
 from app.shared.clock import get_now
 from app.shared.db import get_db
+from app.shared.enums import Role
 
 router = APIRouter(tags=["webhooks"])
+notifications_router = APIRouter(tags=["notifications"])
 demo_outbox_router = APIRouter(
     tags=["demo-sms-outbox"],
     dependencies=[Depends(require_demo_mode)],
@@ -140,6 +147,49 @@ async def notification_delivery_webhook(
         "delivered_at": delivered_at.isoformat() if delivered_at else None,
         "clicked_at": clicked_at.isoformat() if clicked_at else None,
     }
+
+
+class FlushDigestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    recipient_user_id: str | None = Field(default=None, max_length=64)
+    dry_run: bool = False
+
+
+@notifications_router.post("/flush-digest", response_model=DigestFlushResponse)
+async def flush_digest_notifications(
+    principal: AllDomainRolesPrincipal,
+    recipient_user_id: str | None = Query(default=None, max_length=64),
+    dry_run: bool = Query(default=False),
+    payload: FlushDigestRequest | None = Body(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> DigestFlushResponse:
+    """Bundle and flush queued digest alerts per recipient/channel cleanly respecting RBAC scope."""
+    requested_recipient = (
+        payload.recipient_user_id
+        if payload is not None and payload.recipient_user_id is not None
+        else recipient_user_id
+    )
+    effective_dry_run = (
+        payload.dry_run if (payload is not None and payload.dry_run) else dry_run
+    )
+
+    if principal.role in {Role.AWW, Role.ASHA, Role.PHC_MO}:
+        if requested_recipient is not None and requested_recipient != principal.user_id:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role {principal.role.value} may only flush its own digest queue",
+            )
+        scoped_recipient: str | None = principal.user_id
+    else:
+        scoped_recipient = requested_recipient
+
+    return await flush_queued_digests(
+        db,
+        recipient_user_id=scoped_recipient,
+        dry_run=effective_dry_run,
+        actor_user_id=principal.user_id,
+    )
 
 
 @demo_outbox_router.get("")

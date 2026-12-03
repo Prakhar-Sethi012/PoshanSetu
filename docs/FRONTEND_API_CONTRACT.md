@@ -1,9 +1,9 @@
 # PoshanSetu — Complete Frontend API Contract & Integration Audit
 
 > **Generated from Live FastAPI OpenAPI Schema** (`create_app().openapi()` with `ENV=demo`)  
-> **Machine-Readable Spec:** `docs/openapi.json` (`99` paths / `100` operations)  
+> **Machine-Readable Spec:** `docs/openapi.json` (`100` paths / `101` operations)  
 > **Backend Base Version:** `0.1.0` (`PoshanSetu API`)  
-> **Last Synced:** Dev B Audit Remediation (`batch receipt`, `RCH CSV`, `ML toggle-mode & evaluation-metrics`, `notifications webhook & fatigue cap`, `NFHS benchmarks`, `random-audit-sample`, `weekly/NRC forecast & derived suppression`)
+> **Last Synced:** Overflow Digest Queuing, Life-Threatening Emergency Bypass & Scheduled Digest Flusher (`POST /api/v1/notifications/flush-digest`, `OVERFLOW_DIGEST` -> `DIGEST_QUEUED`/`DIGEST_SENT`, emergency cap bypass)
 
 ---
 
@@ -74,6 +74,7 @@ Set-Location backend
      - `POST /api/v1/ml/toggle-mode`: `CDPO`, `DPO` (audited)
      - `GET /api/v1/ml/model-info`: `SUPERVISOR`, `PHC_MO`, `CDPO`, `DPO` (never returns `artifact_path`)
      - `GET /api/v1/voice/supported-languages`, `GET /api/v1/webhooks/templates`: Any authenticated role; `POST /api/v1/voice/triage`: `AWW`, `ASHA`, `SUPERVISOR`, `PHC_MO`
+     - `POST /api/v1/notifications/flush-digest`: All 6 roles (`AWW`, `ASHA`, `PHC_MO` scoped strictly to own `recipient_user_id`; `SUPERVISOR`, `CDPO`, `DPO` may flush all or filter by `recipient_user_id`)
      - `GET /api/v1/analytics/district-summary`, `GET /api/v1/analytics/supply-forecast/suppressed`, `GET /api/v1/analytics/nfhs-benchmarks`: `CDPO`, `DPO`
    - **Demo Harness (mounted ONLY when `ENV=demo`; `404` otherwise):**
      - `GET /api/v1/demo/status`, `POST /api/v1/demo/switch-role`, `POST /api/v1/demo/time-warp`, `POST /api/v1/demo/reset`, `GET /api/v1/demo/mock-sms-outbox`
@@ -1717,7 +1718,7 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ---
 
-### 3.21 Notification Firewall & Templates (`/api/v1/webhooks`)
+### 3.21 Notification Firewall, Digest Queue & Templates (`/api/v1/webhooks`, `/api/v1/notifications`)
 
 #### `GET /api/v1/webhooks/templates`
 - **Allowed Roles:** Any authenticated role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
@@ -1764,7 +1765,38 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   "dispatched_at": "2026-11-28T10:55:00Z"
 }
 ```
-- **Notes:** Rejects unknown extra fields (`child_name`, `mother_name`, `phone`, `abha`) OR PII strings/phone patterns in `rendered_body` with `422` (`PiiFirewallError`). Enforces `ROUTINE_DAILY_CAP` (excess `ROUTINE` alerts return `delivery_status: "DIGEST_QUEUED"`; `EXPRESS` and `OTP` bypass cap).
+- **Notes:** Rejects unknown extra fields (`child_name`, `mother_name`, `phone`, `abha`) OR PII strings/phone patterns in `rendered_body` with `422` (`PiiFirewallError`). Enforces `ROUTINE_DAILY_CAP` (excess `ROUTINE` alerts persist as `delivery_status: "DIGEST_QUEUED"`; non-critical Express-Lane overflow `#6+` persists with `urgency: "OVERFLOW_DIGEST"`, `delivery_status: "DIGEST_QUEUED"`; `EXPRESS`, `OTP`, and life-threatening emergencies bypass caps immediately).
+
+#### `POST /api/v1/notifications/flush-digest`
+- **Allowed Roles:** All 6 roles (`AWW`, `ASHA`, `PHC_MO` may only flush their own queue -> `403` on another `recipient_user_id`; `SUPERVISOR`, `CDPO`, `DPO` may flush all queues or pass `recipient_user_id`)
+- **Query / JSON Body Parameters (`FlushDigestRequest` — optional):**
+  - `recipient_user_id` (`string | null`, optional filter)
+  - `dry_run` (`boolean`, default `false` — preview consolidated summaries without mutating `notification_logs`)
+- **Response (`200` `DigestFlushResponse`):**
+```json
+{
+  "flushed_groups": 1,
+  "bundled_notifications_count": 2,
+  "summary_messages_sent": 1,
+  "dry_run": false,
+  "summaries": [
+    {
+      "recipient_user_id": "demo-phc-01",
+      "recipient_role": "PHC_MO",
+      "channel": "SMS",
+      "locale": "mr",
+      "overflow_count": 1,
+      "routine_count": 1,
+      "bundled_count": 2,
+      "pseudonym_ids": ["PS-GDC-104A2B", "PS-GDC-209C4D"],
+      "summary_notif_id": "digest-9a41c8e201f3",
+      "delivery_status": "MOCK_SENT",
+      "rendered_summary": "PoshanSetu संकलन: 1 प्राधान्य ओव्हरफ्लो प्रकरणे व 1 नियमित सूचना प्रलंबित (IDs: PS-GDC-104A2B, PS-GDC-209C4D)..."
+    }
+  ]
+}
+```
+- **Notes:** Bundles all `DIGEST_QUEUED` rows (`OVERFLOW_DIGEST` + `ROUTINE`) per `(recipient_user_id, recipient_role, channel)` into 1 localized zero-PII `DIGEST_SUMMARY` message (`delivery_status: "DIGEST_SENT"` on bundled items). Life-threatening emergencies (`PW_SEVERE_ANAEMIA`, `DAY1_VLBW_URGENT`, `POST_DISCHARGE_RELAPSE`, `++`/`+++` oedema, `+` oedema with danger signs, failed appetite test, or acute danger signs like `CONVULSIONS`/`LETHARGY`) ALWAYS bypass `MO_DAILY_URGENT_CAP` (`is_overflow_queue: false`, immediate `EXPRESS` alert).
 
 #### `POST /api/v1/webhooks/notifications`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`
@@ -2058,7 +2090,7 @@ Every module exposes a standardized `{"status": "ok", "module": "<name>"}` readi
 
 ## 5. Frontend Contract Drift Audit — Zero Unresolved Drift (`frontend/src/api/` vs Live Backend)
 
-> **Status:** **ZERO UNRESOLVED DRIFT** (`npm run typecheck` and `npm run build` both exit `0`; automated 100-route `test_security_role_matrix.py` passes against live PostgreSQL). Every discrepancy between [`frontend/src/api/client.ts`](../frontend/src/api/client.ts), [`frontend/src/api/types.ts`](../frontend/src/api/types.ts), [`frontend/src/api/mocks/index.ts`](../frontend/src/api/mocks/index.ts), and the live OpenAPI schema (`docs/openapi.json`) has been resolved:
+> **Status:** **ZERO UNRESOLVED DRIFT** (`npm run typecheck` and `npm run build` both exit `0`; automated 101-route `test_security_role_matrix.py` passes against live PostgreSQL). Every discrepancy between [`frontend/src/api/client.ts`](../frontend/src/api/client.ts), [`frontend/src/api/types.ts`](../frontend/src/api/types.ts), [`frontend/src/api/mocks/index.ts`](../frontend/src/api/mocks/index.ts), and the live OpenAPI schema (`docs/openapi.json`) has been resolved:
 
 ### 5.1 Transport, Auth Lifecycle & HTTP Client Fixes (`frontend/src/api/client.ts`)
 - **Full Auth Lifecycle (`login`, `refresh`, `logout`):** Exposes `apiClient.login(phoneOrLogin, mpin)`, `apiClient.refresh()`, `apiClient.logout()`, `getPrincipal()`, and `clearSession()` with `credentials: "include"` so rotating `poshan_refresh_token` `HttpOnly` cookies persist cleanly.
@@ -2072,8 +2104,8 @@ Every module exposes a standardized `{"status": "ok", "module": "<name>"}` readi
   - **Cases, PHC & CDPO:** `/api/v1/cases`, `/api/v1/phc/inbox`, `/api/v1/cases/{id}`, `/transition`, `/acknowledge`, `/discharge`, `/post-discharge-timeline`, `/post-discharge-followup`, `/close`, `/referral-qr`, `/verify-arrival`, `/cdpo/{shadow-mode,batch-triage}`
   - **QR, Handovers & Ack:** `/api/v1/qr/{sign-batch,sign-child-card,verify}`, `/api/v1/handovers`, `/initiate`, `/kpi`, `/{id}/confirm-otp`, `/offline-confirm`, `/asha-cosign`, `GET`/`POST /api/v1/ack/{token}`
   - **Identity, Splink, Consent & FHIR:** `/identity/mint`, `/identity/beneficiaries/{id}`, `/splink/{run,queue}`, `/splink/{id}/resolve`, `/consent/{initiate-otp,verify,offline-witness}`, `/consent/{id}/revoke`, `GET /consent/{id}`, `/fhir/cases/{id}/{referral-bundle,discharge-bundle}`, `POST /fhir/parse-rch-bundle`
-  - **Dev B & Demo:** `/ingest/{poshan-csv,rch-uwin,register-bulk,batches,batches/{id}/receipt}`, `/measurements`, `/quality/{who-lms-bundle,evaluate,evaluate-batch,awc-scores,scale-drift-alerts}`, `/clinical/{evaluate,evaluate-maternal,evaluate-birth,appetite-test}`, `/ml/{score,batch-score,model-info,evaluation-metrics,toggle-mode}` (without `artifact_path`), `/voice/{supported-languages,triage}`, `/webhooks/{templates,dispatch-safe,notifications}`, `/analytics/{district-summary,supply-forecast,supply-forecast/suppressed,nfhs-benchmarks,random-audit-sample}`, `/governance/ndgfp-export`, `/audit/verify`, `/demo/*`, `/health`, and all 22 `/*/status` probes.
+  - **Dev B & Demo:** `/ingest/{poshan-csv,rch-uwin,register-bulk,batches,batches/{id}/receipt}`, `/measurements`, `/quality/{who-lms-bundle,evaluate,evaluate-batch,awc-scores,scale-drift-alerts}`, `/clinical/{evaluate,evaluate-maternal,evaluate-birth,appetite-test}`, `/ml/{score,batch-score,model-info,evaluation-metrics,toggle-mode}` (without `artifact_path`), `/voice/{supported-languages,triage}`, `/webhooks/{templates,dispatch-safe,notifications}`, `/notifications/flush-digest`, `/analytics/{district-summary,supply-forecast,supply-forecast/suppressed,nfhs-benchmarks,random-audit-sample}`, `/governance/ndgfp-export`, `/audit/verify`, `/demo/*`, `/health`, and all 22 `/*/status` probes.
 
 ### 5.3 Strict TypeScript Model Sync (`frontend/src/api/types.ts`)
-- Implemented **required `view`-discriminated unions** across [`BeneficiaryDetailResponse`](../frontend/src/api/types.ts), [`CaseDetail`](../frontend/src/api/types.ts), [`CaseWorklistItem`](../frontend/src/api/types.ts), and [`SplinkQueueItem`](../frontend/src/api/types.ts) (`view: "named" | "pseudonymised" | "phc_consented"` and `view: "supervisor" | "pseudonymised"`), plus [`SplinkResolveResponse`](../frontend/src/api/types.ts) with `merged_duplicate_pseudonym_id` clearly JSDoc-separated from `canonical_pseudonym_id`, `next_cursor?: string | null` on paginated lists (`CaseListResponse`, `MeasurementListResponse`), `ApiErrorBody` (`code`, `detail`, `request_id`), `MintedBeneficiaryResult`, `MlModelInfo` (without `artifact_path`), `HealthStatusResponse`, `ModuleStatusResponse`, `AppetiteTestResponse`, `DispatchSafeResponse`, `WhoLmsBundleResponse`, and JSDoc-documented `QualityEvaluationResult` highlighting HTTP `200` `FLAGGED_*` branching.
+- Implemented **required `view`-discriminated unions** across [`BeneficiaryDetailResponse`](../frontend/src/api/types.ts), [`CaseDetail`](../frontend/src/api/types.ts), [`CaseWorklistItem`](../frontend/src/api/types.ts), and [`SplinkQueueItem`](../frontend/src/api/types.ts) (`view: "named" | "pseudonymised" | "phc_consented"` and `view: "supervisor" | "pseudonymised"`), plus [`SplinkResolveResponse`](../frontend/src/api/types.ts) with `merged_duplicate_pseudonym_id` clearly JSDoc-separated from `canonical_pseudonym_id`, `next_cursor?: string | null` on paginated lists (`CaseListResponse`, `MeasurementListResponse`), `ApiErrorBody` (`code`, `detail`, `request_id`), `MintedBeneficiaryResult`, `MlModelInfo` (without `artifact_path`), `HealthStatusResponse`, `ModuleStatusResponse`, `AppetiteTestResponse`, `DispatchSafeResponse`, `NotificationDeliveryStatus`, `DigestGroupSummary`, `DigestFlushResponse`, `WhoLmsBundleResponse`, and JSDoc-documented `QualityEvaluationResult` highlighting HTTP `200` `FLAGGED_*` branching.
 - Preserved `SuppressedCount = number | "<5"`, `LocaleCode = "en" | "mr" | "hi" | "gon"`, and full interfaces for every domain DTO across all 6 portals.

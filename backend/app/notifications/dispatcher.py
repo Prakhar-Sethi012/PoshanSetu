@@ -13,7 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.redis_client import get_async_redis_client
-from app.notifications.firewall import assert_no_pii_in_template_vars, assert_no_pii_in_text
+from app.notifications.firewall import (
+    assert_no_pii_in_template_vars,
+    assert_no_pii_in_text,
+    sanitize_notification_text,
+)
 from app.notifications.templates import render_template
 from app.shared.clock import get_now
 from app.shared.enums import UrgencyTier
@@ -31,6 +35,17 @@ _DEMO_OUTBOX: deque[dict[str, Any]] = deque(maxlen=200)
 _LOCAL_ROUTINE_DAILY_COUNTS: dict[str, int] = defaultdict(int)
 _MOCK_SMS_OUTBOX_KEY = "demo:mock_sms_outbox"
 _MOCK_SMS_TTL_SECONDS = 300
+
+
+async def record_demo_outbox_preview(preview: dict[str, Any]) -> None:
+    """Append a zero-PII notification preview to the in-memory & Redis demo outbox."""
+    _DEMO_OUTBOX.appendleft(preview)
+    try:
+        client = get_async_redis_client()
+        await client.lpush(_MOCK_SMS_OUTBOX_KEY, json.dumps(preview))
+        await client.expire(_MOCK_SMS_OUTBOX_KEY, _MOCK_SMS_TTL_SECONDS)
+    except Exception as exc:
+        logger.warning("Demo SMS outbox Redis push skipped (%s).", exc)
 
 
 class SafeNotificationPayload(BaseModel):
@@ -138,16 +153,23 @@ class LiveNotificationDispatcher:
         notif_id = f"notif-{uuid4().hex[:12]}" if db is not None else f"stub-notif-{uuid4().hex[:8]}"
         otp_code = dto.template_vars.otp_code
         raw_body = _render_dto_body(dto)
-        masked_body = mask_otp_in_body(raw_body, otp_code)
-        assert_no_pii_in_text(masked_body, field_name="rendered_body")
+        masked_body = sanitize_notification_text(
+            mask_otp_in_body(raw_body, otp_code),
+            field_name="rendered_body",
+        )
 
         now_utc = get_now()
         settings = get_settings()
         demo_mode = settings.env == "demo"
         mock_sms = settings.mock_sms
+        effective_urgency = dto.template_vars.urgency_tier or dto.urgency.value
 
-        digest_queued = False
-        if dto.urgency == UrgencyTier.ROUTINE:
+        if effective_urgency == "OVERFLOW_DIGEST":
+            digest_queued = True
+        elif effective_urgency == UrgencyTier.ROUTINE.value or (
+            dto.urgency == UrgencyTier.ROUTINE
+            and effective_urgency not in {UrgencyTier.EXPRESS.value, UrgencyTier.OTP.value, "DIGEST_SUMMARY"}
+        ):
             subject_key = dto.recipient_user_id or dto.beneficiary_pseudonym_id or "default"
             digest_queued = await _check_and_record_routine_cap(
                 db,
@@ -155,6 +177,8 @@ class LiveNotificationDispatcher:
                 now_utc=now_utc,
                 daily_cap=settings.routine_daily_cap,
             )
+        else:
+            digest_queued = False
 
         if digest_queued:
             delivery_status = "DIGEST_QUEUED"
@@ -187,7 +211,7 @@ class LiveNotificationDispatcher:
                     "channel": dto.channel_preference,
                     "template_key": dto.template_key,
                     "locale": dto.locale,
-                    "urgency": dto.urgency.value,
+                    "urgency": effective_urgency,
                     "rendered_body": masked_body,
                     "delivery_status": delivery_status,
                     "created_at": now_utc,
@@ -203,20 +227,14 @@ class LiveNotificationDispatcher:
                 "channel": dto.channel_preference,
                 "template_key": dto.template_key,
                 "locale": dto.locale,
-                "urgency": dto.urgency.value,
+                "urgency": effective_urgency,
                 "rendered_body": raw_body,
                 "masked_body": masked_body,
                 "otp_code": otp_code,
                 "delivery_status": delivery_status,
                 "created_at": now_utc.isoformat(),
             }
-            _DEMO_OUTBOX.appendleft(preview)
-            try:
-                client = get_async_redis_client()
-                await client.lpush(_MOCK_SMS_OUTBOX_KEY, json.dumps(preview))
-                await client.expire(_MOCK_SMS_OUTBOX_KEY, _MOCK_SMS_TTL_SECONDS)
-            except Exception as exc:
-                logger.warning("Demo SMS outbox Redis push skipped (%s).", exc)
+            await record_demo_outbox_preview(preview)
 
         logger.info("NOTIFY_LIVE %s %s %s", notif_id, dto.template_key, masked_body)
         return notif_id

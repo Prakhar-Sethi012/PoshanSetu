@@ -12,6 +12,7 @@ from app.cases.models import CaseEvent, CaseRecord, MeasurementReadOnly
 from app.cases.triage_controls import apply_express_lane_routing
 from app.handovers.qr import sign_referral_slip_qr
 from app.identity.models import Beneficiary
+from app.notifications.digest import is_life_threatening_emergency
 from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import set_system_rls_context
@@ -249,6 +250,12 @@ class CaseIntakeService:
                     supervisor_id=supervisor_id,
                     mo_id=mo_id,
                     notifier=self._notifier,
+                    life_threatening=is_life_threatening_emergency(
+                        clinical_flag=ClinicalFlag.POST_DISCHARGE_RELAPSE.value,
+                        danger_signs=dto.danger_signs,
+                        oedema_grade=dto.oedema_grade,
+                        appetite_test_passed=dto.appetite_test_passed,
+                    ),
                 )
                 db.add(
                     CaseEvent(
@@ -399,6 +406,12 @@ class CaseIntakeService:
                 supervisor_id=supervisor_id,
                 mo_id=mo_id,
                 notifier=self._notifier,
+                life_threatening=is_life_threatening_emergency(
+                    clinical_flag=primary_flag.value,
+                    danger_signs=dto.danger_signs,
+                    oedema_grade=dto.oedema_grade,
+                    appetite_test_passed=dto.appetite_test_passed,
+                ),
             )
             db.add(
                 CaseEvent(
