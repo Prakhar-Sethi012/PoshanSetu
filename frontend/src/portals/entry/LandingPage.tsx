@@ -5,7 +5,7 @@ import supervisorArt from "../../assets/art/role-supervisor.jpg";
 import beneficiaryArt from "../../assets/art/role-beneficiary.jpg";
 import { Icon } from "../../core/ui/Icon";
 import { isDemo } from "./DemoPage";
-import { Header, Helpline, LanguageSelect, Main, Screen } from "../../core/ui/layout";
+import { Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 
 const CARDS = [
   { to: "/login/worker", art: workerArt, key: "roles.worker" },
@@ -30,17 +30,12 @@ export default function LandingPage() {
             <Icon name="right" size={32} />
           </Link>
         ))}
-        <Link to="/help?topic=start&from=%2F" className="btn-outline">
-          <Icon name="help" />
-          {t("help.title")}
-        </Link>
         {isDemo() && (
           <Link to="/demo" className="btn-outline">
             <Icon name="play" />
             {t("demo.title")}
           </Link>
         )}
-        <Helpline />
       </Main>
     </Screen>
   );

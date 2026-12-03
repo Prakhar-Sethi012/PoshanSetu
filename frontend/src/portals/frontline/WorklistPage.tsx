@@ -34,14 +34,13 @@ export default function WorklistPage({ asha = false }: { asha?: boolean }) {
       <Header
         title={t(asha ? "work.visits" : "work.title")}
         backTo={asha ? undefined : "/home"}
-        action={<LanguageSelect />}
-      >
-        {asha && (
-          <div className="mt-2">
-            <OnlinePill />
-          </div>
-        )}
-      </Header>
+        action={
+          <>
+            {asha && <OnlinePill />}
+            <LanguageSelect />
+          </>
+        }
+      />
       <Main>
         <LoadView result={result} reload={reload}>
           {({ cases, kpi }) => {

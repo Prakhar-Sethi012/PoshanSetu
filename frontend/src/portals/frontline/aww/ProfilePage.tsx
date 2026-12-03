@@ -127,10 +127,6 @@ export default function ProfilePage() {
               <Icon name="right" size={20} />
             </Link>
           )}
-          <p className={row}>
-            <Icon name="phone" />
-            <span className="flex-1">{t("ui.helpline")} 1800-XXX-XXXX</span>
-          </p>
           <button
             type="button"
             className="flex min-h-[64px] w-full items-center gap-3 px-4 text-left font-bold text-danger"

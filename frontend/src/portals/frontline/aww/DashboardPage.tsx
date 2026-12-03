@@ -23,9 +23,8 @@ import {
 import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
 import { intlLocale } from "../../../i18n/languages";
-import { CATEGORIES, categoryTotal } from "./categories";
+import { CATEGORIES, DEMO_TOTAL } from "./categories";
 import { CategoryCard } from "./CategoryCard";
-import { readWomen } from "./women";
 import {
   DEMO_CHILDREN,
   EMPTY_DAY,
@@ -70,7 +69,6 @@ export default function DashboardPage() {
   const [photo, setPhoto] = useState<Photo | null>(opened?.photo ?? null);
   const [needPhoto, setNeedPhoto] = useState(false);
   const [load, setLoad] = useState<Load>({ state: "loading" });
-  const women = readWomen(principal);
   const day = readJson<DayRecord>(scopedKey(principal, dayKey(today)), EMPTY_DAY);
 
   const fetchWork = useCallback(async () => {
@@ -109,12 +107,13 @@ export default function DashboardPage() {
       <Header
         title={t("app_name")}
         subtitle={principal.awc_id ? t("dash.centre", { id: principal.awc_id }) : undefined}
-        action={<LanguageSelect />}
-      >
-        <div className="mt-2">
-          <OnlinePill />
-        </div>
-      </Header>
+        action={
+          <>
+            <OnlinePill />
+            <LanguageSelect />
+          </>
+        }
+      />
       <Main>
         {load.state === "ok" && load.work.urgent > 0 && (
           <div className="flex items-center gap-3 rounded-2xl border border-warn bg-warn-soft p-3 text-warn">
@@ -183,12 +182,12 @@ export default function DashboardPage() {
         </section>
 
         <SectionTitle>
-          {t("dash.registry")} · {t("dash.total", { count: categoryTotal(women) })}
+          {t("dash.registry")} · {t("dash.total", { count: DEMO_TOTAL })}
         </SectionTitle>
         <div className="grid grid-cols-2 gap-3">
           {CATEGORIES.map((item) => (
             <Link key={item.id} to={`/beneficiaries/list/${item.id}`} className="block">
-              <CategoryCard category={item} women={women} />
+              <CategoryCard category={item} />
             </Link>
           ))}
         </div>

@@ -29,6 +29,11 @@ export function useWords() {
   };
 }
 
+/** The chosen language's short code (EN, HI, MR…) for the designed pills. */
+export function LangCode() {
+  return <>{useSettings().language.toUpperCase()}</>;
+}
+
 /** Keeps the designed pill and puts the real language list on top of it. */
 export function LanguagePill({ className, children }: { className: string; children: ReactNode }) {
   const { t } = useTranslation("common");

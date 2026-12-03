@@ -7,7 +7,7 @@ import { useSettings } from "../../core/settings/SettingsContext";
 import { speak } from "../../core/ui/capture";
 import { Notice, Row } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
-import { FieldError, Header, Helpline, LanguageSelect, Main, Screen } from "../../core/ui/layout";
+import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
@@ -109,7 +109,6 @@ export default function AckPage() {
             );
           }}
         </LoadView>
-        <Helpline />
       </Main>
     </Screen>
   );

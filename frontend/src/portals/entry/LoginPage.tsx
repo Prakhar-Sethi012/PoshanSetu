@@ -6,7 +6,7 @@ import type { Principal, Role } from "../../api/types";
 import { useAuth } from "../../core/auth/AuthContext";
 import { errorKey } from "../../core/errors";
 import { Icon } from "../../core/ui/Icon";
-import { FieldError, Header, Helpline, LanguageSelect, Main, Screen } from "../../core/ui/layout";
+import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { isMpin, normalizeLoginId } from "./loginRules";
 
 const PERSONA_ROLE: Record<string, Role> = { worker: "AWW", supervisor: "SUPERVISOR" };
@@ -141,7 +141,6 @@ export default function LoginPage() {
           <Icon name="help" />
           {t("login.need_help")}
         </Link>
-        <Helpline />
       </Main>
     </Screen>
   );

@@ -1,38 +1,81 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { usePrincipal } from "../../../core/auth/AuthContext";
 import { Icon } from "../../../core/ui/Icon";
 import { Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
-import { CATEGORIES, categoryTotal } from "./categories";
+import { CATEGORIES, DEMO_TOTAL, type CategoryId } from "./categories";
 import { CategoryCard } from "./CategoryCard";
-import { readWomen } from "./women";
 
-/** Categories only; each person's options are on their own row inside the list. */
+const MENU = [
+  { to: "/migration", key: "move.title" },
+  { to: "/category-changes", key: "change.title" },
+  { to: "/service-end", key: "tenure.title" },
+];
+
 export default function BeneficiariesPage() {
   const { t } = useTranslation("common");
-  const principal = usePrincipal();
-  const women = readWomen(principal);
+  const [menu, setMenu] = useState<CategoryId | null>(null);
 
   return (
     <Screen nav>
       <Header title={t("ben.title")} backTo="/home" action={<LanguageSelect />} />
       <Main>
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between">
           <span className="rounded-full border border-line bg-card px-3 py-1 font-semibold">
-            {t("dash.total", { count: categoryTotal(women) })}
+            {t("dash.total", { count: DEMO_TOTAL })}
           </span>
-          <span className="text-sm text-muted">{t("ben.tap_category")}</span>
         </div>
         <div className="grid grid-cols-2 gap-3">
           {CATEGORIES.map((item) => (
-            <Link
+            <CategoryCard
               key={item.id}
-              to={`/beneficiaries/list/${item.id}`}
-              className="block rounded-2xl"
-              aria-label={t(`cat.${item.id}`)}
-            >
-              <CategoryCard category={item} women={women} />
-            </Link>
+              category={item}
+              corner={
+                <>
+                  <Link
+                    to={`/beneficiaries/list/${item.id}`}
+                    className="absolute inset-0 rounded-2xl"
+                    aria-label={t(`cat.${item.id}`)}
+                  />
+                  <button
+                    type="button"
+                    className="tap absolute right-0 top-0 text-muted"
+                    aria-label={t("ben.more", { name: t(`cat.${item.id}`) })}
+                    aria-expanded={menu === item.id}
+                    onClick={() => setMenu(menu === item.id ? null : item.id)}
+                  >
+                    <Icon name="dots" />
+                  </button>
+                  {menu === item.id && (
+                    <div className="absolute inset-x-2 top-12 z-[15] rounded-xl border border-line bg-card shadow-lg">
+                      <Link
+                        to={`/beneficiaries/list/${item.id}`}
+                        className="flex min-h-[48px] items-center px-3"
+                      >
+                        {t("ben.view_list")}
+                      </Link>
+                      {MENU.map((row) => (
+                        <Link
+                          key={row.to}
+                          to={row.to}
+                          className="flex min-h-[48px] items-center border-t border-line px-3"
+                        >
+                          {t(row.key)}
+                        </Link>
+                      ))}
+                      {item.id === "pregnant" && (
+                        <Link
+                          to="/move-to-lactating"
+                          className="flex min-h-[48px] items-center border-t border-line px-3"
+                        >
+                          {t("ben.move_lactating")}
+                        </Link>
+                      )}
+                    </div>
+                  )}
+                </>
+              }
+            />
           ))}
         </div>
         <Link

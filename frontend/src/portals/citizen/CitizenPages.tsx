@@ -6,7 +6,7 @@ import infantArt from "../../assets/art/cat-infant.jpg";
 import toddlerArt from "../../assets/art/cat-toddler.jpg";
 import preschoolArt from "../../assets/art/cat-preschool.jpg";
 import adolescentArt from "../../assets/art/cat-adolescent.jpg";
-import { LanguagePill, PhotoButton, useStitch, useWords } from "../../core/ui/stitch";
+import { LangCode, LanguagePill, PhotoButton, useStitch, useWords } from "../../core/ui/stitch";
 
 const DATE_LABELS = [
   "Expected Delivery Date (EDD)",
@@ -38,7 +38,7 @@ export function FamilyRegisterPage() {
             <LanguagePill className="h-7 px-2.5 rounded-full bg-white/15 flex items-center gap-1.5 text-white text-a-label-sm font-noto">
                 <span className="w-2 h-2 rounded-full bg-[#DCFCE7]" />
                 <span>
-                  EN
+                  <LangCode />
                 </span>
 
             </LanguagePill>
@@ -298,12 +298,6 @@ export function FamilyRegisterPage() {
                 </span>
               </button>
             </div>
-            <div className="flex items-center justify-center gap-1 text-center text-on-surface-variant font-noto text-a-label-sm">
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">call</span>
-              <span>
-                {x("Need help? Dial Toll-Free Anganwadi Sahayata 1800-XXX-XXXX")}
-              </span>
-            </div>
           </div>
         </div>
       </main>
@@ -360,7 +354,7 @@ export function FamilyVerifyPage() {
             <LanguagePill className="h-7 px-2.5 rounded-full bg-white/15 flex items-center gap-1.5 text-white text-a-label-sm font-noto">
                 <span className="w-2 h-2 rounded-full bg-[#DCFCE7]" />
                 <span>
-                  EN
+                  <LangCode />
                 </span>
 
             </LanguagePill>
@@ -618,7 +612,7 @@ export function FamilyServicesPage() {
             <LanguagePill className="h-7 px-2.5 rounded-full bg-white/15 flex items-center gap-1.5 text-white text-a-label-sm font-noto">
                 <span className="w-2 h-2 rounded-full bg-[#DCFCE7]" />
                 <span>
-                  EN
+                  <LangCode />
                 </span>
 
             </LanguagePill>
@@ -1026,7 +1020,7 @@ export function FamilyHelpPage() {
             <LanguagePill className="h-7 px-2.5 rounded-full bg-white/15 flex items-center gap-1.5 text-white text-a-label-sm font-noto">
                 <span className="w-2 h-2 rounded-full bg-[#DCFCE7]" />
                 <span>
-                  EN
+                  <LangCode />
                 </span>
 
             </LanguagePill>
@@ -1236,27 +1230,6 @@ export function FamilyHelpPage() {
                 {x("Support Channels")}
               </span>
               <div className="space-y-2">
-                <div className="h-16 px-3 bg-surface-container-lowest rounded-lg shadow-sm flex items-center justify-between gap-3 border border-[#E5E7EB]">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-lg bg-secondary-container flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined text-primary text-[22px]" aria-hidden="true">support_agent</span>
-                    </div>
-                    <div className="min-w-0">
-                      <h4 className="font-noto text-a-body-md-medium text-on-surface truncate">
-                        {x("Call Helpline (Toll-Free)")}
-                      </h4>
-                      <p className="font-noto text-a-label-sm text-on-surface-variant truncate">
-                        {x("1800-XXX-XXXX · 24/7 Citizen Support")}
-                      </p>
-                    </div>
-                  </div>
-                  <button type="button" className="h-10 px-3.5 rounded-lg bg-primary text-on-primary font-noto text-a-label-md flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform shadow-xs" onClick={soon}>
-                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">call</span>
-                    <span>
-                      {x("Call")}
-                    </span>
-                  </button>
-                </div>
                 <button type="button" className="w-full text-left h-16 px-3 bg-surface-container-lowest rounded-lg shadow-sm flex items-center justify-between gap-3 active:bg-surface-container-low transition-colors" onClick={soon}>
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-lg bg-surface-container-high flex items-center justify-center shrink-0">
