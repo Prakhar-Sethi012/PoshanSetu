@@ -8873,6 +8873,195 @@
           }
         }
       }
+    },
+    "/api/v1/analytics/cross-portal-dropoffs": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Cross Portal Dropoffs",
+        "operationId": "cross_portal_dropoffs_api_v1_analytics_cross_portal_dropoffs_get",
+        "parameters": [
+          {
+            "name": "awc_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Awc Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-dev-role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          },
+          {
+            "name": "x-dev-scope-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Scope-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrossPortalConvergenceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/analytics/cross-portal-dropoffs/reconcile": {
+      "post": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Reconcile Cross Portal Dropoffs",
+        "operationId": "reconcile_cross_portal_dropoffs_api_v1_analytics_cross_portal_dropoffs_reconcile_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-dev-role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Role"
+            }
+          },
+          {
+            "name": "x-dev-scope-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-Scope-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrossPortalReconcileRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrossPortalConvergenceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -16455,6 +16644,276 @@
         ],
         "title": "WhoZScoreResult",
         "description": "Output of the pure-Python WHO 2006 LMS anthropometric Z-score calculation."
+      },
+      "AwcVisitRecord": {
+        "properties": {
+          "pseudonym_id": {
+            "type": "string",
+            "title": "Pseudonym Id"
+          },
+          "awc_id": {
+            "type": "string",
+            "title": "Awc Id"
+          },
+          "visit_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Visit Date"
+          },
+          "visit_type": {
+            "type": "string",
+            "title": "Visit Type"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pseudonym_id",
+          "awc_id",
+          "visit_date",
+          "visit_type"
+        ],
+        "title": "AwcVisitRecord"
+      },
+      "CrossPortalConvergenceResponse": {
+        "properties": {
+          "reference_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Reference Date"
+          },
+          "total_rch_high_risk_events": {
+            "type": "integer",
+            "title": "Total Rch High Risk Events"
+          },
+          "silent_dropoff_count": {
+            "type": "integer",
+            "title": "Silent Dropoff Count"
+          },
+          "sla_14d_breach_rate_pct": {
+            "type": "number",
+            "title": "Sla 14D Breach Rate Pct"
+          },
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/CrossPortalDropoffAlert"
+            },
+            "type": "array",
+            "title": "Alerts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reference_date",
+          "total_rch_high_risk_events",
+          "silent_dropoff_count",
+          "sla_14d_breach_rate_pct"
+        ],
+        "title": "CrossPortalConvergenceResponse"
+      },
+      "CrossPortalDropoffAlert": {
+        "properties": {
+          "pseudonym_id": {
+            "type": "string",
+            "title": "Pseudonym Id"
+          },
+          "awc_id": {
+            "type": "string",
+            "title": "Awc Id"
+          },
+          "gap_type": {
+            "type": "string",
+            "enum": [
+              "UNLINKED_HIGH_RISK_PREGNANCY",
+              "UNLINKED_LBW_PRETERM_NEWBORN"
+            ],
+            "title": "Gap Type"
+          },
+          "rch_event_type": {
+            "type": "string",
+            "title": "Rch Event Type"
+          },
+          "rch_event_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Rch Event Date"
+          },
+          "days_since_rch_event": {
+            "type": "integer",
+            "title": "Days Since Rch Event"
+          },
+          "days_overdue_beyond_14d": {
+            "type": "integer",
+            "title": "Days Overdue Beyond 14D"
+          },
+          "convergence_urgency_score": {
+            "type": "number",
+            "title": "Convergence Urgency Score"
+          },
+          "referral_dropout_prob": {
+            "type": "number",
+            "title": "Referral Dropout Prob"
+          },
+          "shap_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Shap Reasons"
+          },
+          "assigned_frontline_workflow": {
+            "type": "string",
+            "title": "Assigned Frontline Workflow"
+          },
+          "sla_window": {
+            "type": "string",
+            "title": "Sla Window"
+          },
+          "advisory_only": {
+            "type": "boolean",
+            "const": true,
+            "title": "Advisory Only",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pseudonym_id",
+          "awc_id",
+          "gap_type",
+          "rch_event_type",
+          "rch_event_date",
+          "days_since_rch_event",
+          "days_overdue_beyond_14d",
+          "convergence_urgency_score",
+          "referral_dropout_prob",
+          "assigned_frontline_workflow",
+          "sla_window"
+        ],
+        "title": "CrossPortalDropoffAlert"
+      },
+      "CrossPortalReconcileRequest": {
+        "properties": {
+          "rch_events": {
+            "items": {
+              "$ref": "#/components/schemas/RchSharedEvent"
+            },
+            "type": "array",
+            "title": "Rch Events"
+          },
+          "awc_visits": {
+            "items": {
+              "$ref": "#/components/schemas/AwcVisitRecord"
+            },
+            "type": "array",
+            "title": "Awc Visits"
+          },
+          "reference_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Date"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "rch_events",
+          "awc_visits"
+        ],
+        "title": "CrossPortalReconcileRequest"
+      },
+      "RchSharedEvent": {
+        "properties": {
+          "pseudonym_id": {
+            "type": "string",
+            "title": "Pseudonym Id"
+          },
+          "awc_id": {
+            "type": "string",
+            "title": "Awc Id"
+          },
+          "event_type": {
+            "type": "string",
+            "enum": [
+              "RCH_ANC_SEVERE_ANAEMIA",
+              "RCH_ANC_HIGH_RISK",
+              "RCH_DELIVERY_LBW",
+              "RCH_DELIVERY_PRETERM"
+            ],
+            "title": "Event Type"
+          },
+          "event_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Event Date"
+          },
+          "hb_g_dl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hb G Dl"
+          },
+          "birth_weight_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birth Weight Kg"
+          },
+          "gestational_weeks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gestational Weeks"
+          },
+          "prior_missed_followups": {
+            "type": "integer",
+            "title": "Prior Missed Followups",
+            "default": 0
+          },
+          "is_migrant_flag": {
+            "type": "integer",
+            "title": "Is Migrant Flag",
+            "default": 0
+          },
+          "distance_to_phc_km": {
+            "type": "number",
+            "title": "Distance To Phc Km",
+            "default": 5.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pseudonym_id",
+          "awc_id",
+          "event_type",
+          "event_date"
+        ],
+        "title": "RchSharedEvent"
       }
     }
   }
