@@ -505,6 +505,41 @@ export const MOCK_ML_RANK: MlRankResult = {
     "Long distance to PHC (14.2 km)",
     "2 consecutive faltering months",
   ],
+  recommended_protocol_actions: [
+    {
+      feature_key: "whz",
+      risk_driver: "Low weight-for-height SD indicating acute wasting risk",
+      action_code: "CMAM_MUAC_APPETITE_ASSESS",
+      protocol_action:
+        "Conduct MUAC verification, appetite check, and EDNP/CMAM counselling per Poshan 2.0 SAM/MAM protocol",
+      responsible_role: "AWW / ANM",
+      sla_window: "Within 24h",
+      protocol_reference: "MoHFW / Mission Poshan 2.0",
+      advisory_only: true,
+    },
+    {
+      feature_key: "distance_to_phc_km",
+      risk_driver: "High distance to facility or seasonal migration",
+      action_code: "OFFLINE_QR_PASSPORT_ESCORT",
+      protocol_action:
+        "Issue offline QR continuity passport and arrange ASHA facility escort if danger signs appear",
+      responsible_role: "ASHA / Supervisor",
+      sla_window: "Priority / 48h",
+      protocol_reference: "MoHFW / Mission Poshan 2.0",
+      advisory_only: true,
+    },
+    {
+      feature_key: "consecutive_faltering_months",
+      risk_driver: "Acute weight-for-height drop or growth faltering",
+      action_code: "AWW_BIWEEKLY_TRACKING_THR",
+      protocol_action:
+        "Initiate bi-weekly weight/length tracking, feeding counselling, and THR compliance verification",
+      responsible_role: "AWW",
+      sla_window: "Bi-weekly",
+      protocol_reference: "MoHFW / Mission Poshan 2.0",
+      advisory_only: true,
+    },
+  ],
   model_version: "lgbm-gadchiroli-v1",
   mode: "shadow_only",
 };

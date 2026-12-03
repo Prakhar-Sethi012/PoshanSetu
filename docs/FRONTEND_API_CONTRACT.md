@@ -1612,16 +1612,48 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
     "Long distance to PHC (14.2 km)",
     "2 consecutive faltering months"
   ],
+  "recommended_protocol_actions": [
+    {
+      "feature_key": "whz",
+      "risk_driver": "Low weight-for-height SD indicating acute wasting risk",
+      "action_code": "CMAM_MUAC_APPETITE_ASSESS",
+      "protocol_action": "Conduct MUAC verification, appetite check, and EDNP/CMAM counselling per Poshan 2.0 SAM/MAM protocol",
+      "responsible_role": "AWW / ANM",
+      "sla_window": "Within 24h",
+      "protocol_reference": "MoHFW / Mission Poshan 2.0",
+      "advisory_only": true
+    },
+    {
+      "feature_key": "distance_to_phc_km",
+      "risk_driver": "High distance to facility or seasonal migration",
+      "action_code": "OFFLINE_QR_PASSPORT_ESCORT",
+      "protocol_action": "Issue offline QR continuity passport and arrange ASHA facility escort if danger signs appear",
+      "responsible_role": "ASHA / Supervisor",
+      "sla_window": "Priority / 48h",
+      "protocol_reference": "MoHFW / Mission Poshan 2.0",
+      "advisory_only": true
+    },
+    {
+      "feature_key": "consecutive_faltering_months",
+      "risk_driver": "Acute weight-for-height drop or growth faltering",
+      "action_code": "AWW_BIWEEKLY_TRACKING_THR",
+      "protocol_action": "Initiate bi-weekly weight/length tracking, feeding counselling, and THR compliance verification",
+      "responsible_role": "AWW",
+      "sla_window": "Bi-weekly",
+      "protocol_reference": "MoHFW / Mission Poshan 2.0",
+      "advisory_only": true
+    }
+  ],
   "model_version": "lgbm-gadchiroli-v1",
   "mode": "shadow_only"
 }
 ```
-- **Notes:** Architectural firewall: Tier 2 is strictly read-only metadata (`priority_rank_score` & `shap_reasons`); when `TIER2_MODEL_ENABLED=off`, scores are `null`.
+- **Notes:** Architectural firewall: Tier 2 is strictly read-only metadata (`priority_rank_score`, `shap_reasons`, and deterministic `recommended_protocol_actions` mapped directly from `pred_contrib=True` TreeSHAP attributions with zero causal simulation / counterfactual risk-drop fabrication and `advisory_only: true`); when `TIER2_MODEL_ENABLED=off`, scores are `null` and `recommended_protocol_actions` is `[]`.
 
 #### `POST /api/v1/ml/batch-score`
 - **Allowed Roles:** `AWW`, `SUPERVISOR`, `PHC_MO`, `CDPO`
 - **Request Body:** `list[ChildMlFeatures]` (`1..500` items -> `422` if empty or `> 500`)
-- **Response (`200` `list[MlRankResult]`):** Sorted descending by `priority_rank_score`.
+- **Response (`200` `list[MlRankResult]`):** Sorted descending by `priority_rank_score`, including deterministic advisory-only `recommended_protocol_actions` per child.
 
 #### `GET /api/v1/ml/model-info`
 - **Allowed Roles:** `SUPERVISOR`, `PHC_MO`, `CDPO`, `DPO`
