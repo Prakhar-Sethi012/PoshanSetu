@@ -126,7 +126,7 @@ const ROLE_TABS: Record<Role, Tab[]> = {
   DPO: [HOME, CENTRES, STOCK, PROFILE],
 };
 
-function BottomNav() {
+export function BottomNav() {
   const { t } = useTranslation("common");
   const { principal } = useAuth();
   const tabs = principal ? ROLE_TABS[principal.role] : TABS;

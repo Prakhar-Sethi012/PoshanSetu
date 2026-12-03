@@ -219,11 +219,32 @@ export async function downloadQrPdf(fileName: string, title: string, lines: stri
 }
 
 /** Resolves true only once the phone really started speaking. */
-export function speak(text: string, language: string): Promise<boolean> {
+/** Phones load their voice list late, so wait for it briefly. */
+function loadVoices(): Promise<SpeechSynthesisVoice[]> {
+  const now = window.speechSynthesis.getVoices();
+  if (now.length > 0) return Promise.resolve(now);
   return new Promise((resolve) => {
-    if (!("speechSynthesis" in window)) return resolve(false);
+    const done = () => resolve(window.speechSynthesis.getVoices());
+    window.speechSynthesis.addEventListener("voiceschanged", done, { once: true });
+    window.setTimeout(done, 1500);
+  });
+}
+
+/** A voice for the language; Marathi can be read by a Hindi voice (same script). */
+function pickVoice(voices: SpeechSynthesisVoice[], language: string): SpeechSynthesisVoice | null {
+  const find = (code: string) => voices.find((item) => item.lang.toLowerCase().replace("_", "-").startsWith(code));
+  return find(language) ?? (language === "mr" ? find("hi") : undefined) ?? null;
+}
+
+export async function speak(text: string, language: string): Promise<boolean> {
+  if (!("speechSynthesis" in window)) return false;
+  const chosen = pickVoice(await loadVoices(), language);
+  // Without a matching voice the phone would read the words in an English voice.
+  if (!chosen) return false;
+  return new Promise((resolve) => {
     const voice = new SpeechSynthesisUtterance(text);
-    voice.lang = `${language}-IN`;
+    voice.voice = chosen;
+    voice.lang = chosen.lang;
     voice.onstart = () => resolve(true);
     voice.onerror = () => resolve(false);
     window.setTimeout(() => resolve(false), 3000);

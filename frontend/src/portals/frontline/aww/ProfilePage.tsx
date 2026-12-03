@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import avatar from "../../../assets/art/avatar-worker.jpg";
@@ -21,7 +20,6 @@ export default function ProfilePage() {
   const principal = usePrincipal();
   const { logout } = useAuth();
   const toast = useToast();
-  const [asking, setAsking] = useState(false);
 
   // Demo values: the backend has no endpoint for a worker's Aadhaar, ABHA, phone or address.
   const details: Array<{ key: string; icon: IconName; value: string }> = [
@@ -115,32 +113,12 @@ export default function ProfilePage() {
           <button
             type="button"
             className="flex min-h-[64px] w-full items-center gap-3 px-4 text-left font-bold text-danger"
-            onClick={() => setAsking(true)}
+            onClick={() => void logout()}
           >
             <Icon name="logout" />
             {t("profile.logout")}
           </button>
         </div>
-        {asking && (
-          <div role="alertdialog" aria-labelledby="logout-ask" className="card flex flex-col gap-3 p-4">
-            <p id="logout-ask" className="text-lg font-bold">
-              {t("profile.logout_ask")}
-            </p>
-            <div className="grid grid-cols-2 gap-3">
-              <button type="button" className="btn-outline" onClick={() => setAsking(false)}>
-                {t("ui.cancel")}
-              </button>
-              <button
-                type="button"
-                autoFocus
-                className="min-h-[48px] rounded-xl bg-red-700 px-4 font-bold text-white"
-                onClick={() => void logout()}
-              >
-                {t("profile.logout")}
-              </button>
-            </div>
-          </div>
-        )}
       </Main>
     </Screen>
   );
