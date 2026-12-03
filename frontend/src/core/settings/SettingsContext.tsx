@@ -5,14 +5,13 @@ import { isTranslated } from "../../i18n/languages";
 import { readJson, writeJson } from "../storage";
 
 export interface Settings {
-  sunlight: boolean;
   dark: boolean;
   largeText: boolean;
   language: string;
 }
 
 const KEY = "ps:settings";
-const DEFAULTS: Settings = { sunlight: false, dark: false, largeText: false, language: "mr" };
+const DEFAULTS: Settings = { dark: false, largeText: false, language: "mr" };
 
 interface SettingsValue extends Settings {
   update: (patch: Partial<Settings>) => void;
@@ -21,16 +20,17 @@ interface SettingsValue extends Settings {
 const SettingsContext = createContext<SettingsValue | null>(null);
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
-  const [settings, setSettings] = useState<Settings>(() => ({
-    ...DEFAULTS,
-    ...readJson<Partial<Settings>>(KEY, {}),
-  }));
+  const [settings, setSettings] = useState<Settings>(() => {
+    // Older phones may still have the removed sunlight mode saved; it is dropped here.
+    const { dark, largeText, language } = { ...DEFAULTS, ...readJson<Partial<Settings>>(KEY, {}) };
+    return { dark, largeText, language };
+  });
 
   useEffect(() => {
     const root = document.documentElement;
     const shown = isTranslated(settings.language) ? settings.language : "en";
-    root.dataset.contrast = settings.sunlight ? "high" : "normal";
-    root.dataset.theme = settings.dark && !settings.sunlight ? "dark" : "light";
+    root.dataset.contrast = "normal";
+    root.dataset.theme = settings.dark ? "dark" : "light";
     root.dataset.fontSize = settings.largeText ? "large" : "normal";
     // Screen readers must use the language actually shown, not an untranslated choice.
     root.lang = shown;

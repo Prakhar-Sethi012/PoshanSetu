@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, NavLink, useNavigate } from "react-router-dom";
-import { apiClient } from "../../api/client";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import type { Role } from "../../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { helpTopic, previousPath } from "../help";
 import { readOutbox } from "../outbox";
 import { LANGUAGES, isTranslated } from "../../i18n/languages";
 import { useSettings } from "../settings/SettingsContext";
@@ -35,6 +35,11 @@ interface HeaderProps {
 export function Header({ title, subtitle, backTo, action, children }: HeaderProps) {
   const { t } = useTranslation("common");
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const { principal } = useAuth();
+  const here = pathname + search;
+  // Going back to the page we came from keeps the phone's back button in step.
+  const goBack = (to: string) => (previousPath() === to ? navigate(-1) : navigate(to, { replace: true }));
   return (
     <header className="sticky top-0 z-20 bg-brand px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] text-white">
       <div className="flex items-center gap-2">
@@ -43,15 +48,24 @@ export function Header({ title, subtitle, backTo, action, children }: HeaderProp
             type="button"
             className="tap -ml-2 rounded-full"
             aria-label={t("ui.back")}
-            onClick={() => navigate(backTo)}
+            onClick={() => goBack(backTo)}
           >
             <Icon name="back" />
           </button>
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-bold leading-tight">{title}</h1>
+          <h1 className="break-words text-xl font-bold leading-tight">{title}</h1>
           {subtitle && <p className="text-sm leading-tight">{subtitle}</p>}
         </div>
+        {pathname !== "/help" && (
+          <Link
+            to={`/help?topic=${helpTopic(pathname, principal?.role)}&from=${encodeURIComponent(here)}`}
+            className="tap -mr-1 rounded-full"
+            aria-label={t("help.this_page")}
+          >
+            <Icon name="help" />
+          </Link>
+        )}
         {action}
       </div>
       {children}
@@ -166,21 +180,6 @@ export function SectionTitle({ children, right }: { children: ReactNode; right?:
       {right}
     </div>
   );
-}
-
-/** Marks every value that does not come from the server. */
-export function DemoBadge() {
-  const { t } = useTranslation("common");
-  return (
-    <span className="whitespace-nowrap rounded-full bg-warn-soft px-2 py-0.5 text-xs font-semibold text-warn">
-      {t("ui.demo_data")}
-    </span>
-  );
-}
-
-/** Server-backed values are also demo values while the app runs on mock fixtures. */
-export function MockBadge() {
-  return apiClient.getMode() === "mock" ? <DemoBadge /> : null;
 }
 
 export function FieldError({ id, children }: { id: string; children: ReactNode }) {

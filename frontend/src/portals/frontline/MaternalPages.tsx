@@ -1,15 +1,17 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
 import type { EvaluatedMeasurement } from "../../api/types";
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { newEventId } from "../../core/outbox";
 import { Choices, Notice, readNumber, Tag, TextField } from "../../core/ui/forms";
-import { FieldError, Header, LanguageSelect, Main, MockBadge, Screen } from "../../core/ui/layout";
+import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { useSubmit } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
+import { HoldButton, PhotoProof, type Photo } from "../../core/ui/proof";
 import { toDateKey } from "./aww/dates";
+import { readWomen, writeWomen } from "./aww/women";
 import { flagTone } from "./people";
 
 /** The server checks these values but keeps no record, so a one-time reference is enough. */
@@ -28,7 +30,6 @@ function CheckResult({ answer }: { answer: EvaluatedMeasurement }) {
     <section className="card flex flex-col gap-3 p-4" role="status">
       <div className="flex items-center justify-between">
         <h2 className="font-bold">{t("result.title")}</h2>
-        <MockBadge />
       </div>
       {flags.length === 0 ? (
         <Tag tone="ok">{t("flag.NORMAL")}</Tag>
@@ -67,7 +68,22 @@ export function PregnantPage() {
   const [ifa, setIfa] = useState<"yes" | "no" | null>(null);
   const [bad, setBad] = useState<string | null>(null);
   const [answer, setAnswer] = useState<EvaluatedMeasurement | null>(null);
+  const [params] = useSearchParams();
+  const woman = readWomen(principal).find((item) => item.id === params.get("woman")) ?? null;
+  const [lmp, setLmp] = useState("");
+  const [lost, setLost] = useState<"yes" | "no" | null>(null);
+  const [report, setReport] = useState<Photo | null>(null);
+  const [kept, setKept] = useState(false);
   const fieldError = (field: string) => (bad === field ? t("number", { ns: "errors" }) : null);
+
+  /** The check result is noted on the woman's row, so the list shows when she was last checked. */
+  const keepCheck = () => {
+    if (!woman) return;
+    const list = readWomen(principal).map((item) => (item.id === woman.id ? { ...item, lastCheck: today } : item));
+    if (!writeWomen(principal, list)) return toast(t("storage", { ns: "errors" }));
+    setKept(true);
+    toast(t("preg.kept", { name: woman.name }));
+  };
 
   const check = () => {
     const weeks = readNumber(week, 1, 45);
@@ -104,6 +120,17 @@ export function PregnantPage() {
     <Screen nav>
       <Header title={t("preg.title")} backTo={back} action={<LanguageSelect />} />
       <Main>
+        {woman && (
+          <section className="card flex items-center gap-3 p-4">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-soft text-lg font-bold">
+              {woman.name[0]}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-lg font-bold">{woman.name}</span>
+              <span className="text-sm text-muted">{woman.relative}</span>
+            </span>
+          </section>
+        )}
         <section className="card flex flex-col gap-4 p-4">
           <TextField
             label={t("preg.visit")}
@@ -163,22 +190,34 @@ export function PregnantPage() {
         </section>
         {answer && <CheckResult answer={answer} />}
         {principal.role === "AWW" && (
-          <section className="card divide-y divide-line px-4">
-            {["reg.periods", "reg.miscarriage", "reg.photo"].map((key) => (
-              <button
-                key={key}
-                type="button"
-                className="flex min-h-[56px] w-full items-center text-left font-semibold"
-                onClick={() => toast(t("ui.coming_soon"))}
-              >
-                {t(key)}
-              </button>
-            ))}
+          <section className="card flex flex-col gap-4 p-4">
+            <h2 className="font-bold">{t("reg.periods")}</h2>
+            <TextField label={t("reg.lmp")} type="date" max={today} value={lmp} onChange={(event) => setLmp(event.target.value)} />
+            <Choices
+              label={t("reg.miscarriage")}
+              value={lost}
+              options={[
+                { value: "yes", label: t("ui.yes") },
+                { value: "no", label: t("ui.no") },
+              ]}
+              onChange={setLost}
+            />
+            <h2 className="font-bold">{t("reg.hb_report")}</h2>
+            <PhotoProof label={t("reg.photo")} value={report} onChange={setReport} />
           </section>
         )}
-        <Link to="/newborn" className="btn-outline">
-          {t("ben.move_lactating")}
-        </Link>
+        {woman && answer && !kept && (
+          <HoldButton label={t("preg.keep")} icon="check" onDone={keepCheck} />
+        )}
+        {woman ? (
+          <Link to="/beneficiaries/list/pregnant" className="btn-outline">
+            {t("ben.view_list")}
+          </Link>
+        ) : (
+          <Link to="/newborn" className="btn-outline">
+            {t("birth.title")}
+          </Link>
+        )}
       </Main>
     </Screen>
   );

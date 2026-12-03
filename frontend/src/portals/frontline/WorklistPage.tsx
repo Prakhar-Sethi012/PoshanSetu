@@ -6,7 +6,7 @@ import type { CaseListResponse, CaseWorklistItem, HandoverKpiResponse } from "..
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { Tag } from "../../core/ui/forms";
 import { Icon, type IconName } from "../../core/ui/Icon";
-import { Header, LanguageSelect, Main, MockBadge, OnlinePill, Screen } from "../../core/ui/layout";
+import { Header, LanguageSelect, Main, OnlinePill, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad } from "../../core/ui/request";
 import { dueState, flagTone, matchesTab, namesOf, type WorkTab } from "./people";
 
@@ -53,9 +53,6 @@ export default function WorklistPage({ asha = false }: { asha?: boolean }) {
             const shown = open.filter((item) => matchesTab(item, tab));
             return (
               <>
-                <div className="flex justify-end">
-                  <MockBadge />
-                </div>
                 <div className="grid grid-cols-3 gap-2">
                   <Tile value={kpi.verified_deliveries} label={t("work.verified")} tone="text-ok" />
                   <Tile value={kpi.pending_ack} label={t("work.waiting")} tone="text-warn" />

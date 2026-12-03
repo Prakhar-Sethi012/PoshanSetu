@@ -107,7 +107,7 @@
     "opened": "Centre opened today?",
     "yes_open": "Yes, open",
     "no_closed": "No, closed",
-    "photo": "Photo",
+    "photo": "Take a photo of the centre",
     "saved_phone": "Saved on this phone",
     "registry": "Beneficiary registry",
     "total": "Total {{count}}",
@@ -122,7 +122,15 @@
     "due_badge": "{{count}} due",
     "ration": "Ration distribution",
     "ration_sub": "{{verified}} confirmed · {{pending}} waiting",
-    "urgent": "{{count}} urgent cases"
+    "urgent": "{{count}} urgent cases",
+    "view_cases": "View cases",
+    "main": "Main work",
+    "ration_short": "Ration",
+    "visits_short": "Home visits",
+    "growth_short": "Growth",
+    "photo_first": "Photo of the centre today",
+    "photo_needed": "Take the photo first.",
+    "locked_photo": "Yes and No open after the photo."
   },
   "cat": {
     "pregnant": "Pregnant women",
@@ -137,7 +145,15 @@
     "add": "Add beneficiary",
     "more": "More options for {{name}}",
     "view_list": "View list",
-    "move_lactating": "Move to lactating"
+    "move_lactating": "Move to lactating",
+    "tap_category": "Tap a group to open",
+    "moved": "{{name}} moved to lactating.",
+    "checked_on": "Checked {{date}}",
+    "check_due": "Pregnancy check due",
+    "baby_born": "Baby born {{date}}",
+    "move_ask": "Baby's birth date for {{name}}",
+    "delete_ask": "Remove {{name}} from this list?",
+    "deleted": "{{name}} removed."
   },
   "add": {
     "title": "Add child",
@@ -165,7 +181,17 @@
     "MIGRANT_OUT": "Moved away",
     "school": "Goes to school?",
     "not_saved": "This will come in the next version. Nothing was saved.",
-    "card": "Show QR card"
+    "card": "Show QR card",
+    "fix_red": "Fix the boxes shown in red.",
+    "updated": "{{name}} updated.",
+    "saved_person": "{{name}} added.",
+    "check_now": "Do pregnancy check now",
+    "age_girl": "Age must be 10 to 19 years.",
+    "age_mother": "Age must be 15 to 49 years.",
+    "husband": "Husband's name",
+    "phone_hint": "10 digits, starting with 6, 7, 8 or 9",
+    "abha_hint": "14 digits",
+    "check_later": "Pregnancy check and Move to lactating are done later, from her row in the list."
   },
   "daily": {
     "title": "Daily Track",
@@ -185,7 +211,18 @@
     "save": "Save today's record",
     "save_day": "Save this record",
     "saved": "Saved on this phone only.",
-    "unsaved": "Not saved yet"
+    "unsaved": "Not saved yet",
+    "verified_toast": "Child verified.",
+    "locked": "This day is over. It can be seen but not changed.",
+    "verify_note": "Verified {{done}} of {{total}}. Marks open only after a child is verified.",
+    "by_card": "Verified by card",
+    "by_parent": "Verified by parent",
+    "verify": "Verify",
+    "verify_how": "How do you verify {{name}}?",
+    "scan_card": "Scan the child card",
+    "card_ok": "Card checked",
+    "or": "or",
+    "parent_ok": "Parent is here and confirms"
   },
   "profile": {
     "title": "Profile",
@@ -199,7 +236,14 @@
     "account": "Account",
     "settings": "Settings",
     "logout": "Log out",
-    "logout_ask": "Log out from this phone?"
+    "logout_ask": "Log out from this phone?",
+    "name": "Name",
+    "centre": "Centre",
+    "edit": "Edit profile",
+    "saved": "Profile saved.",
+    "photo": "Your photo",
+    "take_photo": "Take a photo",
+    "aadhaar_locked": "Aadhaar cannot be changed here. Ask your supervisor."
   },
   "settings": {
     "title": "Settings",
@@ -213,10 +257,14 @@
     "sign": "Sign here",
     "clear": "Clear",
     "scanned": "Scanned",
-    "no_camera": "Camera is not open. Type the code.",
+    "no_camera": "The camera did not open. Tap Photo of QR or Type code.",
     "type": "Type code",
     "scan": "Scan QR",
-    "sample": "Use demo code"
+    "sample": "Use demo code",
+    "photo": "Photo of QR",
+    "secure": "The live camera needs a secure (https) link. Tap Photo of QR instead.",
+    "not_read": "Could not read a QR in the photo. Take it closer, in good light.",
+    "reading": "Reading the QR…"
   },
   "work": {
     "title": "My work",
@@ -485,7 +533,21 @@
     "no_voice": "Voice is not working on this phone.",
     "not_got": "Not received? The mother can tell by her SMS link.",
     "got": "Ration received",
-    "done": "Ration confirmed."
+    "done": "Ration confirmed.",
+    "given": "Ration given",
+    "marked": "You marked the ration as given.",
+    "both_done": "Done. The beneficiary confirmed and you marked the ration as given.",
+    "next_child": "Give ration to the next child",
+    "family_side": "Beneficiary confirms on their phone",
+    "family_said_no": "The beneficiary said the ration was not received. Your supervisor will check.",
+    "family_yes": "The beneficiary confirmed on their phone.",
+    "family_scan": "Ask the beneficiary to scan this QR with their phone, or open the SMS link they got.",
+    "family_sms": "The beneficiary got an SMS link. They confirm on their own phone.",
+    "open_family": "Open the beneficiary's page",
+    "waiting_family": "Waiting for the beneficiary…",
+    "worker_side": "You mark it on your phone",
+    "no_phone": "Beneficiary has no phone?",
+    "no_phone_sub": "Play the voice, then the beneficiary signs on your phone."
   },
   "cosign": {
     "title": "Ration check",
@@ -515,7 +577,9 @@
     "step3": "Fill and tap Save",
     "video_add": "Add beneficiary",
     "video_ekyc": "Do eKYC",
-    "video_measure": "Measure child"
+    "video_measure": "Measure child",
+    "this_page": "Help for this page",
+    "other": "Other help"
   },
   "ack": {
     "listen": "Listen",
@@ -537,7 +601,9 @@
     "last_weight": "Last weight (kg)",
     "last_visit": "Last visit date",
     "ifa": "Takes iron tablets?",
-    "not_saved": "This is only a check. It is not saved."
+    "not_saved": "This is only a check. It is not saved.",
+    "keep": "Note this check on her record",
+    "kept": "Check noted for {{name}}."
   },
   "birth": {
     "title": "Delivery & newborn",
@@ -714,5 +780,185 @@
     "logs": "Sync & visit logs",
     "rewards": "Incentives, CAP & Safety",
     "staff": "Credentials & AWC Mapping"
+  },
+  "helptopic": {
+    "start": {
+      "title": "Getting started",
+      "s1": "Choose who you are: Anganwadi worker, Supervisor / Officer or Beneficiary.",
+      "s2": "Workers and officers log in with their mobile number and 4-digit password.",
+      "s3": "Families tap Beneficiary to register or see services. No password is needed.",
+      "s4": "Change the language with the button at the top."
+    },
+    "login": {
+      "title": "Logging in",
+      "s1": "Type your mobile number or user ID.",
+      "s2": "Type your 4-digit password (MPIN) and tap Login.",
+      "s3": "Forgot it? Tap Forgot password and set a new one with the OTP sent to your phone.",
+      "s4": "Wrong role? Tap Change to go back and choose again."
+    },
+    "reset": {
+      "title": "Forgot password",
+      "s1": "Type your registered mobile number.",
+      "s2": "Type the OTP you get by SMS.",
+      "s3": "Set a new 4-digit password, then log in again."
+    },
+    "home": {
+      "title": "Home page",
+      "s1": "Take a photo of the centre, then hold Yes or No to say if it opened today.",
+      "s2": "Tap one of the 5 big icons to start your work.",
+      "s3": "Urgent cases show at the top. Tap View cases to open them.",
+      "s4": "Below you see beneficiaries, daily tracking and field work."
+    },
+    "beneficiaries": {
+      "title": "Beneficiaries",
+      "s1": "Tap a group to see the people in it.",
+      "s2": "Tap ⋮ next to a person to see the options for that person.",
+      "s3": "For a pregnant woman, ⋮ has Pregnancy check and Move to lactating.",
+      "s4": "Tap Add beneficiary to register someone new."
+    },
+    "add": {
+      "title": "Adding a beneficiary",
+      "s1": "Choose who you are adding: child, pregnant woman, mother or adolescent girl.",
+      "s2": "Type names with letters only, as written on an ID card. Fields with * must be filled.",
+      "s3": "Choose the date of birth. The app checks the age for that group.",
+      "s4": "Phone (10 digits) and ABHA (14 digits) are optional. Aadhaar is not needed.",
+      "s5": "Tap Save. If a box turns red, fix it and save again. Checks like pregnancy check are done later from the list."
+    },
+    "daily": {
+      "title": "Daily Track",
+      "s1": "First verify each child: scan the child card, or the parent confirms by holding the button.",
+      "s2": "Then hold ✓ for yes or ✗ for no, for attendance, snack and meal.",
+      "s3": "Tap Save today's record.",
+      "s4": "Past days can be seen but not changed."
+    },
+    "ration": {
+      "title": "Giving ration",
+      "s1": "Step 1: scan the child's QR card.",
+      "s2": "Step 2: scan the QR on the packet.",
+      "s3": "Step 3: the beneficiary confirms on their own phone, and you hold Ration given on yours.",
+      "s4": "If the camera does not open, tap Photo of QR or Type code."
+    },
+    "growth": {
+      "title": "Growth monitoring",
+      "s1": "See who is due for measuring this month.",
+      "s2": "Red means SAM, yellow means MAM. Act on them first.",
+      "s3": "Tap a child to see the weight chart.",
+      "s4": "Tap Measure to add weight, height and arm size."
+    },
+    "visits": {
+      "title": "Home visits",
+      "s1": "Tap Start visit next to the child you are visiting.",
+      "s2": "At the home, take a photo with the child and family. The visit cannot be saved without it.",
+      "s3": "Tick what you checked, then hold Save visit."
+    },
+    "child": {
+      "title": "Child page",
+      "s1": "See the child's details, open cases and growth.",
+      "s2": "Tap Measure to add a new measurement.",
+      "s3": "Tap QR card to show or download the child card."
+    },
+    "measure": {
+      "title": "Measuring a child",
+      "s1": "Weigh the child without heavy clothes.",
+      "s2": "Measure lying down below 2 years, standing after 2 years.",
+      "s3": "Measure the arm (MUAC) only after 6 months of age.",
+      "s4": "Tap Check to see the result and what to do next."
+    },
+    "pregnant": {
+      "title": "Pregnancy check",
+      "s1": "Open it from the pregnant woman's ⋮ in the list.",
+      "s2": "Fill the visit date, pregnancy week, Hb and weight.",
+      "s3": "Tap Check. If there is a risk, it shows in red."
+    },
+    "profile": {
+      "title": "Profile",
+      "s1": "See your details here.",
+      "s2": "Tap Edit profile to change your photo, name, mobile or address.",
+      "s3": "Tap Settings for dark mode, large text and language.",
+      "s4": "Tap Log out to leave the app on this phone."
+    },
+    "settings": {
+      "title": "Settings",
+      "s1": "Dark mode makes the screen dark.",
+      "s2": "Large text makes all words bigger.",
+      "s3": "App language changes the words on every page."
+    },
+    "cases": {
+      "title": "Cases and work list",
+      "s1": "Tabs show urgent, measure again and after-hospital cases.",
+      "s2": "Tap Open case to see details and next steps.",
+      "s3": "Work that is late is marked in red."
+    },
+    "officer": {
+      "title": "Officer home",
+      "s1": "Your home page shows the work for your area.",
+      "s2": "Use the bottom bar to open cases, centres or stock.",
+      "s3": "Tap any row to see its details."
+    },
+    "family": {
+      "title": "For families",
+      "s1": "Register your family with your mobile number.",
+      "s2": "See the services and ration your family gets.",
+      "s3": "When you get ration, confirm it on your own phone."
+    },
+    "general": {
+      "title": "Using the app",
+      "s1": "Use the bottom bar to move between pages.",
+      "s2": "Tap ? at the top of any page for help on that page.",
+      "s3": "If you are stuck, call the helpline."
+    }
+  },
+  "hold": {
+    "hint": "Press and hold to confirm",
+    "short": "Hold"
+  },
+  "photo": {
+    "taken": "Photo taken",
+    "time": "At {{time}}",
+    "retake": "Take again"
+  },
+  "visit": {
+    "title": "Home visits",
+    "one": "Home visit",
+    "photo_rule": "Every home visit needs a photo taken at the home.",
+    "to_do": "Children to visit",
+    "last": "Visited {{date}}",
+    "start": "Start visit",
+    "done": "Visits done",
+    "place_yes": "Location added",
+    "place_no": "Location not available",
+    "saved": "Visit to {{name}} saved with photo.",
+    "photo_title": "Photo at the home",
+    "photo_sub": "Take a photo with the child and the family. It proves you visited.",
+    "photo_button": "Take the photo",
+    "photo_needed": "Take the photo at the home first.",
+    "checked": "What you checked",
+    "checked_sub": "Tick all that you did",
+    "c_seen": "Saw the child",
+    "c_weighed": "Weighed the child",
+    "c_feeding": "Gave feeding advice",
+    "c_danger": "Explained danger signs",
+    "c_ration": "Checked the ration is used"
+  },
+  "growth": {
+    "this_month": "Measured this month",
+    "sam": "SAM",
+    "mam": "MAM",
+    "normal": "Normal",
+    "unknown": "Not known",
+    "tab_all": "All",
+    "tab_due": "Due",
+    "tab_sam": "SAM",
+    "tab_mam": "MAM",
+    "tab_normal": "Normal",
+    "due": "Measure this month",
+    "chart": "Weight (kg) over time",
+    "chart_need": "The chart shows after two weights.",
+    "now": "Now",
+    "last_on": "Last measured {{date}}",
+    "lost": "Weight went down by {{kg}} kg. Check the child and tell the supervisor.",
+    "same": "Weight did not change.",
+    "gained": "Weight went up by {{kg}} kg.",
+    "sam_act": "SAM: refer the child to the health centre today."
   }
 }

@@ -18,7 +18,7 @@ import { usePrincipal } from "../../../core/auth/AuthContext";
 import { downloadQrPdf, QrImage } from "../../../core/ui/capture";
 import { AskBox, Choices, Notice, Row, Tag, TextField, type Tone } from "../../../core/ui/forms";
 import { Icon } from "../../../core/ui/Icon";
-import { FieldError, MockBadge, SectionTitle } from "../../../core/ui/layout";
+import { FieldError, SectionTitle } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { useDateText } from "../../frontline/ChildPages";
@@ -44,9 +44,6 @@ export function SupervisorHome() {
           const weak = scores.filter(isWeak).length;
           return (
             <>
-              <div className="flex justify-end">
-                <MockBadge />
-              </div>
               <div className="grid grid-cols-3 gap-2">
                 <Tile value={inbox.express_lane.length} label={t("work.tab_urgent")} tone="danger" />
                 <Tile value={weak} label={t("sup.weak")} tone="warn" />
@@ -89,7 +86,7 @@ export function QualityPage() {
             .sort((a, b) => a.quality_score - b.quality_score);
           return (
             <>
-              <SectionTitle right={<MockBadge />}>{t("quality.sub")}</SectionTitle>
+              <SectionTitle>{t("quality.sub")}</SectionTitle>
               <Choices
                 label={t("quality.show")}
                 value={only}
@@ -165,7 +162,6 @@ export function SameChildPage() {
     <OfficerScreen title={t("same.title")} backTo="/home">
       <div className="flex items-center justify-between gap-2">
         <p className="text-muted">{t("same.sub")}</p>
-        <MockBadge />
       </div>
       {run && (
         <Notice tone="ok" icon="check">
@@ -247,7 +243,7 @@ export function SameChildCheckPage() {
           if (!item || item.status !== "PENDING") return <p className="card p-4">{t("same.gone")}</p>;
           return (
             <>
-              <SectionTitle right={<MockBadge />}>
+              <SectionTitle>
                 {t("same.alike", { percent: Math.round(item.match_probability * 100) })}
               </SectionTitle>
               <RecordCard item={item} side="left" keep={keep} onKeep={setKeep} />
@@ -381,7 +377,7 @@ export function UploadPage() {
       </section>
       {receipt && (
         <section className="card p-4" role="status">
-          <SectionTitle right={<MockBadge />}>{t("result.title")}</SectionTitle>
+          <SectionTitle>{t("result.title")}</SectionTitle>
           <Row label={t("upload.rows")} value={receipt.total_rows} />
           <Row label={t("upload.new")} value={receipt.new_rows} />
           <Row label={t("upload.old")} value={receipt.skipped_duplicates} />
@@ -395,7 +391,7 @@ export function UploadPage() {
           ))}
         </section>
       )}
-      <SectionTitle right={<MockBadge />}>{t("upload.past")}</SectionTitle>
+      <SectionTitle>{t("upload.past")}</SectionTitle>
       <LoadView result={result} reload={reload}>
         {(rows) => (
           <>
@@ -449,7 +445,6 @@ export function PacketQrPage() {
       {qr ? (
         <>
           <section className="card flex flex-col items-center gap-3 p-5 text-center">
-            <MockBadge />
             <QrImage text={qr.qr_payload} alt={t("packet.title")} />
             <div className="w-full">
               <Row label={t("packet.number")} value={qr.batch_id} />
@@ -545,9 +540,6 @@ export function RationReportPage() {
       <LoadView result={kpi} reload={reloadKpi}>
         {(data) => (
           <>
-            <div className="flex justify-end">
-              <MockBadge />
-            </div>
             <div className="grid grid-cols-2 gap-2">
               <Tile value={data.verified_deliveries} label={t("work.verified")} tone="ok" />
               {tile(

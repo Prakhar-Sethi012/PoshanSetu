@@ -8,7 +8,7 @@
   "bad_login": "Number or password is wrong.",
   "no_server": "Cannot reach the server. Check the internet and try again.",
   "generic": "Something went wrong. Try again.",
-  "phone": "Enter a 10-digit mobile number.",
+  "phone": "Enter a 10-digit mobile number starting with 6, 7, 8 or 9.",
   "otp": "The OTP is wrong.",
   "mismatch": "The two passwords are not the same.",
   "name": "Enter the name.",
@@ -47,5 +47,14 @@
   "other_slip": "This slip is for another child.",
   "weight_admission": "Check this weight.",
   "weight_discharge": "Must be the same as or more than the admission weight.",
-  "weight_target": "Must be the same as or more than the weight when sent home."
+  "weight_target": "Must be the same as or more than the weight when sent home.",
+  "name_letters": "Use letters only, 2 to 80 characters.",
+  "age_mother": "Age must be 15 to 49 years. Check the date of birth.",
+  "age_adolescent": "Age must be 10 to 19 years. Check the date of birth.",
+  "baby_dob": "Choose the baby's birth date, within the last 2 years.",
+  "address": "Write the full address.",
+  "scan_child": "Scan the child card first.",
+  "not_child_card": "This is not a child card QR.",
+  "scan_packet": "Scan the packet QR.",
+  "not_packet": "This is not a packet QR."
 }

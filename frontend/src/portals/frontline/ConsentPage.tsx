@@ -7,7 +7,7 @@ import { saveEvent } from "../../core/outbox";
 import { useSettings } from "../../core/settings/SettingsContext";
 import { SignaturePad } from "../../core/ui/capture";
 import { AskBox, CheckRow, Notice, Tag, TextField } from "../../core/ui/forms";
-import { FieldError, Header, LanguageSelect, Main, MockBadge, Screen } from "../../core/ui/layout";
+import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
@@ -61,7 +61,6 @@ function Active({ grant, reload }: { grant: ConsentGrantsPayload; reload: () => 
     <section className="card flex flex-col gap-3 p-4">
       <div className="flex items-center gap-2">
         <Tag tone="ok">{t("consent.given")}</Tag>
-        <MockBadge />
       </div>
       <p>
         {PURPOSES.filter((item) => grant[item]).map((item) => t(`consent.${item}`)).join(" · ") ||

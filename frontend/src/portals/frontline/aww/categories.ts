@@ -23,4 +23,14 @@ export const CATEGORIES: Array<{ id: CategoryId; demoCount: number; art: string 
   { id: "adolescent", demoCount: 19, art: adolescentArt },
 ];
 
-export const DEMO_TOTAL = CATEGORIES.reduce((sum, item) => sum + item.demoCount, 0);
+export const WOMEN_CATEGORIES: CategoryId[] = ["pregnant", "lactating", "adolescent"];
+
+/** Women and girls are counted from this phone's list; children use the centre's count. */
+export function categoryCount(id: CategoryId, women: Array<{ category: string }>): number {
+  if (WOMEN_CATEGORIES.includes(id)) return women.filter((item) => item.category === id).length;
+  return CATEGORIES.find((item) => item.id === id)?.demoCount ?? 0;
+}
+
+export function categoryTotal(women: Array<{ category: string }>): number {
+  return CATEGORIES.reduce((sum, item) => sum + categoryCount(item.id, women), 0);
+}

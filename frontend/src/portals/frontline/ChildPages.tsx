@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
 import type {
   BeneficiaryDetailNamedResponse,
@@ -16,7 +16,7 @@ import { useSettings } from "../../core/settings/SettingsContext";
 import { downloadQrPdf, QrImage } from "../../core/ui/capture";
 import { Notice, PersonCard, Row, Tag, TextField } from "../../core/ui/forms";
 import { Icon, type IconName } from "../../core/ui/Icon";
-import { FieldError, Header, LanguageSelect, Main, MockBadge, Screen } from "../../core/ui/layout";
+import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 import { intlLocale } from "../../i18n/languages";
@@ -86,6 +86,7 @@ export function ChildProfilePage() {
   const dateText = useDateText();
   const { role } = usePrincipal();
   const [menu, setMenu] = useState(false);
+  const { state } = useLocation() as { state: { from?: string } | null };
   const [result, reload] = useLoad(pid, async () => {
     const query = `pseudonym_id=${path}`;
     const [child, cases, growth, consent] = await Promise.all([
@@ -107,7 +108,7 @@ export function ChildProfilePage() {
     <Screen nav>
       <Header
         title={t("person.child")}
-        backTo={role === "ASHA" ? "/home" : "/beneficiaries"}
+        backTo={state?.from ?? (role === "ASHA" ? "/home" : "/beneficiaries")}
         action={
           <button
             type="button"
@@ -162,7 +163,7 @@ export function ChildProfilePage() {
                       {t(child.sex === "F" ? "add.girl" : "add.boy")}, {age}
                     </>
                   }
-                  right={<MockBadge />}
+                 
                 />
                 <section className="card px-4 py-1">
                   <Row label={t("add.dob")} value={dateText(child.dob)} />
@@ -256,7 +257,7 @@ export function ChildCardPage() {
               <PersonCard
                 name={personName(child)}
                 sub={t("person.mother", { name: child.mother_name })}
-                right={<MockBadge />}
+               
               />
               <section className="card flex flex-col items-center gap-3 p-5 text-center">
                 <QrImage text={qr.qr_payload} alt={t("card.title")} />
