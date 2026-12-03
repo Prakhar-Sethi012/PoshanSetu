@@ -5,7 +5,13 @@ from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel, ConfigDict
 
 from app.ml_ranker.features import ChildMlFeatures, FEATURE_NAMES
-from app.ml_ranker.scorer import MlRankResult, get_tier2_mode, score_child_ml, set_tier2_mode
+from app.ml_ranker.scorer import (
+    MlRankResult,
+    get_tier2_mode,
+    score_batch_ml,
+    score_child_ml,
+    set_tier2_mode,
+)
 from app.ml_ranker.trainer import MODEL_ARTIFACT_PATH, MODEL_VERSION, load_or_train_tier2_bundle
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import (
@@ -49,12 +55,7 @@ async def score_beneficiary(payload: ChildMlFeatures) -> MlRankResult:
 async def batch_score_beneficiaries(
     payload: list[ChildMlFeatures] = Body(..., min_length=1, max_length=500),
 ) -> list[MlRankResult]:
-    results = [score_child_ml(item) for item in payload]
-    return sorted(
-        results,
-        key=lambda r: r.priority_rank_score if r.priority_rank_score is not None else -1.0,
-        reverse=True,
-    )
+    return score_batch_ml(payload)
 
 
 @router.get(

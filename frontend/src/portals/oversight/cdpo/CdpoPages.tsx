@@ -6,6 +6,7 @@ import type {
   BlockTriageStateResponse,
   HandoverKpiResponse,
   PhcInboxResponse,
+  SuppressedCount,
   SuppressedSupplyForecastRow,
 } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
@@ -192,23 +193,30 @@ function Item({
   low,
 }: {
   name: string;
-  need: number;
-  have: number;
-  days: number;
+  need: SuppressedCount;
+  have: SuppressedCount;
+  days: SuppressedCount;
   low: boolean;
 }) {
   const { t } = useTranslation("common");
+  const isSuppressed = typeof have === "string" || typeof days === "string";
+  const numericHave = typeof have === "number" ? have : 0;
   return (
     <div className="border-t border-line pt-2">
       <p className="flex items-center justify-between gap-2 font-bold">
         {name}
-        {have > 0 && <Tag tone={low ? "danger" : "ok"}>{t(low ? "stock.low" : "stock.enough")}</Tag>}
+        {numericHave > 0 && <Tag tone={low ? "danger" : "ok"}>{t(low ? "stock.low" : "stock.enough")}</Tag>}
       </p>
       <Row label={t("stock.need")} value={need} />
-      {have > 0 ? (
+      {isSuppressed ? (
         <>
           <Row label={t("stock.have")} value={have} />
-          <Row label={t("stock.days")} value={Math.floor(days)} />
+          <Row label={t("stock.days")} value={typeof days === "number" ? Math.floor(days) : days} />
+        </>
+      ) : numericHave > 0 ? (
+        <>
+          <Row label={t("stock.have")} value={numericHave} />
+          <Row label={t("stock.days")} value={Math.floor(days as number)} />
         </>
       ) : (
         <Notice tone="grey" icon="warning">

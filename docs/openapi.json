@@ -13596,6 +13596,13 @@
             "type": "array",
             "title": "Shap Reasons"
           },
+          "recommended_protocol_actions": {
+            "items": {
+              "$ref": "#/components/schemas/ProtocolActionItem"
+            },
+            "type": "array",
+            "title": "Recommended Protocol Actions"
+          },
           "model_version": {
             "type": "string",
             "title": "Model Version",
@@ -14773,6 +14780,57 @@
           "weight_kg"
         ],
         "title": "PriorMeasurement"
+      },
+      "ProtocolActionItem": {
+        "properties": {
+          "feature_key": {
+            "type": "string",
+            "title": "Feature Key"
+          },
+          "risk_driver": {
+            "type": "string",
+            "title": "Risk Driver"
+          },
+          "action_code": {
+            "type": "string",
+            "title": "Action Code"
+          },
+          "protocol_action": {
+            "type": "string",
+            "title": "Protocol Action"
+          },
+          "responsible_role": {
+            "type": "string",
+            "title": "Responsible Role"
+          },
+          "sla_window": {
+            "type": "string",
+            "title": "Sla Window"
+          },
+          "protocol_reference": {
+            "type": "string",
+            "title": "Protocol Reference"
+          },
+          "advisory_only": {
+            "type": "boolean",
+            "const": true,
+            "title": "Advisory Only",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "feature_key",
+          "risk_driver",
+          "action_code",
+          "protocol_action",
+          "responsible_role",
+          "sla_window",
+          "protocol_reference"
+        ],
+        "title": "ProtocolActionItem",
+        "description": "Advisory-only MoHFW / Mission Poshan 2.0 action mapped from a positive TreeSHAP driver."
       },
       "QrBatchSignRequest": {
         "properties": {

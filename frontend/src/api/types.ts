@@ -135,11 +135,23 @@ export interface MlRiskBadge {
   scored_at: string;
 }
 
+export interface ProtocolActionItem {
+  feature_key: string;
+  risk_driver: string;
+  action_code: string;
+  protocol_action: string;
+  responsible_role: string;
+  sla_window: string;
+  protocol_reference: string;
+  advisory_only: true;
+}
+
 export interface MlRankResult {
   pseudonym_id: string;
   priority_rank_score: number | null;
   referral_dropout_prob: number | null;
   shap_reasons: string[];
+  recommended_protocol_actions: ProtocolActionItem[];
   model_version: string;
   mode: "shadow_only" | "active" | "off" | string;
 }
