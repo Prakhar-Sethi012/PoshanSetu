@@ -593,6 +593,24 @@ export interface DispatchSafeResponse {
   pseudonym_id: string;
   rendered_body: string;
   delivery_status: string;
+  template_code?: string;
+  language?: LocaleCode;
+  urgency?: UrgencyTier;
+  dispatched_at?: string;
+}
+
+export interface NotificationWebhookRequest {
+  notif_id: string;
+  event: "SENT" | "DELIVERED" | "FAILED" | "CLICKED";
+  event_timestamp?: string | null;
+}
+
+export interface NotificationWebhookResponse {
+  notif_id: string;
+  delivery_status: "SENT" | "DELIVERED" | "FAILED" | "CLICKED";
+  sent_at: string | null;
+  delivered_at: string | null;
+  clicked_at: string | null;
 }
 
 export interface WhoLmsBundleResponse {
@@ -885,19 +903,110 @@ export interface BlockSupplyForecast {
   ifa_days_of_stock: number;
   rutf_stockout_alert: boolean;
   ifa_stockout_alert: boolean;
+  weekly_thr_packets: number;
+  weekly_ifa_doses: number;
+  weekly_ors_zinc_kits: number;
+  nrc_bed_utilization_pct: number;
 }
 
 export interface SuppressedSupplyForecastRow
   extends Omit<
     BlockSupplyForecast,
-    "uncomplicated_sam_count" | "complicated_sam_count" | "anaemic_pw_count"
+    | "uncomplicated_sam_count"
+    | "complicated_sam_count"
+    | "anaemic_pw_count"
+    | "rutf_sachets_30d"
+    | "f75_f100_packets_30d"
+    | "ifa_tablets_30d"
+    | "current_rutf_stock"
+    | "current_ifa_stock"
+    | "rutf_days_of_stock"
+    | "ifa_days_of_stock"
+    | "weekly_thr_packets"
+    | "weekly_ifa_doses"
+    | "weekly_ors_zinc_kits"
+    | "nrc_bed_utilization_pct"
   > {
   uncomplicated_sam_count: SuppressedCount;
   complicated_sam_count: SuppressedCount;
   anaemic_pw_count: SuppressedCount;
+  rutf_sachets_30d: SuppressedCount;
+  f75_f100_packets_30d: SuppressedCount;
+  ifa_tablets_30d: SuppressedCount;
+  current_rutf_stock: SuppressedCount;
+  current_ifa_stock: SuppressedCount;
+  rutf_days_of_stock: SuppressedCount;
+  ifa_days_of_stock: SuppressedCount;
+  weekly_thr_packets: SuppressedCount;
+  weekly_ifa_doses: SuppressedCount;
+  weekly_ors_zinc_kits: SuppressedCount;
+  nrc_bed_utilization_pct: SuppressedCount;
 }
 
 export type SupplyForecastRow = SuppressedSupplyForecastRow;
+
+export interface MlEvaluationMetricsResponse {
+  model_version: string;
+  mode: "off" | "shadow_only" | "active";
+  feature_count: number;
+  training_rows: number | null;
+  training_seconds: number | null;
+  trained_at: string | null;
+  metrics: Record<string, number>;
+}
+
+export interface MlToggleModeRequest {
+  mode: "off" | "shadow_only" | "active";
+}
+
+export interface MlToggleModeResponse {
+  model_version: string;
+  previous_mode: "off" | "shadow_only" | "active";
+  mode: "off" | "shadow_only" | "active";
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface NfhsBenchmarksResponse {
+  district_id: string;
+  computed_at: string;
+  total_children: number;
+  sam_count: number;
+  mam_count: number;
+  live_wasting_pct: number;
+  live_severe_wasting_pct: number;
+  nfhs5_gadchiroli_wasting_pct: number;
+  nfhs5_gadchiroli_severe_wasting_pct: number;
+  nfhs5_maharashtra_wasting_pct: number;
+  nfhs5_maharashtra_severe_wasting_pct: number;
+  nfhs5_india_wasting_pct: number;
+  nfhs5_india_severe_wasting_pct: number;
+  wasting_delta_vs_gadchiroli_pp: number;
+  severe_wasting_delta_vs_gadchiroli_pp: number;
+}
+
+export interface RandomAuditSampleItem {
+  pseudonym_id: string;
+  awc_id: string;
+  village_lgd_code: string;
+  sector_id: string;
+  block_id: string;
+  measurement_id: string;
+  measurement_date: string;
+  whz: number | null;
+  waz: number | null;
+  haz: number | null;
+  care_level: string;
+  quality_status: QualityStatus;
+}
+
+export interface RandomAuditSampleResponse {
+  computed_at: string;
+  requested_sample_size: number;
+  sample_size: number;
+  criteria: string;
+  items: RandomAuditSampleItem[];
+}
 
 export interface NdgfpMetadata {
   policy_framework: string;

@@ -10,14 +10,20 @@ import json
 import math
 from pathlib import Path
 import random
+import sys
 from typing import Any
 from uuid import uuid4
+
+_BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(_BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_ROOT))
 
 import numpy as np
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.identity.service import IdentityService
+from app.shared.enums import POST_DISCHARGE_VISIT_DAYS
 from app.quality.who_lms import (
     AGE_CUTOFF_24M_DAYS,
     POSTURE_ADJUSTMENT_CM,
@@ -1367,6 +1373,29 @@ async def seed_database(
                         "created_at": now_utc,
                     },
                 )
+
+                for day_offset in POST_DISCHARGE_VISIT_DAYS:
+                    await session.execute(
+                        text(
+                            """
+                            INSERT INTO clinical_core.post_discharge_tasks (
+                                task_id, case_id, pseudonym_id, awc_id,
+                                day_offset, due_at, status
+                            ) VALUES (
+                                :task_id, :case_id, :pseudonym_id, :awc_id,
+                                :day_offset, :due_at, 'SCHEDULED'
+                            )
+                            """
+                        ),
+                        {
+                            "task_id": f"PDT-{nrc.case_id}-{day_offset:02d}",
+                            "case_id": nrc.case_id,
+                            "pseudonym_id": nrc.pseudonym_id,
+                            "awc_id": nrc.awc_id,
+                            "day_offset": day_offset,
+                            "due_at": now_utc + timedelta(days=day_offset),
+                        },
+                    )
 
     return dataset
 

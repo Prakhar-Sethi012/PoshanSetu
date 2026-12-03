@@ -4,7 +4,7 @@ from datetime import date, datetime
 import json
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +17,7 @@ from app.ingestion.parsers import (
 )
 from app.ingestion.pipeline import (
     ingest_poshan_file,
+    ingest_rch_csv,
     ingest_rch_fhir_bundle,
     ingest_register_bulk,
 )
@@ -30,6 +31,7 @@ from app.shared.auth_stub import (
     ClinicalCarePrincipal,
     IngestReadPrincipal,
     IngestWritePrincipal,
+    LinkageOversightPrincipal,
     RequireAnyAuthenticated,
     apply_rls_context,
     set_system_rls_context,
@@ -253,12 +255,80 @@ async def upload_poshan_csv(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/rch-uwin", response_model=IngestionReceiptDTO)
+@router.post(
+    "/rch-uwin",
+    response_model=IngestionReceiptDTO,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": {"type": "object"}},
+                "text/csv": {"schema": {"type": "string", "format": "binary"}},
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {"file": {"type": "string", "format": "binary"}},
+                    }
+                },
+            },
+        }
+    },
+)
 async def ingest_rch_uwin(
+    request: Request,
     principal: ClinicalCarePrincipal,
-    bundle_json: dict[str, Any] = Body(...),
     db: AsyncSession = Depends(get_db),
 ) -> IngestionReceiptDTO:
+    content_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+
+    if content_type == "multipart/form-data":
+        form = await request.form()
+        uploaded = form.get("file") or next(
+            (v for v in form.values() if isinstance(v, UploadFile)), None
+        )
+        if not isinstance(uploaded, UploadFile):
+            raise HTTPException(status_code=400, detail="Missing CSV file field in multipart RCH upload")
+        raw_bytes = await uploaded.read()
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded file exceeds maximum allowed size ({MAX_UPLOAD_BYTES} bytes)",
+            )
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded RCH CSV file is empty")
+        try:
+            return await ingest_rch_csv(
+                raw_bytes=raw_bytes,
+                db=db,
+                uploaded_by=principal.user_id,
+            )
+        except (UploadFormatError, ValueError, KeyError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid RCH CSV payload: {exc}") from exc
+
+    if content_type in {"text/csv", "application/csv", "text/plain"}:
+        raw_bytes = await request.body()
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Uploaded payload exceeds maximum allowed size ({MAX_UPLOAD_BYTES} bytes)",
+            )
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="RCH CSV body is empty")
+        try:
+            return await ingest_rch_csv(
+                raw_bytes=raw_bytes,
+                db=db,
+                uploaded_by=principal.user_id,
+            )
+        except (UploadFormatError, ValueError, KeyError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid RCH CSV payload: {exc}") from exc
+
+    try:
+        raw_body = await request.body()
+        bundle_json = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid JSON payload: {exc}") from exc
+
     if not isinstance(bundle_json, dict) or bundle_json.get("resourceType") != "Bundle":
         raise HTTPException(
             status_code=400,
@@ -288,6 +358,44 @@ async def ingest_register_bulk_endpoint(
     )
 
 
+_BATCH_RECEIPT_SELECT_SQL = """
+SELECT b.batch_id, b.source_type, b.total_rows, b.new_rows,
+       b.skipped_duplicates, b.routed_quality_guardian,
+       b.routed_splink, b.row_errors_json, b.created_at,
+       COALESCE((
+           SELECT COUNT(*)
+           FROM clinical_core.ingestion_fingerprints inf
+           JOIN clinical_core.clinical_evaluations ce ON ce.measurement_id = inf.measurement_id
+           WHERE inf.batch_id = b.batch_id
+             AND ce.requires_express_lane = TRUE
+       ), 0) AS routed_express_lane
+FROM clinical_core.ingestion_batches b
+"""
+
+
+def _receipt_from_batch_row(row: Any) -> IngestionReceiptDTO:
+    new_rows = int(row["new_rows"] or 0)
+    routed_qg = int(row["routed_quality_guardian"] or 0)
+    return IngestionReceiptDTO(
+        batch_id=row["batch_id"],
+        source_type=row["source_type"],
+        total_rows=int(row["total_rows"] or 0),
+        new_rows=new_rows,
+        skipped_duplicates=int(row["skipped_duplicates"] or 0),
+        routed_quality_guardian=routed_qg,
+        routed_clinical_valid=max(0, new_rows - routed_qg),
+        routed_express_lane=int(row["routed_express_lane"] or 0),
+        routed_splink=int(row["routed_splink"] or 0),
+        row_errors=(
+            json.loads(row["row_errors_json"])
+            if isinstance(row["row_errors_json"], str)
+            else (row["row_errors_json"] or [])
+        ),
+        evaluations=[],
+        created_at=row["created_at"],
+    )
+
+
 @router.get("/batches", response_model=list[IngestionReceiptDTO])
 async def list_ingestion_batches(
     principal: IngestReadPrincipal,
@@ -298,41 +406,42 @@ async def list_ingestion_batches(
     rows = (
         await db.execute(
             text(
-                """
-                SELECT batch_id, source_type, total_rows, new_rows,
-                       skipped_duplicates, routed_quality_guardian,
-                       routed_splink, row_errors_json, created_at
-                FROM clinical_core.ingestion_batches
-                ORDER BY created_at DESC
+                f"""
+                {_BATCH_RECEIPT_SELECT_SQL}
+                ORDER BY b.created_at DESC
                 LIMIT 50
                 """
             )
         )
     ).mappings().all()
     if rows:
-        receipts: list[IngestionReceiptDTO] = []
-        for row in rows:
-            new_rows = int(row["new_rows"] or 0)
-            routed_qg = int(row["routed_quality_guardian"] or 0)
-            receipts.append(
-                IngestionReceiptDTO(
-                    batch_id=row["batch_id"],
-                    source_type=row["source_type"],
-                    total_rows=int(row["total_rows"] or 0),
-                    new_rows=new_rows,
-                    skipped_duplicates=int(row["skipped_duplicates"] or 0),
-                    routed_quality_guardian=routed_qg,
-                    routed_clinical_valid=max(0, new_rows - routed_qg),
-                    routed_express_lane=0,
-                    routed_splink=int(row["routed_splink"] or 0),
-                    row_errors=(
-                        json.loads(row["row_errors_json"])
-                        if isinstance(row["row_errors_json"], str)
-                        else (row["row_errors_json"] or [])
-                    ),
-                    evaluations=[],
-                    created_at=row["created_at"],
-                )
-            )
-        return receipts
+        return [_receipt_from_batch_row(row) for row in rows]
     return list(reversed(DEFAULT_FINGERPRINT_REGISTRY.batches))
+
+
+@router.get("/batches/{batch_id}/receipt", response_model=IngestionReceiptDTO)
+async def get_ingestion_batch_receipt(
+    batch_id: str,
+    principal: LinkageOversightPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> IngestionReceiptDTO:
+    del principal
+    await set_system_rls_context(db)
+    row = (
+        await db.execute(
+            text(
+                f"""
+                {_BATCH_RECEIPT_SELECT_SQL}
+                WHERE b.batch_id = :batch_id
+                """
+            ),
+            {"batch_id": batch_id},
+        )
+    ).mappings().first()
+    if row:
+        return _receipt_from_batch_row(row)
+
+    for mem_batch in DEFAULT_FINGERPRINT_REGISTRY.batches:
+        if mem_batch.batch_id == batch_id:
+            return mem_batch
+    raise HTTPException(status_code=404, detail="Ingestion batch not found")

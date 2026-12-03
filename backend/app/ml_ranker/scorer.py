@@ -27,7 +27,18 @@ class MlRankResult(BaseModel):
     mode: str = "shadow_only"
 
 
+_RUNTIME_TIER2_MODE_OVERRIDE: Literal["off", "shadow_only", "active"] | None = None
+
+
+def set_tier2_mode(mode: Literal["off", "shadow_only", "active"] | None) -> None:
+    """Set or clear runtime Tier 2 mode override without mutating .env on disk."""
+    global _RUNTIME_TIER2_MODE_OVERRIDE
+    _RUNTIME_TIER2_MODE_OVERRIDE = mode
+
+
 def get_tier2_mode() -> Literal["off", "shadow_only", "active"]:
+    if _RUNTIME_TIER2_MODE_OVERRIDE is not None:
+        return _RUNTIME_TIER2_MODE_OVERRIDE
     raw = get_settings().tier2_model_enabled.strip().lower()
     if raw in {"off", "false", "0", "disabled"}:
         return "off"
@@ -91,6 +102,8 @@ def _format_shap_reason(feature_name: str, features: ChildMlFeatures) -> str:
         return f"Low AWC quality score ({features.awc_quality_score:.0f}/100)"
     if feature_name == "distance_to_phc_km":
         return f"Long distance to PHC ({features.distance_to_phc_km:.1f} km)"
+    if feature_name == "sex_binary":
+        return "Sex-stratified growth-risk profile"
     if feature_name == "monsoon_season_flag":
         return "Monsoon access barrier to PHC"
     return f"Elevated risk on {feature_name}"

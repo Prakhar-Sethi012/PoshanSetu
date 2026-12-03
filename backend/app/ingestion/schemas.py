@@ -33,6 +33,8 @@ class ParsedChildRow(BaseModel):
     guardian_phone: str | None = None
     abha_raw: str | None = None
     migration_status: str = "RESIDENT"
+    school_going_flag: bool = False
+    poshan_sync_timestamp: datetime | None = None
     source: MeasurementSource = MeasurementSource.POSHAN_EXPORT
     danger_signs: list[str] = Field(default_factory=list)
     appetite_test_passed: bool | None = None
@@ -51,11 +53,13 @@ class RegisterBulkRow(BaseModel):
     sex: str | None = Field(default=None, max_length=8)
     dob: date | str | None = None
     measurement_date: date | str | None = None
+    poshan_sync_timestamp: datetime | str | None = None
     weight_kg: float | str | None = None
     height_cm: float | str | None = None
     posture: str | None = Field(default=None, max_length=16)
     muac_cm: float | str | None = None
     oedema_grade: str | None = Field(default=None, max_length=8)
+    school_going_flag: bool | str | None = None
     client_event_id: UUID | None = None
 
 

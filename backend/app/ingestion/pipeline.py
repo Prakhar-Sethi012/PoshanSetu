@@ -27,17 +27,19 @@ from app.ingestion.parsers import (
     UploadFormatError,
     parse_poshan_csv_bytes,
     parse_poshan_xlsx_bytes,
+    parse_rch_csv_bytes,
     parse_register_dicts,
     sniff_poshan_file_format,
 )
 from app.ingestion.schemas import IngestionReceiptDTO, ParsedChildRow
 from app.ml_ranker.features import extract_features_from_history
-from app.ml_ranker.scorer import enrich_evaluated_dto_with_ml
+from app.ml_ranker.scorer import enrich_evaluated_dto_with_ml, get_tier2_mode
 from app.quality.validators import compute_age_months
 from app.shared.auth_stub import set_system_rls_context
 from app.shared.clinical_dto import CaseIntakeProtocol, EvaluatedMeasurementDTO, StubCaseIntakeService
 from app.shared.clock import get_now
 from app.shared.enums import MeasurementSource, QualityStatus
+from app.shared.fhir_dto import MaternalBirthRecordDTO
 from app.shared.fhir_stub import FhirRchParserProtocol, StubFhirRchParser
 from app.shared.identity_stub import BeneficiaryMintDTO, IdentityMintProtocol, StubIdentityMinter
 from scripts.seed_gadchiroli import load_gadchiroli_awcs
@@ -152,12 +154,14 @@ async def _process_child_rows(
     evaluations: list[EvaluatedMeasurementDTO] = []
 
     pending_fingerprints: list[tuple[str, str]] = []
+    seen_in_batch: set[str] = set()
 
     for row in parsed_rows:
         row_sha256 = compute_row_sha256(source_type, _child_canonical_fields(row))
-        if await _is_fingerprint_seen(db, row_sha256, registry):
+        if row_sha256 in seen_in_batch or await _is_fingerprint_seen(db, row_sha256, registry):
             skipped_duplicates += 1
             continue
+        seen_in_batch.add(row_sha256)
 
         new_rows += 1
         if row.abha_raw is None or row.migration_status != "RESIDENT":
@@ -179,6 +183,7 @@ async def _process_child_rows(
                 guardian_phone=row.guardian_phone,
                 abha_raw=row.abha_raw,
                 migration_status=row.migration_status,
+                school_going_flag=row.school_going_flag,
             ),
         )
 
@@ -231,12 +236,12 @@ async def _process_child_rows(
                     """
                     INSERT INTO clinical_core.measurements (
                         measurement_id, pseudonym_id, awc_id, measurement_date,
-                        ingested_at, weight_kg, height_cm, posture, muac_cm,
+                        poshan_sync_timestamp, ingested_at, weight_kg, height_cm, posture, muac_cm,
                         oedema_grade, feeding_difficulty_flag, whz, waz, haz, baz,
                         quality_status, source, client_event_id
                     ) VALUES (
                         :measurement_id, :pseudonym_id, :awc_id, :measurement_date,
-                        :ingested_at, :weight_kg, :height_cm, :posture, :muac_cm,
+                        :poshan_sync_timestamp, :ingested_at, :weight_kg, :height_cm, :posture, :muac_cm,
                         :oedema_grade, :feeding_difficulty_flag, :whz, :waz, :haz, :baz,
                         :quality_status, :source, :client_event_id
                     )
@@ -247,6 +252,7 @@ async def _process_child_rows(
                     "pseudonym_id": minted.pseudonym_id,
                     "awc_id": row.awc_id,
                     "measurement_date": row.measurement_date,
+                    "poshan_sync_timestamp": row.poshan_sync_timestamp,
                     "ingested_at": now_utc,
                     "weight_kg": row.weight_kg,
                     "height_cm": row.height_cm,
@@ -322,7 +328,7 @@ async def _process_child_rows(
                             ) VALUES (
                                 :score_id, :pseudonym_id, :priority_rank_score,
                                 :referral_dropout_prob, CAST(:shap_reasons AS jsonb),
-                                'lgbm-gadchiroli-v1', 'active', :scored_at
+                                'lgbm-gadchiroli-v1', :ml_mode, :scored_at
                             )
                             """
                         ),
@@ -332,6 +338,7 @@ async def _process_child_rows(
                             "priority_rank_score": dto.ml_priority_score,
                             "referral_dropout_prob": dto.referral_dropout_prob or 0.0,
                             "shap_reasons": json.dumps(dto.shap_reasons),
+                            "ml_mode": get_tier2_mode(),
                             "scored_at": now_utc,
                         },
                     )
@@ -445,26 +452,21 @@ async def ingest_register_bulk(
     )
 
 
-async def ingest_rch_fhir_bundle(
+async def _process_rch_records(
     *,
-    bundle_json: dict[str, Any],
-    db: AsyncSession | None = None,
-    uploaded_by: str = "rch-fhir",
-    fhir_parser: FhirRchParserProtocol | None = None,
-    minter: IdentityMintProtocol | None = None,
-    case_intake: CaseIntakeProtocol | None = None,
-    registry: InMemoryFingerprintRegistry | None = None,
-    auto_commit: bool = True,
+    source_type: str,
+    records: list[MaternalBirthRecordDTO],
+    row_errors: list[dict[str, Any]],
+    db: AsyncSession | None,
+    uploaded_by: str,
+    minter: IdentityMintProtocol,
+    case_intake: CaseIntakeProtocol,
+    registry: InMemoryFingerprintRegistry,
+    auto_commit: bool,
 ) -> IngestionReceiptDTO:
-    """Parse an RCH/U-WIN FHIR Bundle via FhirRchParser and route MATERNAL/BIRTH records."""
-    if not isinstance(bundle_json, dict) or bundle_json.get("resourceType") != "Bundle":
-        raise ValueError("Payload must be a FHIR Bundle with resourceType='Bundle'")
     now_utc = get_now()
-    batch_id = f"BATCH-FHIR-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6].upper()}"
-    active_parser = _select_rch_parser(bundle_json, db, fhir_parser)
-    active_minter = minter or (IdentityService() if db is not None else StubIdentityMinter())
-    active_intake = case_intake or (CaseIntakeService() if db is not None else StubCaseIntakeService())
-    active_registry = registry if registry is not None else DEFAULT_FINGERPRINT_REGISTRY
+    prefix = "BATCH-RCHCSV" if source_type == "RCH_CSV" else "BATCH-FHIR"
+    batch_id = f"{prefix}-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6].upper()}"
 
     if db is not None:
         await set_system_rls_context(db)
@@ -474,13 +476,13 @@ async def ingest_rch_fhir_bundle(
     except FileNotFoundError:
         awc_map = {}
 
-    records = active_parser.parse_rch_bundle(bundle_json)
     new_rows = 0
     skipped_duplicates = 0
     routed_clinical_valid = 0
     routed_express_lane = 0
     evaluations: list[EvaluatedMeasurementDTO] = []
     pending_fingerprints: list[str] = []
+    seen_in_batch: set[str] = set()
 
     for rec in records:
         canonical = {
@@ -492,10 +494,11 @@ async def ingest_rch_fhir_bundle(
             "gestational_week": rec.gestational_week,
             "hb_g_dl": rec.hb_g_dl,
         }
-        row_sha256 = compute_row_sha256("RCH_FHIR", canonical)
-        if await _is_fingerprint_seen(db, row_sha256, active_registry):
+        row_sha256 = compute_row_sha256(source_type, canonical)
+        if row_sha256 in seen_in_batch or await _is_fingerprint_seen(db, row_sha256, registry):
             skipped_duplicates += 1
             continue
+        seen_in_batch.add(row_sha256)
 
         new_rows += 1
         awc_meta = awc_map.get(rec.awc_id)
@@ -504,7 +507,7 @@ async def ingest_rch_fhir_bundle(
         block_id = awc_meta.block_id if awc_meta else "GDC-BLK-01"
         district_id = awc_meta.district_id if awc_meta else "GDC"
 
-        minted = await active_minter.mint_beneficiary(
+        minted = await minter.mint_beneficiary(
             db,
             BeneficiaryMintDTO(
                 source_child_ref=rec.source_ref,
@@ -614,10 +617,10 @@ async def ingest_rch_fhir_bundle(
             )
 
         routed_clinical_valid += 1
-        if isinstance(active_intake, CaseIntakeService):
-            case_res = await active_intake.process_evaluation(db, dto, auto_commit=False)
+        if isinstance(case_intake, CaseIntakeService):
+            case_res = await case_intake.process_evaluation(db, dto, auto_commit=False)
         else:
-            case_res = await active_intake.process_evaluation(db, dto)
+            case_res = await case_intake.process_evaluation(db, dto)
         if dto.requires_express_lane or case_res.routed_to_express_lane:
             routed_express_lane += 1
 
@@ -626,15 +629,15 @@ async def ingest_rch_fhir_bundle(
 
     receipt = IngestionReceiptDTO(
         batch_id=batch_id,
-        source_type="RCH_FHIR",
-        total_rows=len(records),
+        source_type=source_type,  # type: ignore[arg-type]
+        total_rows=len(records) + len(row_errors),
         new_rows=new_rows,
         skipped_duplicates=skipped_duplicates,
         routed_quality_guardian=0,
         routed_clinical_valid=routed_clinical_valid,
         routed_express_lane=routed_express_lane,
         routed_splink=0,
-        row_errors=[],
+        row_errors=row_errors,
         evaluations=evaluations,
         created_at=now_utc,
     )
@@ -655,7 +658,69 @@ async def ingest_rch_fhir_bundle(
             await db.commit()
     else:
         for sha in pending_fingerprints:
-            active_registry.register(sha, None)
-        active_registry.record_batch(receipt)
+            registry.register(sha, None)
+        registry.record_batch(receipt)
 
     return receipt
+
+
+async def ingest_rch_fhir_bundle(
+    *,
+    bundle_json: dict[str, Any],
+    db: AsyncSession | None = None,
+    uploaded_by: str = "rch-fhir",
+    fhir_parser: FhirRchParserProtocol | None = None,
+    minter: IdentityMintProtocol | None = None,
+    case_intake: CaseIntakeProtocol | None = None,
+    registry: InMemoryFingerprintRegistry | None = None,
+    auto_commit: bool = True,
+) -> IngestionReceiptDTO:
+    """Parse an RCH/U-WIN FHIR Bundle via FhirRchParser and route MATERNAL/BIRTH records."""
+    if not isinstance(bundle_json, dict) or bundle_json.get("resourceType") != "Bundle":
+        raise ValueError("Payload must be a FHIR Bundle with resourceType='Bundle'")
+    active_parser = _select_rch_parser(bundle_json, db, fhir_parser)
+    active_minter = minter or (IdentityService() if db is not None else StubIdentityMinter())
+    active_intake = case_intake or (CaseIntakeService() if db is not None else StubCaseIntakeService())
+    active_registry = registry if registry is not None else DEFAULT_FINGERPRINT_REGISTRY
+
+    records = active_parser.parse_rch_bundle(bundle_json)
+    return await _process_rch_records(
+        source_type="RCH_FHIR",
+        records=records,
+        row_errors=[],
+        db=db,
+        uploaded_by=uploaded_by,
+        minter=active_minter,
+        case_intake=active_intake,
+        registry=active_registry,
+        auto_commit=auto_commit,
+    )
+
+
+async def ingest_rch_csv(
+    *,
+    raw_bytes: bytes,
+    db: AsyncSession | None = None,
+    uploaded_by: str = "rch-csv",
+    minter: IdentityMintProtocol | None = None,
+    case_intake: CaseIntakeProtocol | None = None,
+    registry: InMemoryFingerprintRegistry | None = None,
+    auto_commit: bool = True,
+) -> IngestionReceiptDTO:
+    """Parse RCH/U-WIN CSV rows and persist maternal_profiles + birth_records."""
+    records, row_errors = parse_rch_csv_bytes(raw_bytes)
+    active_minter = minter or (IdentityService() if db is not None else StubIdentityMinter())
+    active_intake = case_intake or (CaseIntakeService() if db is not None else StubCaseIntakeService())
+    active_registry = registry if registry is not None else DEFAULT_FINGERPRINT_REGISTRY
+
+    return await _process_rch_records(
+        source_type="RCH_CSV",
+        records=records,
+        row_errors=row_errors,
+        db=db,
+        uploaded_by=uploaded_by,
+        minter=active_minter,
+        case_intake=active_intake,
+        registry=active_registry,
+        auto_commit=auto_commit,
+    )

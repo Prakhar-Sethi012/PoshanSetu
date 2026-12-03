@@ -49,6 +49,8 @@ _TRACKED_ENV_KEYS = frozenset(
         "TIER2_MODEL_ENABLED",
         "BHASHINI_API_KEY",
         "BHASHINI_USER_ID",
+        "MOCK_BHASHINI",
+        "ROUTINE_DAILY_CAP",
         "RATE_LIMIT_FAIL_CLOSED",
     }
 )
@@ -96,6 +98,8 @@ class Settings(BaseSettings):
 
     bhashini_api_key: str = ""
     bhashini_user_id: str = ""
+    mock_bhashini: bool = True
+    routine_daily_cap: int = Field(default=3, ge=1, le=100)
     rate_limit_fail_closed: bool = True
 
     @field_validator("env", mode="before")
