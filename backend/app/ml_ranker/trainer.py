@@ -13,6 +13,7 @@ from typing import Any
 import joblib
 import lightgbm as lgb
 import numpy as np
+from sklearn.metrics import average_precision_score, f1_score, precision_score, recall_score
 
 from app.ml_ranker.features import FEATURE_NAMES, extract_features_from_history
 from app.quality.centre_analytics import compute_awc_quality_scores
@@ -89,7 +90,9 @@ def train_and_save_tier2_models(
             haz=latest.haz,
             current_weight_kg=latest.weight_kg,
             prior_weights_and_whz=priors,
-            prior_missed_followups=1 if (hash(child.pseudonym_id) % 5 == 0) else 0,
+            prior_missed_followups=(
+                1 if (int(hashlib.sha256(child.pseudonym_id.encode("utf-8")).hexdigest()[:8], 16) % 5 == 0) else 0
+            ),
             prior_nrc_discharge_flag=1 if child.pseudonym_id in nrc_pids else 0,
             birth_weight_kg=birth_by_child.get(child.pseudonym_id),
             maternal_hb_g_dl=mother_hb_by_child.get(child.pseudonym_id),
@@ -137,6 +140,37 @@ def train_and_save_tier2_models(
         n_jobs=1,
         verbose=-1,
     )
+
+    # Deterministic 75/25 holdout split for honest evaluation_metrics vs Tier-1 WHZ baseline
+    perm = np.random.default_rng(seed).permutation(len(X))
+    split_idx = max(1, int(len(X) * 0.75))
+    tr_idx, te_idx = perm[:split_idx], perm[split_idx:]
+    eval_det = lgb.LGBMClassifier(**lgb_params)
+    eval_det.fit(X[tr_idx], y_det[tr_idx])
+    eval_drop = lgb.LGBMClassifier(**lgb_params)
+    eval_drop.fit(X[tr_idx], y_drop[tr_idx])
+
+    det_probs = eval_det.predict_proba(X[te_idx])[:, 1]
+    det_preds = (det_probs >= 0.5).astype(np.int32)
+    drop_probs = eval_drop.predict_proba(X[te_idx])[:, 1]
+    drop_preds = (drop_probs >= 0.5).astype(np.int32)
+    tier1_preds = (X[te_idx, idx["whz"]] < -2.0).astype(np.int32)
+
+    evaluation_metrics = {
+        "holdout_rows": int(len(te_idx)),
+        "deterioration_precision": round(float(precision_score(y_det[te_idx], det_preds, zero_division=0)), 4),
+        "deterioration_recall": round(float(recall_score(y_det[te_idx], det_preds, zero_division=0)), 4),
+        "deterioration_f1": round(float(f1_score(y_det[te_idx], det_preds, zero_division=0)), 4),
+        "deterioration_pr_auc": round(float(average_precision_score(y_det[te_idx], det_probs)), 4),
+        "dropout_precision": round(float(precision_score(y_drop[te_idx], drop_preds, zero_division=0)), 4),
+        "dropout_recall": round(float(recall_score(y_drop[te_idx], drop_preds, zero_division=0)), 4),
+        "dropout_f1": round(float(f1_score(y_drop[te_idx], drop_preds, zero_division=0)), 4),
+        "dropout_pr_auc": round(float(average_precision_score(y_drop[te_idx], drop_probs)), 4),
+        "tier1_baseline_precision": round(float(precision_score(y_det[te_idx], tier1_preds, zero_division=0)), 4),
+        "tier1_baseline_recall": round(float(recall_score(y_det[te_idx], tier1_preds, zero_division=0)), 4),
+        "tier1_baseline_f1": round(float(f1_score(y_det[te_idx], tier1_preds, zero_division=0)), 4),
+    }
+
     det_model = lgb.LGBMClassifier(**lgb_params)
     det_model.fit(X, y_det)
 
@@ -149,6 +183,7 @@ def train_and_save_tier2_models(
         "feature_names": list(FEATURE_NAMES),
         "deterioration_model": det_model,
         "dropout_model": drop_model,
+        "evaluation_metrics": evaluation_metrics,
         "trained_at": get_now().isoformat(),
         "training_rows": int(len(X)),
         "training_seconds": elapsed,

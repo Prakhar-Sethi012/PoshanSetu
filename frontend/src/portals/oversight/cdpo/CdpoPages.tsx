@@ -6,6 +6,7 @@ import type {
   BlockTriageStateResponse,
   HandoverKpiResponse,
   PhcInboxResponse,
+  SuppressedCount,
   SuppressedSupplyForecastRow,
 } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
@@ -217,44 +218,30 @@ function Item({
 }: {
   icon: IconName;
   name: string;
-  need: number;
-  have: number;
-  days: number;
+  need: SuppressedCount;
+  have: SuppressedCount;
+  days: SuppressedCount;
   low: boolean;
 }) {
   const { t } = useTranslation("common");
-  const share = need > 0 ? Math.min(100, Math.round((have / need) * 100)) : 100;
-  const order = Math.max(0, need - have);
+  const isSuppressed = typeof have === "string" || typeof days === "string";
+  const numericHave = typeof have === "number" ? have : 0;
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-line p-3">
       <p className="flex items-center justify-between gap-2 font-bold">
-        <span className="flex items-center gap-2">
-          <span className={`flex h-9 w-9 items-center justify-center rounded-full ${low ? "bg-red-100 text-danger" : "bg-ok-soft text-ok"}`}>
-            <Icon name={icon} size={20} />
-          </span>
-          {name}
-        </span>
-        {have > 0 && <Tag tone={low ? "danger" : "ok"}>{t(low ? "stock.low" : "stock.enough")}</Tag>}
+        {name}
+        {numericHave > 0 && <Tag tone={low ? "danger" : "ok"}>{t(low ? "stock.low" : "stock.enough")}</Tag>}
       </p>
-      {have > 0 ? (
+      <Row label={t("stock.need")} value={need} />
+      {isSuppressed ? (
         <>
-          <div className="flex items-end justify-between gap-2">
-            <span className="text-2xl font-bold">
-              {have}
-              <span className="text-base font-normal text-muted"> / {need}</span>
-            </span>
-            <span className={`font-bold ${low ? "text-danger" : "text-ok"}`}>{t("stock.lasts", { days: Math.floor(days) })}</span>
-          </div>
-          <span className="h-3 overflow-hidden rounded-full bg-line" aria-hidden="true">
-            <span className={`block h-full rounded-full ${low ? "bg-red-700" : "bg-green-700"}`} style={{ width: `${share}%` }} />
-          </span>
-          <p className="text-sm text-muted">{t("stock.of_need", { pct: share })}</p>
-          {order > 0 && (
-            <p className="flex items-center gap-2 rounded-lg bg-warn-soft px-3 py-2 font-bold text-warn">
-              <Icon name="plus" size={18} />
-              {t("stock.order", { count: order })}
-            </p>
-          )}
+          <Row label={t("stock.have")} value={have} />
+          <Row label={t("stock.days")} value={typeof days === "number" ? Math.floor(days) : days} />
+        </>
+      ) : numericHave > 0 ? (
+        <>
+          <Row label={t("stock.have")} value={numericHave} />
+          <Row label={t("stock.days")} value={Math.floor(days as number)} />
         </>
       ) : (
         <>
