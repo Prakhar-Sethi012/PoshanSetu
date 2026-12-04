@@ -17,19 +17,35 @@ import type {
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { downloadQrPdf, QrImage } from "../../../core/ui/capture";
 import { AskBox, Choices, Notice, Row, Tag, TextField, type Tone } from "../../../core/ui/forms";
-import { Icon } from "../../../core/ui/Icon";
-import { FieldError, MockBadge, SectionTitle } from "../../../core/ui/layout";
+import infantArt from "../../../assets/art/cat-infant.jpg";
+import lactatingArt from "../../../assets/art/cat-lactating.jpg";
+import pregnantArt from "../../../assets/art/cat-pregnant.jpg";
+import preschoolArt from "../../../assets/art/cat-preschool.jpg";
+import toddlerArt from "../../../assets/art/cat-toddler.jpg";
+import supervisorArt from "../../../assets/art/role-supervisor.jpg";
+import { Icon, type IconName } from "../../../core/ui/Icon";
+import { Empty, FieldError, Header, LanguageSelect, Main, OnlinePill, Screen, SectionTitle } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { useDateText } from "../../frontline/ChildPages";
-import { expiryCode, MenuRow, OfficerScreen, Tile } from "../shared";
+import { expiryCode, OfficerScreen, Tile } from "../shared";
 
 const WEAK_SCORE = 70;
 
+/** The supervisor's main jobs as big picture tiles, laid out like the worker's home page. */
+const SUP_TILES: Array<{ to: string; icon: IconName; key: string; art: string; count?: "urgent" | "weak" | "same" }> = [
+  { to: "/inbox", icon: "warning", key: "inbox.title", art: infantArt, count: "urgent" },
+  { to: "/quality", icon: "scale", key: "quality.title", art: toddlerArt, count: "weak" },
+  { to: "/same-child", icon: "people", key: "same.title", art: preschoolArt, count: "same" },
+  { to: "/ration-report", icon: "box", key: "report.title", art: lactatingArt },
+  { to: "/upload", icon: "cloud", key: "upload.title", art: supervisorArt },
+  { to: "/stock", icon: "list", key: "stock.title", art: pregnantArt },
+];
+
 export function SupervisorHome() {
   const { t } = useTranslation("common");
-  const { user_id } = usePrincipal();
-  const [result, reload] = useLoad(user_id, async () => {
+  const principal = usePrincipal();
+  const [result, reload] = useLoad(principal.user_id, async () => {
     const [inbox, scores, same] = await Promise.all([
       apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
       apiClient.get<QualityScoreRow[]>("/api/v1/quality/awc-scores"),
@@ -38,32 +54,67 @@ export function SupervisorHome() {
     return { inbox, scores, same };
   });
   return (
-    <OfficerScreen title={t("app_name")}>
-      <LoadView result={result} reload={reload}>
-        {({ inbox, scores, same }) => {
-          const weak = scores.filter(isWeak).length;
-          return (
-            <>
-              <div className="flex justify-end">
-                <MockBadge />
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <Tile value={inbox.express_lane.length} label={t("work.tab_urgent")} tone="danger" />
-                <Tile value={weak} label={t("sup.weak")} tone="warn" />
-                <Tile value={same.total} label={t("same.title")} tone="warn" />
-              </div>
-              <MenuRow to="/inbox" icon="warning" label={t("inbox.title")} badge={inbox.express_lane.length} />
-              <MenuRow to="/quality" icon="scale" label={t("quality.title")} badge={weak} />
-              <MenuRow to="/same-child" icon="people" label={t("same.title")} badge={same.total} />
-              <MenuRow to="/ration-report" icon="box" label={t("report.title")} />
-              <MenuRow to="/packet-qr" icon="qr" label={t("packet.title")} />
-              <MenuRow to="/upload" icon="cloud" label={t("upload.title")} />
-              <MenuRow to="/stock" icon="list" label={t("stock.title")} />
-            </>
-          );
-        }}
-      </LoadView>
-    </OfficerScreen>
+    <Screen nav>
+      <Header
+        title={t("app_name")}
+        subtitle={principal.sector_id ? t("sup.sector", { id: principal.sector_id }) : t("roles.SUPERVISOR")}
+        beside={<OnlinePill />}
+        action={<LanguageSelect />}
+      />
+      <Main>
+        <LoadView result={result} reload={reload}>
+          {({ inbox, scores, same }) => {
+            const counts = { urgent: inbox.express_lane.length, weak: scores.filter(isWeak).length, same: same.total };
+            return (
+              <>
+                {counts.urgent > 0 && (
+                  <div className="flex items-center gap-3 rounded-2xl border border-warn bg-warn-soft p-3 text-warn">
+                    <Icon name="warning" />
+                    <span className="flex-1 font-bold">{t("dash.urgent", { count: counts.urgent })}</span>
+                    <Link
+                      to="/inbox"
+                      className="flex min-h-[44px] items-center gap-1 rounded-xl bg-warn px-3 font-bold text-white"
+                    >
+                      {t("dash.view_cases")}
+                      <Icon name="right" size={18} />
+                    </Link>
+                  </div>
+                )}
+                <nav aria-label={t("dash.main")} className="grid grid-cols-3 gap-3">
+                  {SUP_TILES.map((item) => {
+                    const badge = item.count ? counts[item.count] : 0;
+                    return (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        className="card relative flex min-h-[132px] flex-col items-center justify-center gap-2 p-2 text-center font-bold leading-tight transition-transform active:scale-95"
+                      >
+                        <img src={item.art} alt="" className="h-16 w-16 rounded-full bg-white object-cover" />
+                        <span className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-brand text-white">
+                          <Icon name={item.icon} size={18} />
+                        </span>
+                        {badge > 0 && (
+                          <span className="absolute left-2 top-2 min-w-[28px] rounded-full bg-coral px-2 py-0.5 text-sm font-bold text-white">
+                            {badge}
+                          </span>
+                        )}
+                        <span className="break-words">{t(item.key)}</span>
+                      </Link>
+                    );
+                  })}
+                </nav>
+                <SectionTitle icon="list">{t("sup.today")}</SectionTitle>
+                <div className="grid grid-cols-3 gap-2">
+                  <Tile value={counts.urgent} label={t("work.tab_urgent")} tone="danger" />
+                  <Tile value={counts.weak} label={t("sup.weak")} tone="warn" />
+                  <Tile value={counts.same} label={t("same.title")} tone="warn" />
+                </div>
+              </>
+            );
+          }}
+        </LoadView>
+      </Main>
+    </Screen>
   );
 }
 
@@ -89,7 +140,7 @@ export function QualityPage() {
             .sort((a, b) => a.quality_score - b.quality_score);
           return (
             <>
-              <SectionTitle right={<MockBadge />}>{t("quality.sub")}</SectionTitle>
+              <SectionTitle icon="scale">{t("quality.sub")}</SectionTitle>
               <Choices
                 label={t("quality.show")}
                 value={only}
@@ -99,7 +150,7 @@ export function QualityPage() {
                 ]}
                 onChange={setOnly}
               />
-              {shown.length === 0 && <p className="card p-4">{t("consent.nothing")}</p>}
+              {shown.length === 0 && <Empty>{t("consent.nothing")}</Empty>}
               {shown.map((row) => (
                 <article key={row.awc_id} className="card p-4">
                   <button
@@ -165,7 +216,6 @@ export function SameChildPage() {
     <OfficerScreen title={t("same.title")} backTo="/home">
       <div className="flex items-center justify-between gap-2">
         <p className="text-muted">{t("same.sub")}</p>
-        <MockBadge />
       </div>
       {run && (
         <Notice tone="ok" icon="check">
@@ -176,7 +226,7 @@ export function SameChildPage() {
       <LoadView result={result} reload={reload}>
         {(data) => {
           const waiting = data.items.filter((item) => item.status === "PENDING");
-          if (waiting.length === 0) return <p className="card p-4">{t("same.none")}</p>;
+          if (waiting.length === 0) return <Empty>{t("same.none")}</Empty>;
           return waiting.map((item) => (
             <Link
               key={item.review_id}
@@ -244,10 +294,10 @@ export function SameChildCheckPage() {
       <LoadView result={result} reload={reload}>
         {(data) => {
           const item = data.items.find((entry) => entry.review_id === reviewId);
-          if (!item || item.status !== "PENDING") return <p className="card p-4">{t("same.gone")}</p>;
+          if (!item || item.status !== "PENDING") return <Empty>{t("same.gone")}</Empty>;
           return (
             <>
-              <SectionTitle right={<MockBadge />}>
+              <SectionTitle>
                 {t("same.alike", { percent: Math.round(item.match_probability * 100) })}
               </SectionTitle>
               <RecordCard item={item} side="left" keep={keep} onKeep={setKeep} />
@@ -381,7 +431,7 @@ export function UploadPage() {
       </section>
       {receipt && (
         <section className="card p-4" role="status">
-          <SectionTitle right={<MockBadge />}>{t("result.title")}</SectionTitle>
+          <SectionTitle icon="check">{t("result.title")}</SectionTitle>
           <Row label={t("upload.rows")} value={receipt.total_rows} />
           <Row label={t("upload.new")} value={receipt.new_rows} />
           <Row label={t("upload.old")} value={receipt.skipped_duplicates} />
@@ -395,11 +445,11 @@ export function UploadPage() {
           ))}
         </section>
       )}
-      <SectionTitle right={<MockBadge />}>{t("upload.past")}</SectionTitle>
+      <SectionTitle icon="cloud">{t("upload.past")}</SectionTitle>
       <LoadView result={result} reload={reload}>
         {(rows) => (
           <>
-            {rows.length === 0 && <p className="card p-4">{t("consent.nothing")}</p>}
+            {rows.length === 0 && <Empty>{t("consent.nothing")}</Empty>}
             {rows.slice(0, 10).map((row) => (
               <div key={row.batch_id} className="card flex min-h-[64px] items-center gap-3 px-4">
                 <span className="min-w-0 flex-1">
@@ -449,7 +499,6 @@ export function PacketQrPage() {
       {qr ? (
         <>
           <section className="card flex flex-col items-center gap-3 p-5 text-center">
-            <MockBadge />
             <QrImage text={qr.qr_payload} alt={t("packet.title")} />
             <div className="w-full">
               <Row label={t("packet.number")} value={qr.batch_id} />
@@ -545,9 +594,6 @@ export function RationReportPage() {
       <LoadView result={kpi} reload={reloadKpi}>
         {(data) => (
           <>
-            <div className="flex justify-end">
-              <MockBadge />
-            </div>
             {data.no_qr_anomaly_alert && (
               <Notice tone="danger" icon="warning">
                 {t("ration.no_qr_anomaly")}
@@ -575,7 +621,7 @@ export function RationReportPage() {
       <LoadView result={list} reload={reloadList}>
         {(data) => (
           <>
-            {data.items.length === 0 && <p className="card p-4">{t("ration.none")}</p>}
+            {data.items.length === 0 && <Empty>{t("ration.none")}</Empty>}
             {data.items.map((item) => (
               <div key={item.handover_id} className="card flex min-h-[68px] items-center gap-2 px-4 py-2">
                 <span className="min-w-0 flex-1">

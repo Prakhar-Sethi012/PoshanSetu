@@ -12,6 +12,7 @@ import type {
   CaseWorklistItem,
   ConsentGrantsPayload,
   ConsentHistoryResponse,
+  CrossPortalConvergenceResponse,
   DemoResetResponse,
   DemoSwitchRoleResponse,
   DemoTimeWarpResponse,
@@ -60,7 +61,7 @@ import type {
 } from "../types";
 
 export const MOCK_PRINCIPAL: Principal = {
-  user_id: "demo-aww-01",
+  user_id: "AWW-GDC-0142",
   role: "AWW",
   awc_id: "AWC-GDC-001",
   village_lgd_code: "538401",
@@ -109,7 +110,7 @@ export const MOCK_CASES: CaseNamedListItem[] = [
     care_level: "EXPRESS_LANE_NRC",
     is_express_lane: true,
     is_overflow_queue: false,
-    owner_user_id: "demo-phc-01",
+    owner_user_id: "MO-PHC-0012",
     owner_role: "PHC_MO",
     sla_due_at: "2026-11-28T12:00:00Z",
     escalation_level: 1,
@@ -132,7 +133,7 @@ export const MOCK_CASES: CaseNamedListItem[] = [
     care_level: "ROUTINE_AWC",
     is_express_lane: false,
     is_overflow_queue: false,
-    owner_user_id: "demo-aww-01",
+    owner_user_id: "AWW-GDC-0142",
     owner_role: "AWW",
     sla_due_at: "2026-11-29T12:00:00Z",
     escalation_level: 0,
@@ -155,7 +156,7 @@ export const MOCK_CASES: CaseNamedListItem[] = [
     care_level: "EXPRESS_LANE_NRC",
     is_express_lane: true,
     is_overflow_queue: false,
-    owner_user_id: "demo-aww-01",
+    owner_user_id: "AWW-GDC-0142",
     owner_role: "AWW",
     sla_due_at: "2026-12-13T12:00:00Z",
     escalation_level: 0,
@@ -178,7 +179,7 @@ export const MOCK_CASES: CaseNamedListItem[] = [
     care_level: "SNCU_FACILITY_REFERRAL",
     is_express_lane: true,
     is_overflow_queue: false,
-    owner_user_id: "demo-asha-01",
+    owner_user_id: "ASHA-GDC-0217",
     owner_role: "ASHA",
     sla_due_at: "2026-11-28T11:30:00Z",
     escalation_level: 0,
@@ -186,6 +187,97 @@ export const MOCK_CASES: CaseNamedListItem[] = [
     created_at: "2026-11-28T06:00:00Z",
     child_name: "Ananya Gedam",
     mother_name: "Savita Gedam",
+  },  {
+    view: "named",
+    case_id: "CASE-GDC-005",
+    pseudonym_id: "PS-GDC-515A1C",
+    awc_id: "AWC-GDC-001",
+    village_lgd_code: "538401",
+    sector_id: "GDC-SEC-01",
+    block_id: "GDC-BLK-01",
+    phc_id: null,
+    status: "IN_FOLLOWUP",
+    tier1_primary_flag: "MAM",
+    care_level: "ROUTINE_AWC",
+    is_express_lane: false,
+    is_overflow_queue: false,
+    owner_user_id: "AWW-GDC-0142",
+    owner_role: "AWW",
+    sla_due_at: "2026-12-06T12:00:00Z",
+    escalation_level: 0,
+    acknowledged_at: "2026-11-12T10:00:00Z",
+    created_at: "2026-11-12T09:00:00Z",
+    child_name: "Om Kumre",
+    mother_name: "Rekha Kumre",
+  },
+  {
+    view: "named",
+    case_id: "CASE-GDC-006",
+    pseudonym_id: "PS-GDC-616B2D",
+    awc_id: "AWC-GDC-001",
+    village_lgd_code: "538401",
+    sector_id: "GDC-SEC-01",
+    block_id: "GDC-BLK-01",
+    phc_id: null,
+    status: "PENDING_REMEASURE",
+    tier1_primary_flag: "STAGNANT_MAM",
+    care_level: "ROUTINE_AWC",
+    is_express_lane: false,
+    is_overflow_queue: false,
+    owner_user_id: "AWW-GDC-0142",
+    owner_role: "AWW",
+    sla_due_at: "2026-12-03T12:00:00Z",
+    escalation_level: 0,
+    acknowledged_at: null,
+    created_at: "2026-11-20T09:30:00Z",
+    child_name: "Ishita Netam",
+    mother_name: "Komal Netam",
+  },
+  {
+    view: "named",
+    case_id: "CASE-GDC-007",
+    pseudonym_id: "PS-GDC-717C3E",
+    awc_id: "AWC-GDC-001",
+    village_lgd_code: "538401",
+    sector_id: "GDC-SEC-01",
+    block_id: "GDC-BLK-01",
+    phc_id: null,
+    status: "IN_FOLLOWUP",
+    tier1_primary_flag: "MUW",
+    care_level: "ROUTINE_AWC",
+    is_express_lane: false,
+    is_overflow_queue: false,
+    owner_user_id: "AWW-GDC-0142",
+    owner_role: "AWW",
+    sla_due_at: "2026-12-10T12:00:00Z",
+    escalation_level: 0,
+    acknowledged_at: "2026-11-02T11:00:00Z",
+    created_at: "2026-11-02T10:00:00Z",
+    child_name: "Dev Uikey",
+    mother_name: "Savita Uikey",
+  },
+  {
+    view: "named",
+    case_id: "CASE-GDC-008",
+    pseudonym_id: "PS-GDC-818D4F",
+    awc_id: "AWC-GDC-001",
+    village_lgd_code: "538401",
+    sector_id: "GDC-SEC-01",
+    block_id: "GDC-BLK-01",
+    phc_id: "PHC-GDC-01",
+    status: "POST_DISCHARGE_FOLLOWUP",
+    tier1_primary_flag: "SAM_COMPLICATED",
+    care_level: "EXPRESS_LANE_NRC",
+    is_express_lane: false,
+    is_overflow_queue: false,
+    owner_user_id: "AWW-GDC-0142",
+    owner_role: "AWW",
+    sla_due_at: "2026-12-08T12:00:00Z",
+    escalation_level: 0,
+    acknowledged_at: "2026-11-15T09:00:00Z",
+    created_at: "2026-10-15T10:00:00Z",
+    child_name: "Tara Madavi",
+    mother_name: "Pooja Madavi",
   },
 ];
 
@@ -257,7 +349,7 @@ export const MOCK_CASE_DETAIL: CaseNamedResponse = {
   care_level: "EXPRESS_LANE_NRC",
   is_express_lane: true,
   is_overflow_queue: false,
-  owner_user_id: "demo-phc-01",
+  owner_user_id: "MO-PHC-0012",
   owner_role: "PHC_MO",
   sla_due_at: "2026-11-28T12:00:00Z",
   escalation_level: 1,
@@ -624,7 +716,7 @@ export const MOCK_HANDOVERS: HandoverEvent[] = [
     handover_id: "HO-GDC-001",
     pseudonym_id: "PS-GDC-104A2B",
     awc_id: "AWC-GDC-001",
-    aww_user_id: "demo-aww-01",
+    aww_user_id: "AWW-GDC-0142",
     batch_id: "THR-2611-01",
     item_type: "THR_ENERGIZED_MIX",
     status: "VERIFIED_BY_ASHA_COSIGN",
@@ -633,7 +725,7 @@ export const MOCK_HANDOVERS: HandoverEvent[] = [
     captured_at_device_utc: "2026-11-28T07:10:00Z",
     initiated_at: "2026-11-28T07:10:00Z",
     verified_at: "2026-11-28T07:14:00Z",
-    verified_by_user_id: "demo-asha-01",
+    verified_by_user_id: "ASHA-GDC-0217",
     child_qr_present: true,
     no_qr_reason: null,
     qr_reissue_recommended: false,
@@ -643,7 +735,7 @@ export const MOCK_HANDOVERS: HandoverEvent[] = [
     handover_id: "HO-GDC-002",
     pseudonym_id: "PS-GDC-208C1F",
     awc_id: "AWC-GDC-001",
-    aww_user_id: "demo-aww-01",
+    aww_user_id: "AWW-GDC-0142",
     batch_id: "THR-2611-01",
     item_type: "THR_ENERGIZED_MIX",
     status: "PENDING_BENEFICIARY_ACK",
@@ -737,7 +829,7 @@ export const MOCK_QR_BATCH_SIGN: QrBatchSignResponse = {
   exp_yymm: "2706",
   qr_sig8: "DEADBEEF",
   qr_payload: "PS:B:BTH-GDC-2611-01:THR_ENERGIZED_MIX:2706:DEADBEEF",
-  issued_by: "demo-aww-01",
+  issued_by: "AWW-GDC-0142",
   created_at: "2026-11-28T07:00:00Z",
 };
 
@@ -829,7 +921,7 @@ export const MOCK_SPLINK_RESOLVE: SplinkResolveResponse = {
   status: "CONFIRMED_MERGE",
   canonical_pseudonym_id: "PS-GDC-512B01",
   merged_duplicate_pseudonym_id: "PS-GDC-887E11",
-  resolved_by: "demo-sup-01",
+  resolved_by: "SUP-GDC-0031",
   resolved_at: "2026-11-28T11:30:00Z",
 };
 
@@ -922,6 +1014,38 @@ export const MOCK_SUPPLY_FORECAST: SuppressedSupplyForecastRow[] = [
     weekly_ifa_doses: 49,
     weekly_ors_zinc_kits: "<5",
     nrc_bed_utilization_pct: "<5",
+  },
+  {
+    block_id: "GDC-BLK-02",
+    block_name: "Chamorshi",
+    uncomplicated_sam_count: 9,
+    complicated_sam_count: "<5",
+    anaemic_pw_count: 11,
+    rutf_sachets_30d: 675,
+    f75_f100_packets_30d: 60,
+    ifa_tablets_30d: 330,
+    current_rutf_stock: 720,
+    current_ifa_stock: 140,
+    rutf_days_of_stock: 32.0,
+    ifa_days_of_stock: 12.7,
+    rutf_stockout_alert: false,
+    ifa_stockout_alert: true,
+  },
+  {
+    block_id: "GDC-BLK-03",
+    block_name: "Aheri",
+    uncomplicated_sam_count: 6,
+    complicated_sam_count: "<5",
+    anaemic_pw_count: 8,
+    rutf_sachets_30d: 450,
+    f75_f100_packets_30d: 40,
+    ifa_tablets_30d: 240,
+    current_rutf_stock: 600,
+    current_ifa_stock: 300,
+    rutf_days_of_stock: 40.0,
+    ifa_days_of_stock: 37.5,
+    rutf_stockout_alert: false,
+    ifa_stockout_alert: false,
   },
 ];
 
@@ -1022,6 +1146,468 @@ export const MOCK_MEASUREMENTS: MeasurementRecord[] = [
     client_event_id: "01936a1f-7e22-7b44-a101-1234567890ab",
     consent_active: null,
   },
+  {
+    measurement_id: "MEAS-GDC-003",
+    pseudonym_id: "PS-GDC-104A2B",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-08-28",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-08-28T10:00:00Z",
+    weight_kg: 7.0,
+    height_cm: 72.0,
+    posture: "RECUMBENT",
+    muac_cm: 12.0,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -2.6,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-004",
+    pseudonym_id: "PS-GDC-104A2B",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-09-28",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-09-28T10:00:00Z",
+    weight_kg: 6.8,
+    height_cm: 73.6,
+    posture: "RECUMBENT",
+    muac_cm: 11.7,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -2.9,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-005",
+    pseudonym_id: "PS-GDC-104A2B",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-10-28",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-10-28T10:00:00Z",
+    weight_kg: 6.5,
+    height_cm: 75.1,
+    posture: "RECUMBENT",
+    muac_cm: 11.4,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -3.2,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-006",
+    pseudonym_id: "PS-GDC-208C1F",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-09-05",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-09-05T10:00:00Z",
+    weight_kg: 7.4,
+    height_cm: 74.0,
+    posture: "RECUMBENT",
+    muac_cm: 12.6,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -1.6,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-007",
+    pseudonym_id: "PS-GDC-208C1F",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-10-05",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-10-05T10:00:00Z",
+    weight_kg: 7.7,
+    height_cm: 75.8,
+    posture: "RECUMBENT",
+    muac_cm: 12.7,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -1.5,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-008",
+    pseudonym_id: "PS-GDC-208C1F",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-12-02",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-12-02T10:00:00Z",
+    weight_kg: 8.3,
+    height_cm: 79.4,
+    posture: "RECUMBENT",
+    muac_cm: 13.1,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -1.2,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-009",
+    pseudonym_id: "PS-GDC-309D4E",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-10-10",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-10-10T10:00:00Z",
+    weight_kg: 11.2,
+    height_cm: 96.0,
+    posture: "STANDING",
+    muac_cm: 11.3,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -3.3,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-010",
+    pseudonym_id: "PS-GDC-309D4E",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-11-13",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-11-13T10:00:00Z",
+    weight_kg: 11.9,
+    height_cm: 96.6,
+    posture: "STANDING",
+    muac_cm: 11.9,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -2.7,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-011",
+    pseudonym_id: "PS-GDC-309D4E",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-12-01",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-12-01T10:00:00Z",
+    weight_kg: 12.4,
+    height_cm: 97.1,
+    posture: "STANDING",
+    muac_cm: 12.3,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -2.2,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-012",
+    pseudonym_id: "PS-GDC-412F9A",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-11-27",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-11-27T10:00:00Z",
+    weight_kg: 1.9,
+    height_cm: 44.0,
+    posture: "RECUMBENT",
+    muac_cm: null,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: null,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-013",
+    pseudonym_id: "PS-GDC-515A1C",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-09-12",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-09-12T10:00:00Z",
+    weight_kg: 9.6,
+    height_cm: 84.0,
+    posture: "RECUMBENT",
+    muac_cm: 12.4,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -2.1,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-014",
+    pseudonym_id: "PS-GDC-515A1C",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-10-12",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-10-12T10:00:00Z",
+    weight_kg: 9.8,
+    height_cm: 85.1,
+    posture: "RECUMBENT",
+    muac_cm: 12.3,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -2.2,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-015",
+    pseudonym_id: "PS-GDC-515A1C",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-11-12",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-11-12T10:00:00Z",
+    weight_kg: 9.8,
+    height_cm: 85.9,
+    posture: "RECUMBENT",
+    muac_cm: 12.2,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -2.3,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-016",
+    pseudonym_id: "PS-GDC-616B2D",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-10-20",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-10-20T10:00:00Z",
+    weight_kg: 12.8,
+    height_cm: 99.5,
+    posture: "STANDING",
+    muac_cm: 12.6,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -2.4,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-017",
+    pseudonym_id: "PS-GDC-616B2D",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-11-20",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-11-20T10:00:00Z",
+    weight_kg: 13.1,
+    height_cm: 100.2,
+    posture: "STANDING",
+    muac_cm: 12.9,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -2.2,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-018",
+    pseudonym_id: "PS-GDC-717C3E",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-09-02",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-09-02T10:00:00Z",
+    weight_kg: 4.1,
+    height_cm: 56.0,
+    posture: "RECUMBENT",
+    muac_cm: null,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -1.4,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-019",
+    pseudonym_id: "PS-GDC-717C3E",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-10-02",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-10-02T10:00:00Z",
+    weight_kg: 4.9,
+    height_cm: 59.5,
+    posture: "RECUMBENT",
+    muac_cm: null,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -1.2,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-020",
+    pseudonym_id: "PS-GDC-717C3E",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-11-02",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-11-02T10:00:00Z",
+    weight_kg: 5.4,
+    height_cm: 62.0,
+    posture: "RECUMBENT",
+    muac_cm: null,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -1.0,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-021",
+    pseudonym_id: "PS-GDC-717C3E",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-12-03",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-12-03T10:00:00Z",
+    weight_kg: 5.9,
+    height_cm: 64.3,
+    posture: "RECUMBENT",
+    muac_cm: null,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -0.8,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-022",
+    pseudonym_id: "PS-GDC-818D4F",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-10-15",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-10-15T10:00:00Z",
+    weight_kg: 11.0,
+    height_cm: 98.0,
+    posture: "STANDING",
+    muac_cm: 11.2,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -3.4,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
+  {
+    measurement_id: "MEAS-GDC-023",
+    pseudonym_id: "PS-GDC-818D4F",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-11-15",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-11-15T10:00:00Z",
+    weight_kg: 11.8,
+    height_cm: 98.9,
+    posture: "STANDING",
+    muac_cm: 11.8,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: false,
+    whz: -2.8,
+    waz: null,
+    haz: null,
+    baz: null,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: null,
+  },
 ];
 
 export const MOCK_MEASUREMENT_LIST: MeasurementListResponse = {
@@ -1037,7 +1623,7 @@ export const MOCK_BLOCK_TRIAGE_STATE: BlockTriageStateResponse = {
   shadow_mode_until: null,
   batch_triage_active: false,
   batch_triage_expires_at: null,
-  toggled_by: "demo-cdpo-01",
+  toggled_by: "CDPO-GDC-0004",
   updated_at: "2026-11-28T10:50:00Z",
 };
 
@@ -1066,7 +1652,7 @@ export const MOCK_SMS_OUTBOX: MockSmsOutboxResponse = {
   messages: [
     {
       notif_id: "notif-mock-001",
-      recipient_user_id: "demo-phc-01",
+      recipient_user_id: "MO-PHC-0012",
       beneficiary_pseudonym_id: "PS-GDC-104A2B",
       channel: "SMS",
       template_key: "EXPRESS_SAM_REFERRAL",
@@ -1217,6 +1803,10 @@ const MOCK_CHILD_AGE: Record<string, { sex: string; dob: string; school_going_fl
   "PS-GDC-208C1F": { sex: "F", dob: "2025-10-20", school_going_flag: false },
   "PS-GDC-309D4E": { sex: "M", dob: "2023-05-12", school_going_flag: true },
   "PS-GDC-412F9A": { sex: "F", dob: "2026-11-27", school_going_flag: false },
+  "PS-GDC-515A1C": { sex: "M", dob: "2024-02-10", school_going_flag: false },
+  "PS-GDC-616B2D": { sex: "F", dob: "2022-08-05", school_going_flag: true },
+  "PS-GDC-717C3E": { sex: "M", dob: "2026-07-02", school_going_flag: false },
+  "PS-GDC-818D4F": { sex: "F", dob: "2021-12-15", school_going_flag: true },
 };
 
 /** Keeps the demo child's name and age the same on the list, the profile and the case. */
@@ -1233,11 +1823,11 @@ function mockChild(pseudonymId: string): Partial<BeneficiaryDetailNamedResponse>
 }
 
 const OFFICER_PRINCIPAL: Partial<Record<Role, Partial<Principal>>> = {
-  ASHA: { user_id: "demo-asha-01" },
-  SUPERVISOR: { user_id: "demo-sup-01", sector_id: "GDC-SEC-01", block_id: "GDC-BLK-01" },
-  PHC_MO: { user_id: "demo-phc-01", phc_id: "PHC-GDC-01" },
-  CDPO: { user_id: "demo-cdpo-01", block_id: "GDC-BLK-01" },
-  DPO: { user_id: "demo-dpo-01", district_id: "GDC" },
+  ASHA: { user_id: "ASHA-GDC-0217" },
+  SUPERVISOR: { user_id: "SUP-GDC-0031", sector_id: "GDC-SEC-01", block_id: "GDC-BLK-01" },
+  PHC_MO: { user_id: "MO-PHC-0012", phc_id: "PHC-GDC-01" },
+  CDPO: { user_id: "CDPO-GDC-0004", block_id: "GDC-BLK-01" },
+  DPO: { user_id: "DPO-GDC-0001", district_id: "GDC" },
 };
 
 function mockPrincipal(role: Role): Principal {
@@ -1250,6 +1840,63 @@ function mockPrincipal(role: Role): Principal {
 }
 
 /** What was done to a case in this demo session; a page reload starts again. */
+/** Rations given in the demo; kept in the browser so the family's phone (another tab) sees the same list. */
+interface MockGiven {
+  id: string;
+  token: string;
+  pid: string;
+  at: string;
+  ack?: "CONFIRMED" | "DISPUTED";
+  qrPresent?: boolean;
+  noQrReason?: string | null;
+}
+
+const GIVEN_KEY = "ps:mock:given";
+
+function mockGiven(): MockGiven[] {
+  try {
+    return JSON.parse(localStorage.getItem(GIVEN_KEY) ?? "[]") as MockGiven[];
+  } catch {
+    return [];
+  }
+}
+
+function saveMockGiven(list: MockGiven[]) {
+  try {
+    localStorage.setItem(GIVEN_KEY, JSON.stringify(list));
+  } catch {
+    // The demo keeps working without the shared list.
+  }
+}
+
+/** The family's phone answers by itself in the sample data: a ration not answered within 15 seconds counts as received. */
+const FAMILY_ANSWERS_AFTER_MS = 15_000;
+
+function givenToHandover(item: MockGiven): HandoverEvent {
+  const answered = item.ack ?? (Date.now() - new Date(item.at).getTime() > FAMILY_ANSWERS_AFTER_MS ? "CONFIRMED" : undefined);
+  item = { ...item, ack: answered };
+  const status = item.ack === "CONFIRMED" ? "VERIFIED_COMPLETED" : item.ack === "DISPUTED" ? "DISPUTED" : "PENDING_BENEFICIARY_ACK";
+  const qrPresent = item.qrPresent ?? true;
+  const noQrReason = qrPresent ? null : (item.noQrReason ?? null);
+  return {
+    ...MOCK_HANDOVERS[1],
+    handover_id: item.id,
+    pseudonym_id: item.pid,
+    status,
+    verification_path: item.ack === "CONFIRMED" ? "ONE_TAP_ACK" : null,
+    initiated_at: item.at,
+    captured_at_device_utc: item.at,
+    verified_at: item.ack === "CONFIRMED" ? item.at : null,
+    child_qr_present: qrPresent,
+    no_qr_reason: noQrReason,
+    qr_reissue_recommended:
+      !qrPresent && (noQrReason === "CARD_LOST" || noQrReason === "NOT_ISSUED_YET"),
+    allowed_verification_paths: qrPresent
+      ? ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"]
+      : ["MOTHER_OTP", "ONE_TAP_SMS", "ASHA_COSIGN"],
+  };
+}
+
 const mockChanges = new Map<string, Partial<CaseNamedResponse>>();
 
 function mockCase(caseId: string): CaseNamedResponse {
@@ -1451,7 +2098,7 @@ export function getMockFixture<T>(
       ...MOCK_CONSENT_GRANT,
       channel: "OFFLINE_WITNESS",
       witness_name: "Sunita ASHA",
-      aww_user_id: "demo-aww-01",
+      aww_user_id: "AWW-GDC-0142",
     } as T;
   }
   const consentRevokeMatch =
@@ -1616,7 +2263,8 @@ export function getMockFixture<T>(
   }
   if (m === "GET" && normalized === "/api/v1/handovers") {
     const status = new URLSearchParams(queryString).get("status");
-    const items = MOCK_HANDOVERS.filter((item) => !status || item.status === status);
+    const all = [...mockGiven().map(givenToHandover), ...MOCK_HANDOVERS];
+    const items = all.filter((item) => !status || item.status === status);
     return { ...MOCK_HANDOVER_LIST, items, total: items.length } as T;
   }
   if (m === "GET" && normalized === "/api/v1/handovers/kpi") {
@@ -1645,7 +2293,19 @@ export function getMockFixture<T>(
         throw new MockHttpError(422, "child_qr_payload must be None when child_qr_present is False");
       }
     }
-    const hid = qrPresent ? "HO-GDC-MOCK-QR" : "HO-GDC-MOCK-NOQR";
+    const stamp = Date.now().toString(36).toUpperCase();
+    const hid = `HO-${stamp}`;
+    const at = new Date().toISOString();
+    const token = `mock-ack-${stamp}`;
+    const given: MockGiven = {
+      id: hid,
+      token,
+      pid: pseudonymId,
+      at,
+      qrPresent,
+      noQrReason,
+    };
+    saveMockGiven([given, ...mockGiven()].slice(0, 30));
     mockHandoverQrState.set(hid, qrPresent);
     const reissue = noQrReason === "CARD_LOST" || noQrReason === "NOT_ISSUED_YET";
     return {
@@ -1655,6 +2315,9 @@ export function getMockFixture<T>(
       awc_id: awcId,
       batch_id: typeof req.batch_id === "string" && req.batch_id.trim() ? req.batch_id.trim() : "THR-DEFAULT",
       item_type: itemType,
+      initiated_at: at,
+      captured_at_device_utc: at,
+      debug_ack_token: token,
       child_qr_present: qrPresent,
       no_qr_reason: qrPresent ? null : noQrReason,
       qr_reissue_recommended: reissue,
@@ -1728,11 +2391,26 @@ export function getMockFixture<T>(
   }
   const ackMatch = normalized.match(/^\/api\/v1\/ack\/([^/]+)$/);
   if (ackMatch && ackMatch[1] !== "status") {
+    const given = mockGiven().find((item) => item.token === decodeURIComponent(ackMatch[1]));
     if (m === "GET") {
-      return MOCK_HANDOVER_ACK_VIEW as T;
+      if (!given) return MOCK_HANDOVER_ACK_VIEW as T;
+      const status = givenToHandover(given).status;
+      return {
+        ...MOCK_HANDOVER_ACK_VIEW,
+        handover_id: given.id,
+        initiated_at: given.at,
+        status,
+        can_respond: status === "PENDING_BENEFICIARY_ACK",
+      } as T;
     }
     if (m === "POST") {
-      return MOCK_HANDOVER_ACK_SUBMIT as T;
+      const choice = (mockBody(body) as { choice?: string }).choice === "DISPUTED" ? "DISPUTED" : "CONFIRMED";
+      if (given) saveMockGiven(mockGiven().map((item) => (item === given || item.id === given.id ? { ...item, ack: choice } : item)));
+      return {
+        ...MOCK_HANDOVER_ACK_SUBMIT,
+        handover_id: given?.id ?? MOCK_HANDOVER_ACK_SUBMIT.handover_id,
+        status: choice === "DISPUTED" ? "DISPUTED" : "VERIFIED_COMPLETED",
+      } as T;
     }
   }
 
@@ -1949,6 +2627,60 @@ export function getMockFixture<T>(
         },
       ],
     } as T;
+  }
+  if (
+    (m === "GET" && normalized === "/api/v1/analytics/cross-portal-dropoffs") ||
+    (m === "POST" && normalized === "/api/v1/analytics/cross-portal-dropoffs/reconcile")
+  ) {
+    const mockConvergence: CrossPortalConvergenceResponse = {
+      reference_date: "2026-12-03",
+      total_rch_high_risk_events: 12,
+      silent_dropoff_count: 2,
+      sla_14d_breach_rate_pct: 16.67,
+      alerts: [
+        {
+          pseudonym_id: "PS-GDC-88F79D",
+          awc_id: "AWC-GDC-010",
+          gap_type: "UNLINKED_HIGH_RISK_PREGNANCY",
+          rch_event_type: "RCH_ANC_SEVERE_ANAEMIA",
+          rch_event_date: "2026-11-14",
+          days_since_rch_event: 19,
+          days_overdue_beyond_14d: 5,
+          convergence_urgency_score: 79.4,
+          referral_dropout_prob: 0.876,
+          shap_reasons: [
+            "2 prior missed follow-ups",
+            "Maternal anaemia risk factor",
+            "Long distance to PHC (14.2 km)",
+          ],
+          assigned_frontline_workflow:
+            "ASHA + AWW Joint 14-Day Home Visit, Hb Re-Check & MCP Card Sync",
+          sla_window: "Within 48h",
+          advisory_only: true,
+        },
+        {
+          pseudonym_id: "PS-GDC-06776E",
+          awc_id: "AWC-GDC-009",
+          gap_type: "UNLINKED_LBW_PRETERM_NEWBORN",
+          rch_event_type: "RCH_DELIVERY_LBW",
+          rch_event_date: "2026-11-17",
+          days_since_rch_event: 16,
+          days_overdue_beyond_14d: 2,
+          convergence_urgency_score: 52.8,
+          referral_dropout_prob: 0.712,
+          shap_reasons: [
+            "Low birth weight (<2.5 kg) history",
+            "1 prior missed follow-up",
+            "High-vulnerability age (0 months)",
+          ],
+          assigned_frontline_workflow:
+            "ASHA + AWW Joint HBNC Home Visit, Thermal/Feeding Check & MCP Card Sync",
+          sla_window: "Within 72h",
+          advisory_only: true,
+        },
+      ],
+    };
+    return mockConvergence as T;
   }
 
   // Demo Harness

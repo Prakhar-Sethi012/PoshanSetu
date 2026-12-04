@@ -6,7 +6,7 @@ import type { Principal, Role } from "../../api/types";
 import { useAuth } from "../../core/auth/AuthContext";
 import { errorKey } from "../../core/errors";
 import { Icon } from "../../core/ui/Icon";
-import { FieldError, Header, Helpline, LanguageSelect, Main, Screen } from "../../core/ui/layout";
+import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { isMpin, normalizeLoginId } from "./loginRules";
 
 const PERSONA_ROLE: Record<string, Role> = { worker: "AWW", supervisor: "SUPERVISOR" };
@@ -122,7 +122,6 @@ export default function LoginPage() {
             {t(busy ? "ui.loading" : "login.submit")}
             {!busy && <Icon name="right" />}
           </button>
-          {isMock && <p className="text-center text-sm text-muted">{t("login.mock_hint")}</p>}
           {showDemoLogin && (
             <button
               type="button"
@@ -134,8 +133,13 @@ export default function LoginPage() {
             </button>
           )}
         </form>
-        <p className="text-center text-muted">{t("login.need_help")}</p>
-        <Helpline />
+        <Link
+          to={`/help?topic=login&from=${encodeURIComponent(`/login/${persona}`)}`}
+          className="btn-outline"
+        >
+          <Icon name="help" />
+          {t("login.need_help")}
+        </Link>
       </Main>
     </Screen>
   );

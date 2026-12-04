@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
@@ -14,10 +14,12 @@ import type {
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { saveEvent } from "../../core/outbox";
 import { useSettings } from "../../core/settings/SettingsContext";
+import { readJson, removeKey, scopedKey, writeJson } from "../../core/storage";
 import { QrImage, QrInput, SignaturePad, downloadQrPdf, speak } from "../../core/ui/capture";
 import { Choices, Notice, Tag, TextField, type Tone } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
-import { FieldError, Header, LanguageSelect, Main, MockBadge, Screen, SectionTitle } from "../../core/ui/layout";
+import { Empty, FieldError, Header, LanguageSelect, Main, Screen, SectionTitle } from "../../core/ui/layout";
+import { HoldButton } from "../../core/ui/proof";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
@@ -33,12 +35,41 @@ const TONE: Record<HandoverStatus, Tone> = {
 
 const NO_QR_REASONS: NoQrReason[] = ["CARD_FORGOTTEN", "CARD_LOST", "NOT_ISSUED_YET"];
 
+/** A code of the wrong kind (a packet scanned as a child card, for example) is stopped before the server. */
+function wrongKind(code: string, kind: "C"): boolean {
+  return /^PS:[A-Z]:/.test(code) && !code.startsWith(`PS:${kind}:`);
+}
+
 function parseChildQrPayload(raw: string): { pseudonym_id: string; awc_id: string } | null {
   const parts = raw.trim().split(":");
   if (parts.length === 5 && parts[0] === "PS" && parts[1] === "C" && parts[2] && parts[3]) {
     return { pseudonym_id: parts[2], awc_id: parts[3] };
   }
   return null;
+}
+
+function Steps({ step }: { step: 1 | 2 }) {
+  const { t } = useTranslation("common");
+  return (
+    <ol className="grid grid-cols-2 gap-2 text-center text-sm font-semibold">
+      {(["step1", "step3"] as const).map((key, index) => {
+        const number = index + 1;
+        const done = number < step;
+        const now = number === step;
+        return (
+          <li
+            key={key}
+            aria-current={now ? "step" : undefined}
+            className={`flex min-h-[52px] items-center justify-center gap-1 rounded-xl border-2 p-2 transition-colors duration-300 ${
+              now ? "border-brand-dark bg-brand-soft" : done ? "border-ok bg-ok-soft" : "border-line bg-card text-muted"
+            }`}
+          >
+            {done ? <Icon name="check" size={18} /> : `${number}.`} {t(`ration.${key}`)}
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
 
 function ChildQrReissueBox({ pseudonymId, awcId }: { pseudonymId: string; awcId: string }) {
@@ -121,8 +152,9 @@ function NoQrReasonSelect({
   );
 }
 
+/** Give ration: 1 choose Yes/No Child QR (scan unique PS:C QR or fallback reason), 2 confirm. */
 export function GiveRationPage() {
-  const { t } = useTranslation("common");
+  const { t } = useTranslation(["common", "errors"]);
   const principal = usePrincipal();
   const navigate = useNavigate();
   const dateText = useDateText();
@@ -152,13 +184,14 @@ export function GiveRationPage() {
 
   const canStart =
     hasQr === "yes"
-      ? childQr.trim().length > 0 && Boolean(effectivePseudonymId)
+      ? childQr.trim().length > 0 && !wrongKind(childQr.trim(), "C") && Boolean(effectivePseudonymId)
       : hasQr === "no" && Boolean(effectivePseudonymId) && Boolean(noQrReason);
 
   const start = () => {
     if (!hasQr) return submit.setErrorKey("choose_qr_choice");
     if (hasQr === "yes") {
       if (!childQr.trim()) return submit.setErrorKey("scan_child");
+      if (wrongKind(childQr.trim(), "C")) return submit.setErrorKey("not_child_card");
     } else {
       if (!effectivePseudonymId) return submit.setErrorKey("choose_child_id");
       if (!noQrReason) return submit.setErrorKey("choose_no_qr_reason");
@@ -176,6 +209,9 @@ export function GiveRationPage() {
         audio_played_flag: false,
         captured_at_device_utc: new Date().toISOString(),
       });
+      if (handover.debug_ack_token) {
+        writeJson(`ps:ack:${handover.handover_id}`, handover.debug_ack_token);
+      }
       navigate(`/ration/${encodeURIComponent(handover.handover_id)}`, {
         state: {
           otp: handover.debug_otp,
@@ -191,19 +227,7 @@ export function GiveRationPage() {
     <Screen nav>
       <Header title={t("ration.title")} backTo="/home" action={<LanguageSelect />} />
       <Main>
-        <ol className="grid grid-cols-3 gap-2 text-center text-sm font-semibold">
-          {["step1", "step2", "step3"].map((key, index) => {
-            const reached = index === 0 || (index === 1 && hasQr !== null) || (index === 2 && canStart);
-            return (
-              <li
-                key={key}
-                className={`rounded-xl border-2 p-2 ${reached ? "border-brand-dark bg-brand-soft" : "border-line bg-card"}`}
-              >
-                {index + 1}. {t(`ration.${key}`)}
-              </li>
-            );
-          })}
-        </ol>
+        <Steps step={1} />
 
         <section className="card flex flex-col gap-4 p-4">
           <Choices
@@ -221,7 +245,7 @@ export function GiveRationPage() {
 
           {hasQr === "yes" && (
             <>
-              <QrInput kind="C" label={t("ration.step1")} value={childQr} onChange={setChildQr} />
+              <QrInput kind="C" label={`1. ${t("ration.step1")}`} value={childQr} onChange={setChildQr} />
               {parsedQr && (
                 <p className="text-sm font-semibold text-ok">
                   {t("ration.child_id")}: {parsedQr.pseudonym_id} ({parsedQr.awc_id})
@@ -301,13 +325,14 @@ export function GiveRationPage() {
           onClick={start}
         >
           {t(submit.busy ? "ui.loading" : "ration.start")}
+          {!submit.busy && <Icon name="right" />}
         </button>
 
-        <SectionTitle right={<MockBadge />}>{t("ration.list")}</SectionTitle>
+        <SectionTitle icon="box">{t("ration.list")}</SectionTitle>
         <LoadView result={result} reload={reload}>
           {({ handovers }) => (
             <>
-              {handovers.items.length === 0 && <p className="card p-4">{t("ration.none")}</p>}
+              {handovers.items.length === 0 && <Empty>{t("ration.none")}</Empty>}
               {handovers.items.map((item) => {
                 const body = (
                   <>
@@ -344,6 +369,7 @@ export function GiveRationPage() {
   );
 }
 
+/** Step 2: confirm via Beneficiary 1-Tap SMS / Mother 4-digit OTP / Hold-to-mark / Offline Canvas (QR-only). */
 export function RationConfirmPage() {
   const { t } = useTranslation(["common", "errors"]);
   const { id = "" } = useParams();
@@ -360,29 +386,78 @@ export function RationConfirmPage() {
   const toast = useToast();
   const otpStep = useSubmit();
   const offlineStep = useSubmit();
+  const token = state?.ack ?? readJson<string | null>(`ps:ack:${id}`, null);
+  const givenKey = scopedKey(principal, `ration-given:${id}`);
+  const [given, setGiven] = useState(() => readJson<string | null>(givenKey, null));
+  const [status, setStatus] = useState<HandoverStatus>(
+    state?.handover?.status ?? "PENDING_BENEFICIARY_ACK",
+  );
+  const [fetchedHandover, setFetchedHandover] = useState<HandoverEvent | null>(
+    state?.handover ?? null,
+  );
   const [otp, setOtp] = useState("");
+  const [otpVerified, setOtpVerified] = useState(false);
+  const [noPhone, setNoPhone] = useState(false);
   const [heard, setHeard] = useState(false);
   const [signature, setSignature] = useState<string | null>(null);
-  const [done, setDone] = useState<"verified" | "waiting" | null>(null);
+  const [offline, setOffline] = useState<"verified" | "waiting" | null>(null);
+  const link = token ? `${window.location.origin}/ack/${encodeURIComponent(token)}` : "";
+  const answered = status !== "PENDING_BENEFICIARY_ACK" || otpVerified;
 
-  const [listResult] = useLoad(state?.handover ? `skip-${id}` : `${principal.user_id}:${id}`, async () => {
-    if (state?.handover) return state.handover;
-    const list = await apiClient.get<HandoverListResponse>("/api/v1/handovers?limit=50");
-    return list.items.find((item) => item.handover_id === id) ?? null;
-  });
+  // Poll status while pending so beneficiary phone ack reflects automatically.
+  useEffect(() => {
+    if (answered) return;
+    let live = true;
+    const check = async () => {
+      try {
+        const list = await apiClient.get<HandoverListResponse>("/api/v1/handovers?limit=50");
+        const item = list.items.find((row) => row.handover_id === id);
+        if (live && item) {
+          setFetchedHandover(item);
+          setStatus(item.status);
+        }
+      } catch {
+        // Retry on next tick; offline indicator handles disconnected mode.
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 4000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [id, answered]);
 
-  const activeHandover = state?.handover ?? (listResult.state === "ok" ? listResult.data : null);
+  const activeHandover = fetchedHandover ?? state?.handover ?? null;
   const qrPresent = activeHandover ? activeHandover.child_qr_present : true;
   const canOfflineCanvas = activeHandover
     ? activeHandover.child_qr_present &&
       activeHandover.allowed_verification_paths.includes("OFFLINE_CANVAS")
     : true;
 
+  const disputed = status === "DISPUTED";
+
+  // Once the family says "not received", the worker's own mark is cancelled and cannot be made again.
+  useEffect(() => {
+    if (!disputed || given === null) return;
+    removeKey(givenKey);
+    setGiven(null);
+  }, [disputed, given, givenKey]);
+
+  const markGiven = () => {
+    if (disputed) return;
+    const at = new Date().toISOString();
+    if (!writeJson(givenKey, at)) return toast(t("storage", { ns: "errors" }));
+    setGiven(at);
+    toast(t("ration.marked"));
+  };
+
   const confirmOtp = () => {
     if (!/^\d{4}$/.test(otp)) return otpStep.setErrorKey("otp");
     void otpStep.run(async () => {
       await apiClient.post(`/api/v1/handovers/${encodeURIComponent(id)}/confirm-otp`, { otp });
-      setDone("verified");
+      setOtpVerified(true);
+      setStatus("VERIFIED_COMPLETED");
     });
   };
 
@@ -411,29 +486,35 @@ export function RationConfirmPage() {
       );
       if (saved === null) return offlineStep.setErrorKey("storage");
       if (saved === "problem") return offlineStep.setErrorKey("rejected");
-      setDone(saved === "waiting" ? "waiting" : "verified");
+      setOffline(saved === "waiting" ? "waiting" : "verified");
     });
   };
 
+  const beneficiaryOk =
+    status === "VERIFIED_COMPLETED" ||
+    status === "VERIFIED_BY_ASHA_COSIGN" ||
+    otpVerified ||
+    offline !== null;
+  const complete = (beneficiaryOk && given !== null) || otpVerified;
+
   return (
     <Screen nav>
-      <Header title={t("ration.step3")} backTo="/ration" action={<LanguageSelect />} />
+      <Header title={t("ration.title")} backTo="/ration" action={<LanguageSelect />} />
       <Main>
+        <Steps step={2} />
         <section className="card flex items-center gap-2 p-4">
           <span className="min-w-0 flex-1 break-words font-bold">{id}</span>
           {!qrPresent && <Tag tone="warn">{t("ration.no_qr_tag")}</Tag>}
-          <Tag tone={done === "verified" ? "ok" : "warn"}>
-            {t(done === "verified" ? "ration.VERIFIED_COMPLETED" : "ration.PENDING_BENEFICIARY_ACK")}
-          </Tag>
-          <MockBadge />
+          <Tag tone={TONE[status]}>{t(`ration.${status}`)}</Tag>
         </section>
-        {done ? (
+
+        {complete ? (
           <>
-            <Notice tone={done === "verified" ? "ok" : "warn"} icon={done === "verified" ? "check" : "cloud"}>
-              {t(done === "verified" ? "ration.done" : "result.saved_phone")}
+            <Notice tone="ok" icon="check">
+              <p className="text-lg font-bold">{t("ration.both_done")}</p>
             </Notice>
             <Link to="/ration" className="btn-primary">
-              {t("ration.list")}
+              {t("ration.next_child")}
             </Link>
           </>
         ) : (
@@ -449,48 +530,117 @@ export function RationConfirmPage() {
                 awcId={activeHandover.awc_id}
               />
             )}
-            <section className="card flex flex-col gap-4 p-4">
-              <h2 className="font-bold">{t("consent.tab_phone")}</h2>
-              <TextField
-                label={t("ration.otp")}
-                inputMode="numeric"
-                maxLength={4}
-                value={otp}
-                onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))}
-              />
-              {state?.otp && (
-                <p className="rounded-xl bg-warn-soft p-3 font-semibold text-warn">
-                  {t("reset.demo_otp", { otp: state.otp })}
-                </p>
-              )}
-              <FieldError id="otp-error">{otpStep.error}</FieldError>
-              <button type="button" className="btn-primary" disabled={otpStep.busy} onClick={confirmOtp}>
-                {t("ui.check")}
-              </button>
-              {state?.ack && (
-                <Link to={`/ack/${encodeURIComponent(state.ack)}`} className="tap font-semibold underline">
-                  {t("demo.mother_link")}
-                </Link>
+
+            <section className="card flex flex-col gap-3 p-4">
+              <h2 className="flex items-center gap-2 font-bold">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft">A</span>
+                {t("ration.family_side")}
+              </h2>
+              {status === "DISPUTED" ? (
+                <Notice tone="danger" icon="warning">
+                  {t("ration.family_said_no")}
+                </Notice>
+              ) : beneficiaryOk ? (
+                <Notice tone="ok" icon="check">
+                  {t(offline === "waiting" ? "result.saved_phone" : "ration.family_yes")}
+                </Notice>
+              ) : (
+                <>
+                  <p>{t(token ? "ration.family_scan" : "ration.family_sms")}</p>
+                  {token && (
+                    <>
+                      <QrImage text={link} alt={t("ration.family_scan")} />
+                      <a href={link} target="_blank" rel="noreferrer" className="btn-outline">
+                        <Icon name="phone" size={20} />
+                        {t("ration.open_family")}
+                      </a>
+                    </>
+                  )}
+                  <p className="flex items-center gap-2 text-sm text-muted" role="status">
+                    <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-warn" />
+                    {t("ration.waiting_family")}
+                  </p>
+                </>
               )}
             </section>
-            {canOfflineCanvas ? (
-              <section className="card flex flex-col gap-4 p-4">
-                <h2 className="font-bold">{t("consent.tab_offline")}</h2>
-                <button type="button" className="btn-outline" onClick={() => void play()}>
-                  <Icon name={heard ? "check" : "speaker"} />
-                  {t("ration.play")}
-                </button>
-                <SignaturePad onChange={setSignature} />
-                <p className="text-sm text-muted">{t("ration.not_got")}</p>
-                <FieldError id="offline-error">{offlineStep.error}</FieldError>
-                <button type="button" className="btn-primary" disabled={offlineStep.busy} onClick={saveOffline}>
-                  {t(offlineStep.busy ? "ui.loading" : "ration.got")}
+
+            {!beneficiaryOk && !disputed && (
+              <section className="card flex flex-col gap-3 p-4">
+                <h2 className="font-bold">{t("consent.tab_phone")}</h2>
+                <TextField
+                  label={t("ration.otp")}
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={otp}
+                  onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))}
+                />
+                {state?.otp && (
+                  <p className="rounded-xl bg-warn-soft p-3 font-semibold text-warn">
+                    {t("reset.demo_otp", { otp: state.otp })}
+                  </p>
+                )}
+                <FieldError id="otp-error">{otpStep.error}</FieldError>
+                <button type="button" className="btn-primary" disabled={otpStep.busy} onClick={confirmOtp}>
+                  {t("ui.check")}
                 </button>
               </section>
-            ) : (
-              <Notice tone="warn" icon="warning">
-                {t("ration.offline_disabled_notice")}
-              </Notice>
+            )}
+
+            <section className="card flex flex-col gap-3 p-4">
+              <h2 className="flex items-center gap-2 font-bold">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft">B</span>
+                {t("ration.worker_side")}
+              </h2>
+              {disputed ? (
+                <Notice tone="danger" icon="lock">
+                  {t("ration.cannot_mark")}
+                </Notice>
+              ) : given ? (
+                <Notice tone="ok" icon="check">
+                  {t("ration.marked")}
+                </Notice>
+              ) : (
+                <HoldButton label={t("ration.given")} icon="box" onDone={markGiven} />
+              )}
+            </section>
+
+            {!beneficiaryOk && !disputed && (
+              canOfflineCanvas ? (
+                <section className="card flex flex-col gap-3 p-4">
+                  <button
+                    type="button"
+                    className="flex min-h-[48px] items-center justify-between font-semibold"
+                    aria-expanded={noPhone}
+                    onClick={() => setNoPhone(!noPhone)}
+                  >
+                    {t("ration.no_phone")}
+                    <Icon name={noPhone ? "close" : "down"} size={20} />
+                  </button>
+                  {noPhone && (
+                    <>
+                      <p className="text-sm text-muted">{t("ration.no_phone_sub")}</p>
+                      <button type="button" className="btn-outline" onClick={() => void play()}>
+                        <Icon name={heard ? "check" : "speaker"} />
+                        {t("ration.play")}
+                      </button>
+                      <SignaturePad onChange={setSignature} />
+                      <FieldError id="offline-error">{offlineStep.error}</FieldError>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={offlineStep.busy}
+                        onClick={saveOffline}
+                      >
+                        {t(offlineStep.busy ? "ui.loading" : "ration.got")}
+                      </button>
+                    </>
+                  )}
+                </section>
+              ) : (
+                <Notice tone="warn" icon="warning">
+                  {t("ration.offline_disabled_notice")}
+                </Notice>
+              )
             )}
           </>
         )}
@@ -516,12 +666,18 @@ export function CosignPage() {
   );
 
   const selectedHandover =
-    result.state === "ok" ? result.data.items.find((item) => item.handover_id === chosen) ?? null : null;
+    result.state === "ok"
+      ? (result.data.items.find((item) => item.handover_id === chosen) ?? null)
+      : null;
 
   const confirm = () => {
     if (!chosen) return submit.setErrorKey("choose_ration");
-    if (hasQr === "yes" && !childQr.trim()) return submit.setErrorKey("scan_child");
-    if (hasQr === "no" && !noQrReason) return submit.setErrorKey("choose_no_qr_reason");
+    if (hasQr === "yes") {
+      if (!childQr.trim()) return submit.setErrorKey("scan_child");
+      if (wrongKind(childQr.trim(), "C")) return submit.setErrorKey("not_child_card");
+    } else if (!noQrReason) {
+      return submit.setErrorKey("choose_no_qr_reason");
+    }
     void submit.run(async () => {
       await apiClient.post("/api/v1/handovers/asha-cosign", {
         handover_id: chosen,
@@ -543,11 +699,11 @@ export function CosignPage() {
     <Screen nav>
       <Header title={t("cosign.title")} backTo="/home" action={<LanguageSelect />} />
       <Main>
-        <SectionTitle right={<MockBadge />}>{t("ration.PENDING_BENEFICIARY_ACK")}</SectionTitle>
+        <SectionTitle icon="box">{t("ration.PENDING_BENEFICIARY_ACK")}</SectionTitle>
         <LoadView result={result} reload={reload}>
           {(data) => {
             const waiting = data.items.filter((item) => item.status === "PENDING_BENEFICIARY_ACK");
-            if (waiting.length === 0) return <p className="card p-4">{t("cosign.none")}</p>;
+            if (waiting.length === 0) return <Empty>{t("cosign.none")}</Empty>;
             return (
               <>
                 {waiting.map((item) => (

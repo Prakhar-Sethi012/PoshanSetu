@@ -13,7 +13,7 @@ import { usePrincipal } from "../../../core/auth/AuthContext";
 import { newEventId } from "../../../core/outbox";
 import { QrInput } from "../../../core/ui/capture";
 import { AskBox, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../../core/ui/forms";
-import { FieldError, MockBadge, SectionTitle } from "../../../core/ui/layout";
+import { FieldError, SectionTitle, Empty } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { GrowthTable, useDateText } from "../../frontline/ChildPages";
@@ -29,9 +29,6 @@ export function InboxPage() {
       <LoadView result={result} reload={reload}>
         {(inbox) => (
           <>
-            <div className="flex justify-end">
-              <MockBadge />
-            </div>
             <div className="grid grid-cols-3 gap-2">
               <Tile value={inbox.express_lane.length} label={t("work.tab_urgent")} tone="danger" />
               <Tile value={inbox.same_day_overflow.length} label={t("inbox.today")} tone="warn" />
@@ -63,7 +60,7 @@ function Group({ title, items }: { title: string; items: PhcInboxItem[] }) {
   return (
     <>
       <SectionTitle>{title}</SectionTitle>
-      {items.length === 0 && <p className="card p-4">{t("work.none")}</p>}
+      {items.length === 0 && <Empty>{t("work.none")}</Empty>}
       {items.map((item) => {
         const due = dueState(item.sla_due_at, now);
         const hidden = item.status === "REDACTED";
@@ -197,7 +194,7 @@ function OfficerCase({
             <Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>
           )
         }
-        right={<MockBadge />}
+       
       />
       {hidden && (
         <Notice tone="grey" icon="lock">
@@ -318,7 +315,6 @@ export function ArrivalPage() {
             <Row label={t("person.date")} value={dateText(done.arrival_verified_at)} />
             <Row label={t("arrival.hours")} value={done.arrival_latency_hours.toFixed(1)} />
           </section>
-          <MockBadge />
           <Link to={`/cases/${encodeURIComponent(done.case_id)}`} className="btn-primary">
             {t("work.open")}
           </Link>
@@ -427,7 +423,7 @@ function DischargeForm({ item, api }: { item: CaseDetail; api: string }) {
   }
   return (
     <>
-      <PersonCard name={names(item).name} right={<MockBadge />} />
+      <PersonCard name={names(item).name} />
       <section className="card flex flex-col gap-4 p-4">
         {field("admission", admission, setAdmission)}
         {field("discharge", discharge, setDischarge)}

@@ -1,7 +1,7 @@
 # PoshanSetu — Complete Frontend API Contract & Integration Audit
 
 > **Generated from Live FastAPI OpenAPI Schema** (`create_app().openapi()` with `ENV=demo`)  
-> **Machine-Readable Spec:** `docs/openapi.json` (`100` paths / `101` operations)  
+> **Machine-Readable Spec:** `docs/openapi.json` (`102` paths / `103` operations)  
 > **Backend Base Version:** `0.1.0` (`PoshanSetu API`)  
 > **Last Synced:** Single Child Unique QR Scan + Yes/No Fallback (`child_qr_present`, `no_qr_reason`, `qr_reissue_recommended`, `allowed_verification_paths`, `409` solo-offline guard, `no_qr_rate_pct` / `no_qr_anomaly_alert`, zero packet QR at handover)
 
@@ -145,7 +145,7 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ---
 
-## 3. Complete Endpoint Reference (All 93 Paths / 94 Operations)
+## 3. Complete Endpoint Reference (All 102 Paths / 103 Operations)
 
 > Unless noted otherwise, `Content-Type` for JSON endpoints is `application/json`. Nullable fields may be omitted when `null` or returned explicitly as `null`.
 
@@ -1894,6 +1894,16 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 - **Query Parameters:** `sample_size` (`1..50`, default `10`), `block_id` (`string | null`, optional)
 - **Response (`200` `RandomAuditSampleResponse`):** Randomized zero-PII sample of children whose latest measurement is `VALID` + `ROUTINE_AWC` (`["NORMAL"]`) with zero quality flags and no open cases, for false-negative clinical audits.
 
+#### `GET /api/v1/analytics/cross-portal-dropoffs`
+- **Allowed Roles:** Any authenticated domain role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
+- **Query Parameters:** `awc_id` (`string | null`, optional)
+- **Response (`200` `CrossPortalConvergenceResponse`):** Reconciles high-risk RCH/U-WIN maternal (`hb_g_dl < 9.0` / `RCH_ANC_SEVERE_ANAEMIA` / `RCH_ANC_HIGH_RISK`) and newborn (`birth_weight_kg < 2.5` / `gestational_weeks < 37` / `RCH_DELIVERY_LBW` / `RCH_DELIVERY_PRETERM`) events against AWC visit logs to surface `>14`-day silent drop-offs ranked by `convergence_urgency_score` (`0.0–100.0`, combining >14d clinical acuity + read-only LightGBM `referral_dropout_prob` + `pred_contrib=True` TreeSHAP `shap_reasons`, `advisory_only: true`).
+
+#### `POST /api/v1/analytics/cross-portal-dropoffs/reconcile`
+- **Allowed Roles:** Any authenticated domain role (`AWW`, `ASHA`, `SUPERVISOR`, `CDPO`, `PHC_MO`, `DPO`)
+- **Request Body (`CrossPortalReconcileRequest`):** `{ "rch_events": RchSharedEvent[], "awc_visits": AwcVisitRecord[], "reference_date": "YYYY-MM-DD" | null }`
+- **Response (`200` `CrossPortalConvergenceResponse`):** Deterministic reconciliation + read-only LightGBM/TreeSHAP urgency ranking over the submitted RCH and AWC records.
+
 ---
 
 ### 3.23 Demo Harness & Mock SMS Viewer (`/api/v1/demo` — `ENV=demo` Only)
@@ -2104,7 +2114,7 @@ Every module exposes a standardized `{"status": "ok", "module": "<name>"}` readi
 
 ## 5. Frontend Contract Drift Audit — Zero Unresolved Drift (`frontend/src/api/` vs Live Backend)
 
-> **Status:** **ZERO UNRESOLVED DRIFT** (`npm run typecheck` and `npm run build` both exit `0`; automated 101-route `test_security_role_matrix.py` passes against live PostgreSQL). Every discrepancy between [`frontend/src/api/client.ts`](../frontend/src/api/client.ts), [`frontend/src/api/types.ts`](../frontend/src/api/types.ts), [`frontend/src/api/mocks/index.ts`](../frontend/src/api/mocks/index.ts), and the live OpenAPI schema (`docs/openapi.json`) has been resolved:
+> **Status:** **ZERO UNRESOLVED DRIFT** (`npm run typecheck` and `npm run build` both exit `0`; automated 103-route `test_security_role_matrix.py` passes against live PostgreSQL). Every discrepancy between [`frontend/src/api/client.ts`](../frontend/src/api/client.ts), [`frontend/src/api/types.ts`](../frontend/src/api/types.ts), [`frontend/src/api/mocks/index.ts`](../frontend/src/api/mocks/index.ts), and the live OpenAPI schema (`docs/openapi.json`) has been resolved:
 
 ### 5.1 Transport, Auth Lifecycle & HTTP Client Fixes (`frontend/src/api/client.ts`)
 - **Full Auth Lifecycle (`login`, `refresh`, `logout`):** Exposes `apiClient.login(phoneOrLogin, mpin)`, `apiClient.refresh()`, `apiClient.logout()`, `getPrincipal()`, and `clearSession()` with `credentials: "include"` so rotating `poshan_refresh_token` `HttpOnly` cookies persist cleanly.

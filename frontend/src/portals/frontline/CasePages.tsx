@@ -15,9 +15,10 @@ import { newEventId } from "../../core/outbox";
 import { downloadQrPdf, QrImage } from "../../core/ui/capture";
 import { AskBox, Checks, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
-import { FieldError, Header, LanguageSelect, Main, MockBadge, Screen } from "../../core/ui/layout";
+import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
+import { PhotoProof, type Photo } from "../../core/ui/proof";
 import { toDateKey } from "./aww/dates";
 import { GrowthTable, useDateText } from "./ChildPages";
 import { useSigns } from "./MeasurePages";
@@ -30,7 +31,7 @@ function useCase() {
 }
 
 /** Roles without names (CDPO) get the ID; only fields every role has are used directly. */
-function whoIs(item: CaseDetail) {
+export function whoIs(item: CaseDetail) {
   return {
     name: "child_name" in item ? personName(item) : item.pseudonym_id,
     mother: "mother_name" in item ? item.mother_name : null,
@@ -86,7 +87,7 @@ export function CasePage() {
                   name={who.name}
                   sub={who.mother ? t("person.mother", { name: who.mother }) : undefined}
                   tag={<Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>}
-                  right={<MockBadge />}
+                 
                 />
                 <section className="card px-4 py-1">
                   <Row label={t("case.status")} value={t(`status.${item.status}`)} />
@@ -160,9 +161,6 @@ export function CasePage() {
                   <Icon name="scale" size={20} />
                   {t("measure.title")}
                 </Link>
-                <Link to="/appetite" className="btn-outline">
-                  {t("appetite.title")}
-                </Link>
                 <Link to={child} className="btn-outline">
                   {t("person.open")}
                 </Link>
@@ -198,7 +196,6 @@ export function ReferralPage() {
           {(qr) => (
             <>
               <section className="card flex flex-col items-center gap-3 p-5 text-center">
-                <MockBadge />
                 <QrImage text={qr.qr_payload} alt={t("referral.title")} />
                 <p>
                   <span className="block text-sm text-muted">{t("referral.code")}</span>
@@ -301,7 +298,7 @@ export function CloseCasePage() {
         <LoadView result={result} reload={reload}>
           {({ item, valid }) => (
             <>
-              <PersonCard name={whoIs(item).name} right={<MockBadge />} />
+              <PersonCard name={whoIs(item).name} />
               <fieldset className="card flex flex-col gap-2 p-4">
                 <legend className="sr-only">{t("close.why")}</legend>
                 <p className="font-bold">{t("close.why")}</p>
@@ -415,9 +412,12 @@ export function VisitPage() {
   const [danger, setDanger] = useState<string[]>([]);
   const [bad, setBad] = useState(false);
   const [done, setDone] = useState<PostDischargeFollowupResponse | null>(null);
+  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [needPhoto, setNeedPhoto] = useState(false);
   const [result, reload] = useLoad(path, () => apiClient.get<CaseDetail>(api));
 
   const save = () => {
+    if (!photo) return setNeedPhoto(true);
     const weightKg = readNumber(weight, 0.3, 50);
     setBad(weightKg === null || Number.isNaN(weightKg));
     if (weightKg === null || Number.isNaN(weightKg)) return;
@@ -445,7 +445,7 @@ export function VisitPage() {
                 <PersonCard
                   name={who.name}
                   sub={who.mother ? t("person.mother", { name: who.mother }) : undefined}
-                  right={<MockBadge />}
+                 
                 />
                 {done ? (
                   <>
@@ -461,6 +461,18 @@ export function VisitPage() {
                   </>
                 ) : (
                   <>
+                    <section className="card flex flex-col gap-3 p-4">
+                      <h2 className="font-bold">{t("visit.photo_title")}</h2>
+                      <PhotoProof
+                        label={t("visit.photo_button")}
+                        value={photo}
+                        onChange={(next) => {
+                          setPhoto(next);
+                          setNeedPhoto(false);
+                        }}
+                        error={needPhoto ? t("visit.photo_needed") : null}
+                      />
+                    </section>
                     <section className="card p-4">
                       <Choices
                         label={t("case.which")}
@@ -489,17 +501,9 @@ export function VisitPage() {
                     <button type="button" className="btn-primary" disabled={submit.busy} onClick={save}>
                       {t(submit.busy ? "ui.loading" : "case.save_visit")}
                     </button>
-                    <div className="grid grid-cols-2 gap-2">
-                      <Link to="/appetite" className="btn-outline">
-                        {t("appetite.title")}
-                      </Link>
-                      <Link
-                        to={`/child/${encodeURIComponent(item.pseudonym_id)}/consent`}
-                        className="btn-outline"
-                      >
-                        {t("consent.title")}
-                      </Link>
-                    </div>
+                    <Link to={`/child/${encodeURIComponent(item.pseudonym_id)}/consent`} className="btn-outline">
+                      {t("consent.title")}
+                    </Link>
                   </>
                 )}
               </>

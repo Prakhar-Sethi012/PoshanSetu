@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useAuth, usePrincipal } from "../../core/auth/AuthContext";
+import { HELP_STEPS, helpTopic } from "../../core/help";
 import { flushOutbox, readOutbox, type OutboxState } from "../../core/outbox";
 import { useSettings } from "../../core/settings/SettingsContext";
 import { speak } from "../../core/ui/capture";
 import { Notice, Tag, type Tone } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
-import { Header, Helpline, LanguageSelect, Main, MockBadge, Screen, useOnline } from "../../core/ui/layout";
+import { Header, LanguageSelect, Main, Screen, SectionTitle, useOnline, Empty } from "../../core/ui/layout";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
 
@@ -40,10 +42,7 @@ export function OutboxPage() {
             {t("outbox.offline")}
           </Notice>
         )}
-        <div className="flex justify-end">
-          <MockBadge />
-        </div>
-        {items.length === 0 && <p className="card p-4">{t("outbox.none")}</p>}
+        {items.length === 0 && <Empty>{t("outbox.none")}</Empty>}
         {items.map((item) => (
           <div key={item.client_event_id} className="card flex min-h-[68px] items-center gap-3 px-4">
             <span className="min-w-0 flex-1">
@@ -67,75 +66,70 @@ export function OutboxPage() {
   );
 }
 
-const STEPS = ["help.step1", "help.step2", "help.step3"];
-const VIDEOS = ["help.video_add", "help.video_ekyc", "help.video_measure"];
-
 export function HelpPage() {
   const { t } = useTranslation("common");
   const { principal } = useAuth();
   const { language } = useSettings();
   const toast = useToast();
-  const [tab, setTab] = useState<"video" | "read">("read");
+  const [params] = useSearchParams();
+  const wanted = params.get("topic") ?? "";
+  const topic = wanted in HELP_STEPS ? wanted : helpTopic("/home", principal?.role ?? undefined);
+  const from = params.get("from");
+  const back = from && from.startsWith("/") && !from.startsWith("//") ? from : principal ? "/home" : "/";
+  const steps = Array.from({ length: HELP_STEPS[topic] }, (_, index) => t(`helptopic.${topic}.s${index + 1}`));
+  const others = (principal ? MORE_TOPICS[principal.role] ?? ["general"] : ["start", "login", "reset", "family"]).filter(
+    (item) => item !== topic,
+  );
 
   const listen = async () => {
-    const text = STEPS.map((key) => t(key)).join(". ");
+    const text = [t(`helptopic.${topic}.title`), ...steps].join(". ");
     if (!(await speak(text, isTranslated(language) ? language : "en"))) toast(t("ration.no_voice"));
   };
 
   return (
     <Screen nav={principal !== null}>
-      <Header title={t("help.title")} backTo={principal ? "/home" : "/"} action={<LanguageSelect />} />
+      <Header title={t("help.title")} backTo={back} action={<LanguageSelect />} />
       <Main>
-        <div className="grid grid-cols-2 gap-2" role="tablist">
-          {(["read", "video"] as const).map((item) => (
-            <button
+        <section className="card flex flex-col gap-4 p-4">
+          <h2 className="flex items-center gap-2 text-xl font-bold">
+            <Icon name="help" />
+            {t(`helptopic.${topic}.title`)}
+          </h2>
+          <ol className="flex flex-col gap-3">
+            {steps.map((text, index) => (
+              <li key={text} className="flex items-start gap-3 text-lg">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-soft font-bold">
+                  {index + 1}
+                </span>
+                <span className="pt-1">{text}</span>
+              </li>
+            ))}
+          </ol>
+          <button type="button" className="btn-outline" onClick={() => void listen()}>
+            <Icon name="speaker" />
+            {t("ack.listen")}
+          </button>
+        </section>
+        <SectionTitle icon="help">{t("help.other")}</SectionTitle>
+        <div className="card divide-y divide-line">
+          {others.map((item) => (
+            <Link
               key={item}
-              type="button"
-              role="tab"
-              aria-selected={tab === item}
-              className={`min-h-[52px] rounded-xl border-2 font-semibold ${
-                tab === item ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
-              }`}
-              onClick={() => setTab(item)}
+              to={`/help?topic=${item}${from ? `&from=${encodeURIComponent(from)}` : ""}`}
+              replace
+              className="flex min-h-[56px] items-center gap-3 px-4 font-semibold"
             >
-              {t(`help.${item}`)}
-            </button>
+              <span className="flex-1">{t(`helptopic.${item}.title`)}</span>
+              <Icon name="right" size={20} />
+            </Link>
           ))}
         </div>
-        {tab === "video" ? (
-          VIDEOS.map((key) => (
-            <button
-              key={key}
-              type="button"
-              className="card flex min-h-[88px] items-center gap-4 p-3 text-left text-lg font-bold"
-              onClick={() => toast(t("ui.coming_soon"))}
-            >
-              <span className="flex h-16 w-24 items-center justify-center rounded-xl bg-brand-dark text-white">
-                <Icon name="play" size={32} />
-              </span>
-              {t(key)}
-            </button>
-          ))
-        ) : (
-          <section className="card flex flex-col gap-4 p-4">
-            <ol className="flex flex-col gap-3">
-              {STEPS.map((key, index) => (
-                <li key={key} className="flex items-center gap-3 text-lg">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-soft font-bold">
-                    {index + 1}
-                  </span>
-                  {t(key)}
-                </li>
-              ))}
-            </ol>
-            <button type="button" className="btn-outline" onClick={() => void listen()}>
-              <Icon name="speaker" />
-              {t("ack.listen")}
-            </button>
-          </section>
-        )}
-        <Helpline />
       </Main>
     </Screen>
   );
 }
+
+const MORE_TOPICS: Record<string, string[]> = {
+  AWW: ["home", "beneficiaries", "add", "daily", "ration", "growth", "visits", "profile"],
+  ASHA: ["cases", "pregnant", "ration", "visits", "profile"],
+};

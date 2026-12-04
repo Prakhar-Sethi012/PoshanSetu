@@ -3,10 +3,8 @@ import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 import { Icon } from "../../core/ui/Icon";
 import {
-  DemoBadge,
   FieldError,
   Header,
-  Helpline,
   LanguageSelect,
   Main,
   Screen,
@@ -113,9 +111,6 @@ export default function ResetPasswordPage() {
         </ol>
       </Header>
       <Main>
-        <div className="flex justify-end">
-          <DemoBadge />
-        </div>
         {step > 0 && (
           <div className="card flex min-h-[56px] items-center gap-3 px-4">
             <span className="text-ok">
@@ -180,7 +175,6 @@ export default function ResetPasswordPage() {
         </form>
         <div className="card bg-warn-soft p-4 text-center text-warn">
           {t("reset.no_otp")}
-          <Helpline />
         </div>
       </Main>
     </Screen>

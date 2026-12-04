@@ -7,8 +7,9 @@ import { errorKey } from "../../../core/errors";
 import { Choices, Notice, TextField } from "../../../core/ui/forms";
 import { Icon } from "../../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
-import { isPhone, normalizeLoginId } from "../../entry/loginRules";
+import { normalizeLoginId } from "../../entry/loginRules";
 import { childCategory, toDateKey } from "./dates";
+import { abhaProblem, nameProblem, phoneProblem } from "./women";
 
 interface MintResult {
   pseudonym_id: string;
@@ -52,13 +53,15 @@ export default function AddBeneficiaryPage() {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
-    if (!child.trim()) return fail("child", "name");
-    if (!mother.trim()) return fail("mother", "name");
+    const childIssue = nameProblem(child);
+    if (childIssue) return fail("child", childIssue);
+    const motherIssue = nameProblem(mother);
+    if (motherIssue) return fail("mother", motherIssue);
     if (!category) return fail("dob", "dob");
     if (!sex) return fail("sex", "sex");
-    if (phone.trim() && !isPhone(phone)) return fail("phone", "phone");
+    if (phoneProblem(phone)) return fail("phone", "phone");
     const abhaDigits = abha.replace(/[\s-]/g, "");
-    if (abhaDigits && !/^\d{14}$/.test(abhaDigits)) return fail("abha", "abha");
+    if (abhaProblem(abha)) return fail("abha", "abha");
     const { awc_id, village_lgd_code, sector_id, block_id, district_id } = principal;
     if (!awc_id || !village_lgd_code || !sector_id || !block_id || !district_id) {
       return fail("form", "scope");
@@ -75,8 +78,8 @@ export default function AddBeneficiaryPage() {
           district_id,
           sex,
           dob,
-          child_name: child.trim(),
-          mother_name: mother.trim(),
+          child_name: child.trim().replace(/\s+/g, " "),
+          mother_name: mother.trim().replace(/\s+/g, " "),
           guardian_phone: phone.trim() ? `+91${normalizeLoginId(phone)}` : null,
           abha_raw: abhaDigits || null,
           migration_status: lives,
@@ -115,11 +118,6 @@ export default function AddBeneficiaryPage() {
             <p className="text-lg font-bold">
               {t(result.created_new ? "add.saved" : "add.exists", { id: result.pseudonym_id })}
             </p>
-            {apiClient.getMode() === "mock" && (
-              <p className="rounded-xl bg-warn-soft p-3 font-semibold text-warn">
-                {t("add.saved_demo")}
-              </p>
-            )}
           </div>
           <button
             type="button"
@@ -164,7 +162,7 @@ export default function AddBeneficiaryPage() {
         <form onSubmit={(event) => void submit(event)} noValidate className="card flex flex-col gap-4 p-5">
           <div>
             <label htmlFor="child" className="mb-2 block font-semibold">
-              {t("add.child_name")}
+              {t("add.child_name")} *
             </label>
             <input
               id="child"
@@ -178,7 +176,7 @@ export default function AddBeneficiaryPage() {
           </div>
           <div>
             <label htmlFor="mother" className="mb-2 block font-semibold">
-              {t("add.mother_name")}
+              {t("add.mother_name")} *
             </label>
             <input
               id="mother"
@@ -192,7 +190,7 @@ export default function AddBeneficiaryPage() {
           </div>
           <div>
             <label htmlFor="dob" className="mb-2 block font-semibold">
-              {t("add.dob")}
+              {t("add.dob")} *
             </label>
             <input
               id="dob"
@@ -228,17 +226,21 @@ export default function AddBeneficiaryPage() {
               className="field"
               inputMode="tel"
               autoComplete="off"
+              maxLength={14}
               value={phone}
-              onChange={(event) => setPhone(event.target.value)}
+              onChange={(event) => setPhone(event.target.value.replace(/[^\d+ -]/g, ""))}
             />
+            <p className="mt-1 text-sm text-muted">{t("add.phone_hint")}</p>
             <FieldError id="phone-error">{message("phone")}</FieldError>
           </div>
           <TextField
             label={t("add.abha")}
             inputMode="numeric"
+            maxLength={17}
             value={abha}
+            hint={t("add.abha_hint")}
             error={message("abha")}
-            onChange={(event) => setAbha(event.target.value)}
+            onChange={(event) => setAbha(event.target.value.replace(/[^\d -]/g, ""))}
           />
           <Choices
             label={t("add.lives")}

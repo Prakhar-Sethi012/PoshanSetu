@@ -199,7 +199,7 @@ async def test_complete_94_route_role_matrix_and_anon_401(
     openapi_paths = set(demo_app.openapi()["paths"].keys())
     walked_paths = {p for p, _, _ in walked}
     assert walked_paths == openapi_paths
-    assert len(walked) == 101
+    assert len(walked) == 103
 
     # Check central policy table includes every role set used across routers
     all_policy_sets = {frozenset(v or Role) for v in ROUTE_ROLE_POLICY.values()}
@@ -275,7 +275,7 @@ async def test_complete_94_route_role_matrix_and_anon_401(
                                 f"Forbidden role {role.value} allowed/wrong ({res.status_code}) on {method} {path_tmpl}"
                             )
 
-            assert checked_protected == 91
+            assert checked_protected == 93
     finally:
         await _cleanup(user_ids=user_ids)
 

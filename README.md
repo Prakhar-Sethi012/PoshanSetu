@@ -1,7 +1,7 @@
 # PoshanSetu
 <br>
 <p align="center">
-	Vey Happy To See You Guys Work !!
+	Very Happy To See You Guys Work !!
 </p>
 
 <p align="center">

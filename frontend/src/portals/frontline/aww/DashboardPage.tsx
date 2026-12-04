@@ -2,6 +2,11 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
+import lactatingArt from "../../../assets/art/cat-lactating.jpg";
+import preschoolArt from "../../../assets/art/cat-preschool.jpg";
+import toddlerArt from "../../../assets/art/cat-toddler.jpg";
+import beneficiaryArt from "../../../assets/art/role-beneficiary.jpg";
+import workerArt from "../../../assets/art/role-worker.jpg";
 import type {
   CaseListResponse,
   HandoverKpiResponse,
@@ -13,19 +18,19 @@ import { useSettings } from "../../../core/settings/SettingsContext";
 import { readJson, scopedKey, writeJson } from "../../../core/storage";
 import { Icon, type IconName } from "../../../core/ui/Icon";
 import {
-  DemoBadge,
   Header,
   LanguageSelect,
   Main,
-  MockBadge,
   OnlinePill,
   Screen,
   SectionTitle,
 } from "../../../core/ui/layout";
+import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
 import { intlLocale } from "../../../i18n/languages";
-import { CATEGORIES, DEMO_TOTAL } from "./categories";
+import { CATEGORIES } from "./categories";
 import { CategoryCard } from "./CategoryCard";
+import { useCategoryCounts } from "./counts";
 import {
   DEMO_CHILDREN,
   EMPTY_DAY,
@@ -39,17 +44,37 @@ import { fromDateKey, toDateKey } from "./dates";
 
 type Load = { state: "loading" } | { state: "error"; key: string } | { state: "ok"; work: WorkSummary };
 
+interface CentreDay {
+  value: boolean;
+  photo: Photo | null;
+}
+
+/** The five main jobs of the worker, always on top of the home page. */
+const MAIN: Array<{ to: string; icon: IconName; key: string; art: string }> = [
+  { to: "/beneficiaries", icon: "people", key: "nav.beneficiaries", art: beneficiaryArt },
+  { to: "/daily-track", icon: "list", key: "nav.daily", art: preschoolArt },
+  { to: "/ration", icon: "box", key: "dash.ration_short", art: lactatingArt },
+  { to: "/visits", icon: "home", key: "dash.visits_short", art: workerArt },
+  { to: "/growth", icon: "scale", key: "dash.growth_short", art: toddlerArt },
+];
+
 const KIND_ICON: Record<string, IconName> = { attendance: "check", snack: "cookie", meal: "bowl" };
 const IDS = DEMO_CHILDREN.map((child) => child.id);
 
 export default function DashboardPage() {
   const { t } = useTranslation(["common", "errors"]);
+  const { counts, total } = useCategoryCounts();
   const { language } = useSettings();
   const principal = usePrincipal();
   const toast = useToast();
   const today = toDateKey(new Date());
   const openKey = scopedKey(principal, `open:${today}`);
-  const [opened, setOpened] = useState<boolean | null>(() => readJson<boolean | null>(openKey, null));
+  const [opened, setOpened] = useState<CentreDay | null>(() => {
+    const saved = readJson<CentreDay | boolean | null>(openKey, null);
+    return typeof saved === "boolean" ? { value: saved, photo: null } : saved;
+  });
+  const [photo, setPhoto] = useState<Photo | null>(opened?.photo ?? null);
+  const [needPhoto, setNeedPhoto] = useState(false);
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const day = readJson<DayRecord>(scopedKey(principal, dayKey(today)), EMPTY_DAY);
 
@@ -72,90 +97,108 @@ export default function DashboardPage() {
   }, [fetchWork]);
 
   const chooseOpen = (value: boolean) => {
-    if (!writeJson(openKey, value)) return toast(t("storage", { ns: "errors" }));
-    setOpened(value);
+    if (!photo) return setNeedPhoto(true);
+    const day: CentreDay = { value, photo };
+    if (!writeJson(openKey, day)) return toast(t("storage", { ns: "errors" }));
+    setOpened(day);
     toast(t("dash.saved_phone"));
   };
-
-  const soon = () => toast(t("ui.coming_soon"));
   const number = new Intl.NumberFormat(intlLocale(language));
   const dateText = new Intl.DateTimeFormat(intlLocale(language), {
     day: "numeric",
     month: "short",
   }).format(fromDateKey(today));
 
-  const openButton = (value: boolean, label: string, icon: IconName) => (
-    <button
-      type="button"
-      aria-pressed={opened === value}
-      className={`flex min-h-[52px] items-center justify-center gap-2 rounded-xl border-2 px-2 font-semibold ${
-        opened === value ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
-      }`}
-      onClick={() => chooseOpen(value)}
-    >
-      <Icon name={icon} size={20} />
-      {label}
-    </button>
-  );
-
   return (
     <Screen nav>
       <Header
         title={t("app_name")}
         subtitle={principal.awc_id ? t("dash.centre", { id: principal.awc_id }) : undefined}
+        beside={<OnlinePill />}
         action={<LanguageSelect />}
-      >
-        <div className="mt-2">
-          <OnlinePill />
-        </div>
-      </Header>
+      />
       <Main>
         {load.state === "ok" && load.work.urgent > 0 && (
-          <Link
-            to="/worklist?tab=urgent"
-            className="flex items-center gap-2 rounded-2xl bg-warn-soft p-4 font-semibold text-warn"
-          >
+          <div className="flex items-center gap-3 rounded-2xl border border-warn bg-warn-soft p-3 text-warn">
             <Icon name="warning" />
-            <span className="flex-1">{t("dash.urgent", { count: load.work.urgent })}</span>
-            <MockBadge />
-          </Link>
+            <span className="flex-1 font-bold">{t("dash.urgent", { count: load.work.urgent })}</span>
+            <Link
+              to="/worklist?tab=urgent"
+              className="flex min-h-[44px] items-center gap-1 rounded-xl bg-warn px-3 font-bold text-white"
+            >
+              {t("dash.view_cases")}
+              <Icon name="right" size={18} />
+            </Link>
+          </div>
         )}
 
-        <section className="card flex flex-col gap-3 p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 font-bold">
-              <Icon name="calendar" size={20} />
-              {t("dash.status_title")} · {dateText}
-            </h2>
-            <button
-              type="button"
-              className="flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-line px-3 font-semibold"
-              onClick={soon}
+        <nav aria-label={t("dash.main")} className="grid grid-cols-6 gap-3">
+          {MAIN.map((item, index) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              className={`card relative flex min-h-[132px] flex-col items-center justify-center gap-2 p-2 text-center font-bold leading-tight transition-transform active:scale-95 ${
+                index < 3 ? "col-span-2" : "col-span-3"
+              }`}
             >
-              <Icon name="camera" size={20} />
-              {t("dash.photo")}
-            </button>
-          </div>
-          <p className="text-lg font-bold">{t("dash.opened")}</p>
+              <img src={item.art} alt="" className="h-16 w-16 rounded-full bg-white object-cover" />
+              <span className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-brand text-white">
+                <Icon name={item.icon} size={18} />
+              </span>
+              <span className="break-words">{t(item.key)}</span>
+            </Link>
+          ))}
+        </nav>
+
+        <section className="card flex flex-col gap-3 p-4">
+          <h2 className="flex items-center gap-2 font-bold">
+            <Icon name="calendar" size={20} />
+            {t("dash.status_title")} · {dateText}
+          </h2>
+          <p className="font-semibold">1. {t("dash.photo_first")}</p>
+          <PhotoProof
+            label={t("dash.photo")}
+            value={photo}
+            onChange={(next) => {
+              setPhoto(next);
+              setNeedPhoto(false);
+            }}
+            error={needPhoto ? t("dash.photo_needed") : null}
+          />
+          <p className={`font-semibold ${photo ? "" : "text-muted"}`}>2. {t("dash.opened")}</p>
           <div className="grid grid-cols-2 gap-3">
-            {openButton(true, t("dash.yes_open"), "check")}
-            {openButton(false, t("dash.no_closed"), "close")}
+            <HoldButton
+              label={t("dash.yes_open")}
+              icon="check"
+              chosen={opened?.value === true}
+              disabled={!photo}
+              onDone={() => chooseOpen(true)}
+            />
+            <HoldButton
+              label={t("dash.no_closed")}
+              icon="close"
+              tone="danger"
+              chosen={opened?.value === false}
+              disabled={!photo}
+              onDone={() => chooseOpen(false)}
+            />
           </div>
+          {!photo && <p className="text-sm text-muted">{t("dash.locked_photo")}</p>}
           {opened !== null && <p className="text-sm text-muted">{t("dash.saved_phone")}</p>}
         </section>
 
-        <SectionTitle right={<DemoBadge />}>
-          {t("dash.registry")} · {t("dash.total", { count: DEMO_TOTAL })}
+        <SectionTitle icon="people">
+          {t("dash.registry")} · {(total === null ? t("ui.loading") : t("dash.total", { count: total }))}
         </SectionTitle>
         <div className="grid grid-cols-2 gap-3">
           {CATEGORIES.map((item) => (
             <Link key={item.id} to={`/beneficiaries/list/${item.id}`} className="block">
-              <CategoryCard category={item} />
+              <CategoryCard category={item} count={counts[item.id]} />
             </Link>
           ))}
         </div>
 
-        <SectionTitle right={<DemoBadge />}>{t("dash.tracking")}</SectionTitle>
+        <SectionTitle icon="list">{t("dash.tracking")}</SectionTitle>
         <div className="grid grid-cols-3 gap-3">
           {TRACK_KINDS.map((kind) => {
             const sum = summarize(day, kind, IDS);
@@ -184,7 +227,7 @@ export default function DashboardPage() {
           })}
         </div>
 
-        <SectionTitle right={<MockBadge />}>{t("dash.field")}</SectionTitle>
+        <SectionTitle icon="home">{t("dash.field")}</SectionTitle>
         {load.state === "loading" && <p role="status">{t("ui.loading")}</p>}
         {load.state === "error" && (
           <div role="alert" className="card flex flex-col gap-3 p-4">
@@ -201,14 +244,14 @@ export default function DashboardPage() {
               title={t("dash.visits")}
               subtitle={t("dash.visits_sub", { count: load.work.followUps })}
               badge={load.work.followUps > 0 && t("dash.due_badge", { count: load.work.followUps })}
-              to="/worklist?tab=discharged"
+              to="/visits"
             />
             <WorkRow
               icon="scale"
               title={t("dash.growth")}
               subtitle={t("dash.growth_sub", { count: load.work.measured })}
               badge={load.work.sam > 0 && t("dash.sam_badge", { count: load.work.sam })}
-              to="/worklist"
+              to="/growth"
             />
             <WorkRow
               icon="box"

@@ -1,7 +1,8 @@
 import { useState, type ReactNode, type SyntheticEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { LANGUAGES } from "../../i18n/languages";
+import { LANGUAGES, shortName } from "../../i18n/languages";
+import { STITCH_WORDS } from "../../i18n/stitchWords";
 import { useSettings } from "../settings/SettingsContext";
 import { useToast } from "./Toast";
 
@@ -16,6 +17,21 @@ export function useStitch() {
     soon: () => toast(t("ui.coming_soon")),
     notSaved: () => toast(t("add.not_saved")),
   };
+}
+
+/** Words on the copied pages, in Hindi or Marathi when chosen. */
+export function useWords() {
+  const { language } = useSettings();
+  return (text: string) => {
+    const row = STITCH_WORDS[text];
+    if (!row) return text;
+    return language === "hi" ? row[0] : language === "mr" ? row[1] : text;
+  };
+}
+
+/** The chosen language's short code (EN, HI, MR…) for the designed pills. */
+export function LangCode() {
+  return <>{shortName(useSettings().language)}</>;
 }
 
 /** Keeps the designed pill and puts the real language list on top of it. */
@@ -33,7 +49,7 @@ export function LanguagePill({ className, children }: { className: string; child
         onChange={(event) => {
           const chosen = LANGUAGES.find((item) => item.code === event.target.value);
           update({ language: event.target.value });
-          if (chosen && chosen.code !== "en") {
+          if (chosen && !["en", "hi", "mr"].includes(chosen.code)) {
             toast(t("ui.lang_fallback", { language: chosen.native, lng: "en" }));
           }
         }}

@@ -7,7 +7,7 @@ import { useSettings } from "../../core/settings/SettingsContext";
 import { speak } from "../../core/ui/capture";
 import { Notice, Row } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
-import { FieldError, Header, Helpline, LanguageSelect, Main, MockBadge, Screen } from "../../core/ui/layout";
+import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
@@ -61,7 +61,6 @@ export default function AckPage() {
                   icon={choice === "CONFIRMED" ? "check" : "warning"}
                 >
                   <p className="text-xl">{t(choice === "CONFIRMED" ? "ack.thanks" : "ack.problem")}</p>
-                  <MockBadge />
                 </Notice>
               );
             }
@@ -78,7 +77,6 @@ export default function AckPage() {
                 <section className="card p-4">
                   <div className="flex items-center justify-between text-brand-dark">
                     <Icon name="box" size={48} />
-                    <MockBadge />
                   </div>
                   <Row label={t("ack.item")} value={view.item_type.replace(/_/g, " ")} />
                   <Row label={t("ack.centre")} value={view.awc_id} />
@@ -111,7 +109,6 @@ export default function AckPage() {
             );
           }}
         </LoadView>
-        <Helpline />
       </Main>
     </Screen>
   );

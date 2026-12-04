@@ -1202,3 +1202,53 @@ export interface MockSmsOutboxResponse {
   status: string;
   messages: MockSmsOutboxMessage[];
 }
+
+export type RchEventType =
+  | "RCH_ANC_SEVERE_ANAEMIA"
+  | "RCH_ANC_HIGH_RISK"
+  | "RCH_DELIVERY_LBW"
+  | "RCH_DELIVERY_PRETERM";
+
+export interface RchSharedEvent {
+  pseudonym_id: string;
+  awc_id: string;
+  event_type: RchEventType;
+  event_date: string;
+  hb_g_dl?: number | null;
+  birth_weight_kg?: number | null;
+  gestational_weeks?: number | null;
+  prior_missed_followups?: number;
+  is_migrant_flag?: number;
+  distance_to_phc_km?: number;
+}
+
+export interface AwcVisitRecord {
+  pseudonym_id: string;
+  awc_id: string;
+  visit_date: string;
+  visit_type: string;
+}
+
+export interface CrossPortalDropoffAlert {
+  pseudonym_id: string;
+  awc_id: string;
+  gap_type: "UNLINKED_HIGH_RISK_PREGNANCY" | "UNLINKED_LBW_PRETERM_NEWBORN";
+  rch_event_type: string;
+  rch_event_date: string;
+  days_since_rch_event: number;
+  days_overdue_beyond_14d: number;
+  convergence_urgency_score: number;
+  referral_dropout_prob: number;
+  shap_reasons: string[];
+  assigned_frontline_workflow: string;
+  sla_window: string;
+  advisory_only: true;
+}
+
+export interface CrossPortalConvergenceResponse {
+  reference_date: string;
+  total_rch_high_risk_events: number;
+  silent_dropoff_count: number;
+  sla_14d_breach_rate_pct: number;
+  alerts: CrossPortalDropoffAlert[];
+}

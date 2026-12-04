@@ -13,14 +13,12 @@ export type CategoryId =
   | "preschool"
   | "adolescent";
 
-/** Demo counts: the backend has no endpoint that lists or counts beneficiaries. */
-export const CATEGORIES: Array<{ id: CategoryId; demoCount: number; art: string }> = [
-  { id: "pregnant", demoCount: 14, art: pregnantArt },
-  { id: "lactating", demoCount: 11, art: lactatingArt },
-  { id: "infant", demoCount: 9, art: infantArt },
-  { id: "toddler", demoCount: 32, art: toddlerArt },
-  { id: "preschool", demoCount: 28, art: preschoolArt },
-  { id: "adolescent", demoCount: 19, art: adolescentArt },
+/** The groups; each card's number comes from its own list (see counts.ts). */
+export const CATEGORIES: Array<{ id: CategoryId; art: string }> = [
+  { id: "pregnant", art: pregnantArt },
+  { id: "lactating", art: lactatingArt },
+  { id: "infant", art: infantArt },
+  { id: "toddler", art: toddlerArt },
+  { id: "preschool", art: preschoolArt },
+  { id: "adolescent", art: adolescentArt },
 ];
-
-export const DEMO_TOTAL = CATEGORIES.reduce((sum, item) => sum + item.demoCount, 0);
