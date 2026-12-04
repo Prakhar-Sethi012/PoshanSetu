@@ -2,7 +2,8 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import beneficiaryArt from "../../assets/art/role-beneficiary.jpg";
-import { readJson, writeJson } from "../../core/storage";
+import { readJson, removeKey, writeJson } from "../../core/storage";
+import { useToast } from "../../core/ui/Toast";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { Icon } from "../../core/ui/Icon";
 import { normalizeLoginId } from "../entry/loginRules";
@@ -16,6 +17,52 @@ export function familySignedIn(): boolean {
 
 export function familySignIn(phone: string): boolean {
   return writeJson(KEY, { phone, at: new Date().toISOString() });
+}
+
+export function familySignOut(): void {
+  removeKey(KEY);
+}
+
+/** The person button in the family pages' header: opens Log out (or Log in when signed out). */
+export function FamilyAccountButton() {
+  const { t } = useTranslation("common");
+  const navigate = useNavigate();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const signedIn = familySignedIn();
+  return (
+    <span className="relative">
+      <button
+        type="button"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary"
+        aria-label={t("family.account")}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="material-symbols-outlined text-[18px] text-on-primary" aria-hidden="true">
+          person
+        </span>
+      </button>
+      {open && (
+        <span className="absolute right-0 top-10 z-50 w-40 overflow-hidden rounded-xl border border-line bg-card shadow-lg">
+          <button
+            type="button"
+            className={`flex min-h-[48px] w-full items-center gap-2 px-3 text-left font-semibold ${signedIn ? "text-danger" : "text-ink"}`}
+            onClick={() => {
+              setOpen(false);
+              if (!signedIn) return navigate("/family/login");
+              familySignOut();
+              toast(t("family.logged_out"));
+              navigate("/", { replace: true });
+            }}
+          >
+            <Icon name={signedIn ? "logout" : "user"} size={20} />
+            {t(signedIn ? "family.logout" : "family.login")}
+          </button>
+        </span>
+      )}
+    </span>
+  );
 }
 
 /** Family pages that show the family's own records need the family to log in first. */

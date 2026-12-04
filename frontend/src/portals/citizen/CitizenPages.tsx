@@ -6,6 +6,7 @@ import infantArt from "../../assets/art/cat-infant.jpg";
 import toddlerArt from "../../assets/art/cat-toddler.jpg";
 import preschoolArt from "../../assets/art/cat-preschool.jpg";
 import adolescentArt from "../../assets/art/cat-adolescent.jpg";
+import { FamilyAccountButton } from "./FamilyLogin";
 import { LangCode, LanguagePill, PhotoButton, useStitch, useWords } from "../../core/ui/stitch";
 
 const DATE_LABELS = [
@@ -42,9 +43,7 @@ export function FamilyRegisterPage() {
                 </span>
 
             </LanguagePill>
-            <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-on-primary text-[18px]" aria-hidden="true">person</span>
-            </div>
+            <FamilyAccountButton />
           </div>
         </div>
       </header>
@@ -358,9 +357,7 @@ export function FamilyVerifyPage() {
                 </span>
 
             </LanguagePill>
-            <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-on-primary text-[18px]" aria-hidden="true">person</span>
-            </div>
+            <FamilyAccountButton />
           </div>
         </div>
       </header>
@@ -616,9 +613,7 @@ export function FamilyServicesPage() {
                 </span>
 
             </LanguagePill>
-            <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-on-primary text-[18px]" aria-hidden="true">person</span>
-            </div>
+            <FamilyAccountButton />
           </div>
         </div>
       </header>
@@ -1024,9 +1019,7 @@ export function FamilyHelpPage() {
                 </span>
 
             </LanguagePill>
-            <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-on-primary text-[18px]" aria-hidden="true">person</span>
-            </div>
+            <FamilyAccountButton />
           </div>
         </div>
       </header>

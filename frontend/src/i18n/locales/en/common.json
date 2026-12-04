@@ -129,7 +129,10 @@
     "growth_short": "Growth",
     "photo_first": "Photo of the centre today",
     "photo_needed": "Take the photo first.",
-    "locked_photo": "Yes and No open after the photo."
+    "locked_photo": "Yes and No open after the photo.",
+    "urgent_one": "{{count}} urgent case",
+    "visits_sub_one": "{{count}} child needs follow-up",
+    "growth_sub_one": "{{count}} child measured this month"
   },
   "cat": {
     "pregnant": "Pregnant women",
@@ -1048,7 +1051,11 @@
     "otp_sent": "OTP sent to +91 {{phone}}",
     "otp": "4-digit OTP",
     "change": "Change number",
-    "new": "New family? Register here"
+    "new": "New family? Register here",
+    "logout": "Log out",
+    "login": "Log in",
+    "account": "Family account",
+    "logged_out": "Logged out."
   },
   "risk": {
     "title": "Fraud risk warnings",

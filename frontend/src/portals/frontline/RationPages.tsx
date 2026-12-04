@@ -89,7 +89,7 @@ function parseChildQrPayload(raw: string): { pseudonym_id: string; awc_id: strin
   return null;
 }
 
-function Steps({ step }: { step: 1 | 2 }) {
+function Steps({ step }: { step: 1 | 2 | 3 }) {
   const { t } = useTranslation("common");
   return (
     <ol className="grid grid-cols-2 gap-2 text-center text-sm font-semibold">
@@ -543,7 +543,7 @@ export function RationConfirmPage() {
     <Screen nav>
       <Header title={t("ration.title")} backTo="/ration" action={<LanguageSelect />} />
       <Main>
-        <Steps step={2} />
+        <Steps step={complete ? 3 : 2} />
         <section className="card flex flex-wrap items-center gap-2 p-4">
           <span className="min-w-0 flex-1 break-words font-bold">{id}</span>
           {!qrPresent && <Tag tone="warn">{t("ration.no_qr_tag")}</Tag>}
