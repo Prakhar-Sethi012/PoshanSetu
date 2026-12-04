@@ -19,6 +19,9 @@ export const HELP_STEPS: Record<string, number> = {
   officer: 3,
   family: 3,
   general: 3,
+  childids: 4,
+  mobile: 4,
+  address: 3,
 };
 
 /** Which help topic belongs to a screen. */
@@ -38,6 +41,9 @@ export function helpTopic(pathname: string, role?: string): string {
     [/^\/child\/[^/]+\/measure/, "measure"],
     [/^\/child\//, "child"],
     [/^\/(pregnant|newborn)/, "pregnant"],
+    [/^\/profile\/mobile/, "mobile"],
+    [/^\/profile\/address/, "address"],
+    [/^\/child-ids/, "childids"],
     [/^\/profile/, "profile"],
     [/^\/settings/, "settings"],
     [/^\/(worklist|cases|outbox)/, "cases"],

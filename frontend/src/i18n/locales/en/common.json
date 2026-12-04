@@ -965,6 +965,26 @@
       "s1": "Use the bottom bar to move between pages.",
       "s2": "Tap ? at the top of any page for help on that page.",
       "s3": "If you are stuck, ask your supervisor."
+    },
+    "childids": {
+      "title": "Child's Aadhaar & ABHA",
+      "s1": "This is optional. Nutrition care continues even without Aadhaar or ABHA.",
+      "s2": "Tap the child's name to choose the child.",
+      "s3": "Type the 12-digit Aadhaar or the 14-digit ABHA number. Tap the eye to see the Aadhaar.",
+      "s4": "Tick that the family agrees, then tap Save Child Details."
+    },
+    "mobile": {
+      "title": "Update mobile number",
+      "s1": "Type the new 10-digit mobile number.",
+      "s2": "Tap Send 6-Digit OTP. The OTP comes by SMS to the new number.",
+      "s3": "Type the 6 digits in the boxes. No SMS? Wait for the timer, then tap Resend OTP.",
+      "s4": "Tap Verify & Update Number. The new number shows on your profile."
+    },
+    "address": {
+      "title": "Update address",
+      "s1": "Fill house, village, block and district.",
+      "s2": "Type the 6-digit PIN code.",
+      "s3": "Choose Yes if this is a seasonal or temporary address, then tap Save Updated Address."
     }
   },
   "hold": {
