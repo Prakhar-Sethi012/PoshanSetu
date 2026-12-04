@@ -10,8 +10,7 @@ import { Header, LanguageSelect, Main, Screen, SectionTitle } from "../../../cor
 import { PhotoProof, type Photo } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
 import { isDemo } from "../../entry/DemoPage";
-import { normalizeLoginId } from "../../entry/loginRules";
-import { abhaProblem, nameProblem, phoneProblem } from "./women";
+import { abhaProblem, nameProblem } from "./women";
 
 interface Profile {
   name: string;
@@ -170,7 +169,7 @@ export default function ProfilePage() {
   );
 }
 
-type Field = "name" | "mobile" | "address" | "abha";
+type Field = "name" | "abha";
 
 /** Change the worker's own name, photo, mobile, address and ABHA. Aadhaar is not changed here. */
 export function ProfileEditPage() {
@@ -181,8 +180,6 @@ export function ProfileEditPage() {
   const saved = readProfile(principal, t("profile.demo_address"));
   const [photo, setPhoto] = useState<Photo | null>(saved.photo);
   const [name, setName] = useState(saved.name);
-  const [mobile, setMobile] = useState(saved.mobile);
-  const [address, setAddress] = useState(saved.address);
   const [abha, setAbha] = useState(saved.abha);
   const [problems, setProblems] = useState<Partial<Record<Field, string>>>({});
   const err = (field: Field) => (problems[field] ? t(problems[field] as string, { ns: "errors" }) : null);
@@ -191,8 +188,6 @@ export function ProfileEditPage() {
     const found: Partial<Record<Field, string>> = {};
     const nameIssue = nameProblem(name);
     if (nameIssue) found.name = nameIssue;
-    if (!mobile.trim() || phoneProblem(mobile)) found.mobile = "phone";
-    if (address.trim().length < 5) found.address = "address";
     if (abhaProblem(abha)) found.abha = "abha";
     setProblems(found);
     if (Object.keys(found).length > 0) return toast(t("add.fix_red"));
@@ -200,8 +195,6 @@ export function ProfileEditPage() {
       ...saved,
       photo,
       name: name.trim().replace(/\s+/g, " "),
-      mobile: normalizeLoginId(mobile),
-      address: address.trim(),
       abha: abha.replace(/[\s-]/g, ""),
     };
     if (!writeJson(profileKey(principal), next)) return toast(t("storage", { ns: "errors" }));
@@ -219,22 +212,24 @@ export function ProfileEditPage() {
         </section>
         <section className="card flex flex-col gap-4 p-4">
           <TextField label={`${t("profile.name")} *`} value={name} maxLength={80} error={err("name")} onChange={(event) => setName(event.target.value)} />
-          <TextField
-            label={`${t("profile.mobile")} *`}
-            inputMode="tel"
-            maxLength={14}
-            value={mobile}
-            hint={t("add.phone_hint")}
-            error={err("mobile")}
-            onChange={(event) => setMobile(event.target.value.replace(/[^\d+ -]/g, ""))}
-          />
-          <TextField
-            label={`${t("profile.address")} *`}
-            value={address}
-            maxLength={200}
-            error={err("address")}
-            onChange={(event) => setAddress(event.target.value)}
-          />
+          {/* Mobile (with an OTP) and address change only on their own pages. */}
+          {(["mobile", "address"] as const).map((key) => (
+            <div key={key} className="flex items-center gap-3 rounded-xl border border-line px-3 py-2">
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm text-muted">{t(`profile.${key}`)}</span>
+                <span className="block break-words font-bold">
+                  {key === "mobile" ? showMobile(saved.mobile) : saved.address || "—"}
+                </span>
+              </span>
+              <Link
+                to={UPDATE_PAGE[key]}
+                className="tap shrink-0 font-semibold underline"
+                aria-label={`${t("profile.update")}: ${t(`profile.${key}`)}`}
+              >
+                {t("profile.update")}
+              </Link>
+            </div>
+          ))}
           <TextField
             label={t("profile.abha")}
             inputMode="numeric"
