@@ -131,6 +131,12 @@ async def run_handover_anticollusion_check(
         ):
             reasons.append("RAPID_OFFLINE_CONFIRM_LT_5S")
 
+        no_qr_count = sum(
+            1 for ev in events if (ev.signature_hash or "").startswith("NO_QR:")
+        )
+        if len(events) >= 5 and ((no_qr_count / len(events)) * 100.0) > 20.0:
+            reasons.append(f"HIGH_NO_QR_FALLBACK_RATE:{no_qr_count}/{len(events)}")
+
         if reasons:
             supervisor_id = await _resolve_supervisor_for_aww(db, aww_user_id)
             await log_audit_event(

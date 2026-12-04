@@ -1,8 +1,25 @@
 from datetime import datetime
 from typing import Literal
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 _ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
+NoQrReason = Literal["CARD_FORGOTTEN", "CARD_LOST", "NOT_ISSUED_YET"]
+
+
+def _validate_child_qr_choice(
+    *,
+    child_qr_present: bool,
+    child_qr_payload: str | None,
+    no_qr_reason: NoQrReason | None,
+) -> None:
+    if child_qr_present:
+        if not child_qr_payload or not child_qr_payload.strip():
+            raise ValueError("child_qr_payload is required when child_qr_present is True")
+    else:
+        if child_qr_payload is not None:
+            raise ValueError("child_qr_payload must be None when child_qr_present is False")
+        if no_qr_reason is None:
+            raise ValueError("no_qr_reason is required when child_qr_present is False")
 
 
 class QrBatchSignRequest(BaseModel):
@@ -52,10 +69,24 @@ class QrVerifyResponse(BaseModel):
 
 
 class HandoverInitiateRequest(BaseModel):
-    child_qr: str = Field(min_length=5, max_length=256)
-    batch_qr: str = Field(min_length=5, max_length=256)
+    pseudonym_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
+    awc_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
+    item_type: str = Field(min_length=2, max_length=64, pattern=_ID_PATTERN)
+    child_qr_present: bool
+    child_qr_payload: str | None = Field(default=None, max_length=256)
+    no_qr_reason: NoQrReason | None = None
+    batch_id: str | None = Field(default=None, max_length=64)
     audio_played_flag: bool = False
     captured_at_device_utc: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def _check_child_qr_flow(self) -> "HandoverInitiateRequest":
+        _validate_child_qr_choice(
+            child_qr_present=self.child_qr_present,
+            child_qr_payload=self.child_qr_payload,
+            no_qr_reason=self.no_qr_reason,
+        )
+        return self
 
 
 class HandoverEventResponse(BaseModel):
@@ -72,6 +103,12 @@ class HandoverEventResponse(BaseModel):
     initiated_at: datetime
     verified_at: datetime | None = None
     verified_by_user_id: str | None = None
+    child_qr_present: bool = True
+    no_qr_reason: str | None = None
+    qr_reissue_recommended: bool = False
+    allowed_verification_paths: list[str] = Field(
+        default_factory=lambda: ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"]
+    )
 
 
 class HandoverInitiateResponse(HandoverEventResponse):
@@ -85,11 +122,11 @@ class HandoverOtpConfirmRequest(BaseModel):
 
 class HandoverOfflineConfirmRequest(BaseModel):
     handover_id: str | None = Field(default=None, min_length=3, max_length=64, pattern=_ID_PATTERN)
-    child_qr: str | None = Field(default=None, min_length=5, max_length=256)
-    batch_qr: str | None = Field(default=None, min_length=5, max_length=256)
+    child_qr_present: bool = True
+    child_qr_payload: str | None = Field(default=None, max_length=256)
     pseudonym_id: str | None = Field(default=None, min_length=3, max_length=64, pattern=_ID_PATTERN)
     awc_id: str | None = Field(default=None, min_length=3, max_length=64, pattern=_ID_PATTERN)
-    batch_id: str | None = Field(default=None, min_length=2, max_length=64, pattern=_ID_PATTERN)
+    batch_id: str | None = Field(default=None, max_length=64)
     item_type: str | None = Field(default=None, min_length=2, max_length=64, pattern=_ID_PATTERN)
     signature_hash: str | None = Field(default=None, max_length=128)
     signature_payload_b64: str | None = Field(default=None, max_length=200_000)
@@ -99,9 +136,19 @@ class HandoverOfflineConfirmRequest(BaseModel):
 
 class HandoverAshaCosignRequest(BaseModel):
     handover_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
-    child_qr: str = Field(min_length=5, max_length=256)
-    batch_qr: str = Field(min_length=5, max_length=256)
+    child_qr_present: bool = True
+    child_qr_payload: str | None = Field(default=None, max_length=256)
+    no_qr_reason: NoQrReason | None = None
     notes: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _check_child_qr_flow(self) -> "HandoverAshaCosignRequest":
+        _validate_child_qr_choice(
+            child_qr_present=self.child_qr_present,
+            child_qr_payload=self.child_qr_payload,
+            no_qr_reason=self.no_qr_reason,
+        )
+        return self
 
 
 class HandoverKpiResponse(BaseModel):
@@ -110,6 +157,9 @@ class HandoverKpiResponse(BaseModel):
     disputed: int
     expired_unconfirmed: int
     total_handovers: int
+    no_qr_handovers: int = 0
+    no_qr_rate_pct: float = 0.0
+    no_qr_anomaly_alert: bool = False
 
 
 class HandoverListResponse(BaseModel):

@@ -486,20 +486,17 @@ async def test_c4_consent_and_handover_otp_lockout_salted_hmac_and_ack_rate_limi
                     "/api/v1/qr/sign-child-card", headers=hdr, json={"pseudonym_id": pid}
                 )
             ).json()["qr_payload"]
-            batch_id = f"BTH-{prefix.upper()}"
-            batch_ids.append(batch_id)
-            batch_qr = (
-                await client.post(
-                    "/api/v1/qr/sign-batch",
-                    headers=hdr,
-                    json={"batch_id": batch_id, "item_type": "THR_MIX", "exp_yymm": "2912"},
-                )
-            ).json()["qr_payload"]
             ho = (
                 await client.post(
                     "/api/v1/handovers/initiate",
                     headers=hdr,
-                    json={"child_qr": child_qr, "batch_qr": batch_qr},
+                    json={
+                        "pseudonym_id": pid,
+                        "awc_id": "AWC-GDC-001",
+                        "item_type": "THR_MIX",
+                        "child_qr_present": True,
+                        "child_qr_payload": child_qr,
+                    },
                 )
             ).json()
 

@@ -264,13 +264,28 @@ export class PoshanApiClient {
   ): Promise<T> {
     const method = (init.method ?? "GET").toUpperCase();
     if (this.config.mode === "mock") {
-      const fixture = getMockFixture<T>(
-        path,
-        method,
-        this.config.devRole,
-        this.config.locale,
-        init.body,
-      );
+      let fixture: T | null = null;
+      try {
+        fixture = getMockFixture<T>(
+          path,
+          method,
+          this.config.devRole,
+          this.config.locale,
+          init.body,
+        );
+      } catch (err) {
+        if (
+          err &&
+          typeof err === "object" &&
+          "status" in err &&
+          typeof (err as { status: unknown }).status === "number" &&
+          "detail" in err
+        ) {
+          const mockErr = err as { status: number; detail: unknown };
+          throw new ApiError(mockErr.status, mockErr.detail, path);
+        }
+        throw err;
+      }
       if (fixture !== null) {
         return fixture;
       }

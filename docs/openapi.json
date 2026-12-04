@@ -12432,17 +12432,38 @@
             "pattern": "^[A-Za-z0-9_.:-]+$",
             "title": "Handover Id"
           },
-          "child_qr": {
-            "type": "string",
-            "maxLength": 256,
-            "minLength": 5,
-            "title": "Child Qr"
+          "child_qr_present": {
+            "type": "boolean",
+            "title": "Child Qr Present",
+            "default": true
           },
-          "batch_qr": {
-            "type": "string",
-            "maxLength": 256,
-            "minLength": 5,
-            "title": "Batch Qr"
+          "child_qr_payload": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Child Qr Payload"
+          },
+          "no_qr_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "CARD_FORGOTTEN",
+                  "CARD_LOST",
+                  "NOT_ISSUED_YET"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Qr Reason"
           },
           "notes": {
             "anyOf": [
@@ -12459,9 +12480,7 @@
         },
         "type": "object",
         "required": [
-          "handover_id",
-          "child_qr",
-          "batch_qr"
+          "handover_id"
         ],
         "title": "HandoverAshaCosignRequest"
       },
@@ -12542,6 +12561,34 @@
               }
             ],
             "title": "Verified By User Id"
+          },
+          "child_qr_present": {
+            "type": "boolean",
+            "title": "Child Qr Present",
+            "default": true
+          },
+          "no_qr_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Qr Reason"
+          },
+          "qr_reissue_recommended": {
+            "type": "boolean",
+            "title": "Qr Reissue Recommended",
+            "default": false
+          },
+          "allowed_verification_paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Verification Paths"
           }
         },
         "type": "object",
@@ -12561,17 +12608,70 @@
       },
       "HandoverInitiateRequest": {
         "properties": {
-          "child_qr": {
+          "pseudonym_id": {
             "type": "string",
-            "maxLength": 256,
-            "minLength": 5,
-            "title": "Child Qr"
+            "maxLength": 64,
+            "minLength": 3,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Pseudonym Id"
           },
-          "batch_qr": {
+          "awc_id": {
             "type": "string",
-            "maxLength": 256,
-            "minLength": 5,
-            "title": "Batch Qr"
+            "maxLength": 64,
+            "minLength": 3,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Awc Id"
+          },
+          "item_type": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Item Type"
+          },
+          "child_qr_present": {
+            "type": "boolean",
+            "title": "Child Qr Present"
+          },
+          "child_qr_payload": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Child Qr Payload"
+          },
+          "no_qr_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "CARD_FORGOTTEN",
+                  "CARD_LOST",
+                  "NOT_ISSUED_YET"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Qr Reason"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
           },
           "audio_played_flag": {
             "type": "boolean",
@@ -12593,8 +12693,10 @@
         },
         "type": "object",
         "required": [
-          "child_qr",
-          "batch_qr"
+          "pseudonym_id",
+          "awc_id",
+          "item_type",
+          "child_qr_present"
         ],
         "title": "HandoverInitiateRequest"
       },
@@ -12676,6 +12778,34 @@
             ],
             "title": "Verified By User Id"
           },
+          "child_qr_present": {
+            "type": "boolean",
+            "title": "Child Qr Present",
+            "default": true
+          },
+          "no_qr_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Qr Reason"
+          },
+          "qr_reissue_recommended": {
+            "type": "boolean",
+            "title": "Qr Reissue Recommended",
+            "default": false
+          },
+          "allowed_verification_paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Verification Paths"
+          },
           "debug_otp": {
             "anyOf": [
               {
@@ -12735,6 +12865,21 @@
           "total_handovers": {
             "type": "integer",
             "title": "Total Handovers"
+          },
+          "no_qr_handovers": {
+            "type": "integer",
+            "title": "No Qr Handovers",
+            "default": 0
+          },
+          "no_qr_rate_pct": {
+            "type": "number",
+            "title": "No Qr Rate Pct",
+            "default": 0.0
+          },
+          "no_qr_anomaly_alert": {
+            "type": "boolean",
+            "title": "No Qr Anomaly Alert",
+            "default": false
           }
         },
         "type": "object",
@@ -12794,31 +12939,22 @@
             ],
             "title": "Handover Id"
           },
-          "child_qr": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 256,
-                "minLength": 5
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Child Qr"
+          "child_qr_present": {
+            "type": "boolean",
+            "title": "Child Qr Present",
+            "default": true
           },
-          "batch_qr": {
+          "child_qr_payload": {
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 256,
-                "minLength": 5
+                "maxLength": 256
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Batch Qr"
+            "title": "Child Qr Payload"
           },
           "pseudonym_id": {
             "anyOf": [
@@ -12852,9 +12988,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 64,
-                "minLength": 2,
-                "pattern": "^[A-Za-z0-9_.:-]+$"
+                "maxLength": 64
               },
               {
                 "type": "null"

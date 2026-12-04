@@ -548,6 +548,11 @@ export function RationReportPage() {
             <div className="flex justify-end">
               <MockBadge />
             </div>
+            {data.no_qr_anomaly_alert && (
+              <Notice tone="danger" icon="warning">
+                {t("ration.no_qr_anomaly")}
+              </Notice>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <Tile value={data.verified_deliveries} label={t("work.verified")} tone="ok" />
               {tile(
@@ -560,6 +565,9 @@ export function RationReportPage() {
                 "EXPIRED_UNCONFIRMED",
               )}
             </div>
+            <p className="text-sm text-muted">
+              {t("ration.no_qr_rate")}: {data.no_qr_rate_pct}%
+            </p>
           </>
         )}
       </LoadView>
@@ -576,6 +584,7 @@ export function RationReportPage() {
                     {item.pseudonym_id} · {dateText(item.initiated_at)}
                   </span>
                 </span>
+                {!item.child_qr_present && <Tag tone="warn">{t("ration.no_qr_tag")}</Tag>}
                 <Tag tone={STATUS_TONE[item.status]}>{t(`ration.${item.status}`)}</Tag>
               </div>
             ))}

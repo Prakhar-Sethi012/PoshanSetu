@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { apiClient, ApiError } from "./api/client";
+import { apiClient, ApiError, PoshanApiClient } from "./api/client";
+import type { HandoverInitiateResponse } from "./api/types";
 import { errorKey } from "./core/errors";
 import { flushOutbox, readOutbox, saveEvent } from "./core/outbox";
 import { readNumber } from "./core/ui/forms";
@@ -132,5 +133,56 @@ describe("saved on phone", () => {
       },
     });
     expect(await saveEvent(OWNER, "MEASUREMENT_REMEASURE", {}, "Child")).toBeNull();
+  });
+});
+
+describe("single child QR handover mocks", () => {
+  it("supports Yes path and blocks No-QR solo offline canvas with 409", async () => {
+    const mockClient = new PoshanApiClient({ mode: "mock", baseUrl: "", devRole: "AWW" });
+
+    // Forged / non-PS:C QR returns 400 ApiError
+    await expect(
+      mockClient.post("/api/v1/handovers/initiate", {
+        pseudonym_id: "PS-GDC-104A2B",
+        awc_id: "AWC-GDC-001",
+        item_type: "THR_ENERGIZED_MIX",
+        child_qr_present: true,
+        child_qr_payload: "PS:B:BTH-1:MIX:2706:DEADBEEF",
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    // No-QR initiates cleanly with OFFLINE_CANVAS excluded & reissue recommended
+    const noQr = await mockClient.post<HandoverInitiateResponse>("/api/v1/handovers/initiate", {
+      pseudonym_id: "PS-GDC-104A2B",
+      awc_id: "AWC-GDC-001",
+      item_type: "THR_ENERGIZED_MIX",
+      child_qr_present: false,
+      no_qr_reason: "CARD_LOST",
+    });
+    expect(noQr.child_qr_present).toBe(false);
+    expect(noQr.qr_reissue_recommended).toBe(true);
+    expect(noQr.allowed_verification_paths).not.toContain("OFFLINE_CANVAS");
+
+    // Offline confirm without Child QR -> 409 Conflict
+    await expect(
+      mockClient.post("/api/v1/handovers/offline-confirm", {
+        handover_id: noQr.handover_id,
+        child_qr_present: true,
+        signature_hash: "sig12345678",
+        audio_played_flag: true,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    // ASHA co-sign without Child QR succeeds with no_qr_reason
+    const cosign = await mockClient.post<{ status: string; child_qr_present: boolean }>(
+      "/api/v1/handovers/asha-cosign",
+      {
+        handover_id: noQr.handover_id,
+        child_qr_present: false,
+        no_qr_reason: "CARD_LOST",
+      },
+    );
+    expect(cosign.status).toBe("VERIFIED_BY_ASHA_COSIGN");
+    expect(cosign.child_qr_present).toBe(false);
   });
 });
