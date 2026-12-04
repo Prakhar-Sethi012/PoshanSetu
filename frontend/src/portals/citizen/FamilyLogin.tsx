@@ -15,8 +15,24 @@ export function familySignedIn(): boolean {
   return readJson<{ phone: string } | null>(KEY, null) !== null;
 }
 
+/** The family's children. Sample families have two; a real login would get them from the server. */
+const SAMPLE_CHILDREN = [
+  { pid: "PS-GDC-104A2B", name: "Aarav Madavi" },
+  { pid: "PS-GDC-818D4F", name: "Tara Madavi" },
+];
+
+type FamilySession = { phone: string; at: string; children?: Array<{ pid: string; name: string }> };
+
 export function familySignIn(phone: string): boolean {
-  return writeJson(KEY, { phone, at: new Date().toISOString() });
+  return writeJson(KEY, { phone, at: new Date().toISOString(), children: SAMPLE_CHILDREN });
+}
+
+export function familyPhone(): string | null {
+  return readJson<FamilySession | null>(KEY, null)?.phone ?? null;
+}
+
+export function familyChildren(): Array<{ pid: string; name: string }> {
+  return readJson<FamilySession | null>(KEY, null)?.children ?? SAMPLE_CHILDREN;
 }
 
 export function familySignOut(): void {
@@ -44,7 +60,20 @@ export function FamilyAccountButton() {
         </span>
       </button>
       {open && (
-        <span className="absolute right-0 top-10 z-50 w-40 overflow-hidden rounded-xl border border-line bg-card shadow-lg">
+        <span className="absolute right-0 top-10 z-50 w-48 overflow-hidden rounded-xl border border-line bg-card shadow-lg">
+          {signedIn && (
+            <button
+              type="button"
+              className="flex min-h-[48px] w-full items-center gap-2 border-b border-line px-3 text-left font-semibold text-ink"
+              onClick={() => {
+                setOpen(false);
+                navigate("/family/consent");
+              }}
+            >
+              <Icon name="shield" size={20} />
+              {t("fconsent.title")}
+            </button>
+          )}
           <button
             type="button"
             className={`flex min-h-[48px] w-full items-center gap-2 px-3 text-left font-semibold ${signedIn ? "text-danger" : "text-ink"}`}

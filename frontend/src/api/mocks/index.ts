@@ -2044,6 +2044,82 @@ function ackMockGiven(id: string, change: Partial<MockGiven>): MockGiven | null 
   return next;
 }
 
+/** Consents in the sample data, kept per child so the family's page and the worker's page agree. */
+type MockConsentRecord = { active: ConsentGrantsPayload | null; history: ConsentGrantsPayload[] };
+type ConsentChoices = Pick<ConsentGrantsPayload, "phc_referral_sharing" | "abdm_record_sync" | "sms_notifications" | "locale" | "notice_version">;
+const CONSENT_KEY = "ps:mock:consents";
+const PENDING_KEY = "ps:mock:consent-pending";
+
+function readMockJson<V>(key: string, fallback: V): V {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as V) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeMockJson(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // The sample data keeps working without saving.
+  }
+}
+
+function mockConsents(): Record<string, MockConsentRecord> {
+  return readMockJson<Record<string, MockConsentRecord>>(CONSENT_KEY, {
+    [MOCK_CONSENT_GRANT.pseudonym_id]: { active: MOCK_CONSENT_GRANT, history: [MOCK_CONSENT_GRANT] },
+  });
+}
+
+function savePendingConsent(pid: string, choices: ConsentChoices) {
+  writeMockJson(PENDING_KEY, { ...readMockJson<Record<string, ConsentChoices>>(PENDING_KEY, {}), [pid]: choices });
+}
+
+function grantMockConsent(pid: string, channel: string): ConsentGrantsPayload {
+  const all = mockConsents();
+  const pending = readMockJson<Record<string, ConsentChoices>>(PENDING_KEY, {})[pid];
+  const now = new Date();
+  const until = new Date(now);
+  until.setFullYear(until.getFullYear() + 3);
+  const grant: ConsentGrantsPayload = {
+    ...MOCK_CONSENT_GRANT,
+    ...pending,
+    consent_id: `CNS-${now.getTime().toString(36).toUpperCase()}`,
+    pseudonym_id: pid,
+    channel,
+    status: "ACTIVE",
+    granted_at: now.toISOString(),
+    retention_expires_at: until.toISOString(),
+    revoked_at: null,
+    witness_name: null,
+    aww_user_id: null,
+  };
+  const old = all[pid] ?? { active: null, history: [] };
+  // A new consent replaces the old one; the old one stays in the history as taken back.
+  const history = old.history.map((item) =>
+    item.consent_id === old.active?.consent_id ? { ...item, status: "REVOKED" as const, revoked_at: now.toISOString() } : item,
+  );
+  writeMockJson(CONSENT_KEY, { ...all, [pid]: { active: grant, history: [grant, ...history] } });
+  return grant;
+}
+
+function revokeMockConsent(consentId: string): ConsentGrantsPayload {
+  const all = mockConsents();
+  const now = new Date().toISOString();
+  for (const [pid, record] of Object.entries(all)) {
+    if (record.active?.consent_id !== consentId) continue;
+    const revoked = { ...record.active, status: "REVOKED" as const, revoked_at: now };
+    writeMockJson(CONSENT_KEY, {
+      ...all,
+      [pid]: { active: null, history: record.history.map((item) => (item.consent_id === consentId ? revoked : item)) },
+    });
+    return revoked;
+  }
+  return { ...MOCK_CONSENT_GRANT, consent_id: consentId, status: "REVOKED", revoked_at: now };
+}
+
 const mockChanges = new Map<string, Partial<CaseNamedResponse>>();
 
 function mockCase(caseId: string): CaseNamedResponse {
@@ -2230,38 +2306,54 @@ export function getMockFixture<T>(
 
   // Consent
   if (m === "POST" && normalized === "/api/v1/consent/initiate-otp") {
+    const req = mockBody(body);
+    const pid = String(req.pseudonym_id ?? "PS-GDC-104A2B");
+    // The choices wait here until the parent types the OTP.
+    savePendingConsent(pid, {
+      phc_referral_sharing: Boolean(req.phc_referral_sharing),
+      abdm_record_sync: Boolean(req.abdm_record_sync),
+      sms_notifications: Boolean(req.sms_notifications),
+      locale: String(req.locale ?? "mr"),
+      notice_version: String(req.notice_version ?? "DPDP-2025-v1"),
+    });
     return {
-      pseudonym_id: "PS-GDC-104A2B",
+      pseudonym_id: pid,
       expires_in_seconds: 600,
       notif_id: "notif-consent-otp-001",
       debug_otp: "482910",
     } as T;
   }
   if (m === "POST" && normalized === "/api/v1/consent/verify") {
-    return MOCK_CONSENT_GRANT as T;
+    const pid = String(mockBody(body).pseudonym_id ?? "PS-GDC-104A2B");
+    return grantMockConsent(pid, "OTP_LINK") as T;
   }
   if (m === "POST" && normalized === "/api/v1/consent/offline-witness") {
+    const req = mockBody(body);
+    const pid = String(req.pseudonym_id ?? "PS-GDC-104A2B");
+    savePendingConsent(pid, {
+      phc_referral_sharing: Boolean(req.phc_referral_sharing),
+      abdm_record_sync: Boolean(req.abdm_record_sync),
+      sms_notifications: Boolean(req.sms_notifications),
+      locale: String(req.locale ?? "mr"),
+      notice_version: String(req.notice_version ?? "DPDP-2025-v1"),
+    });
     return {
-      ...MOCK_CONSENT_GRANT,
-      channel: "OFFLINE_WITNESS",
-      witness_name: "Sunita ASHA",
+      ...grantMockConsent(pid, "OFFLINE_WITNESS"),
+      witness_name: typeof req.witness_name === "string" ? req.witness_name : null,
       aww_user_id: "AWW-GDC-0142",
     } as T;
   }
   const consentRevokeMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/consent\/([^/]+)\/revoke$/) : null;
   if (consentRevokeMatch) {
-    return {
-      ...MOCK_CONSENT_GRANT,
-      consent_id: consentRevokeMatch[1],
-      status: "REVOKED",
-      revoked_at: "2026-11-28T11:40:00Z",
-    } as T;
+    return revokeMockConsent(decodeURIComponent(consentRevokeMatch[1])) as T;
   }
   const consentHistoryMatch =
     m === "GET" ? normalized.match(/^\/api\/v1\/consent\/([^/]+)$/) : null;
   if (consentHistoryMatch) {
-    return { ...MOCK_CONSENT_HISTORY, pseudonym_id: consentHistoryMatch[1] } as T;
+    const pid = decodeURIComponent(consentHistoryMatch[1]);
+    const record = mockConsents()[pid] ?? { active: null, history: [] };
+    return { pseudonym_id: pid, active_consent: record.active, history: record.history } as T;
   }
 
   // FHIR

@@ -1114,5 +1114,24 @@
     "migration_sub": "Keep nutrition and checkup services active during relocation.",
     "save_address": "Save Updated Address",
     "address_saved": "Address updated."
+  },
+  "fconsent": {
+    "title": "My consents",
+    "you_decide": "You decide what your child's information is used for. You can take it back any time.",
+    "no_children": "No children are linked to this phone number yet.",
+    "now": "Agreed now",
+    "take_back_all": "Take back all consent",
+    "take_back_note": "Food, weighing and check-ups continue as before.",
+    "give": "Give consent",
+    "change": "Change consent",
+    "why_phc_referral_sharing": "The health centre sees the child's details when referred.",
+    "why_abdm_record_sync": "Growth records join the child's ABHA health record.",
+    "why_sms_notifications": "You get SMS about check-ups and ration.",
+    "send_otp": "Send OTP to my phone",
+    "otp_sent": "OTP sent to +91 {{phone}}",
+    "otp": "6-digit OTP",
+    "confirm": "Confirm my consent",
+    "choose_one": "Turn on at least one to give consent. To stop all, use Take back.",
+    "core": "Food, weighing and check-ups continue even if you say no."
   }
 }

@@ -11,6 +11,7 @@ import {
   FamilyServicesPage,
   FamilyVerifyPage,
 } from "./portals/citizen/CitizenPages";
+import { FamilyConsentPage } from "./portals/citizen/FamilyConsent";
 import { FamilyLoginPage, FamilyOnly } from "./portals/citizen/FamilyLogin";
 import AckPage from "./portals/entry/AckPage";
 import DemoPage from "./portals/entry/DemoPage";
@@ -136,6 +137,7 @@ export default function App() {
         <Route path="/family/login" element={<FamilyLoginPage />} />
         <Route path="/family/services" element={<FamilyOnly><FamilyServicesPage /></FamilyOnly>} />
         <Route path="/family/verify" element={<FamilyOnly><FamilyVerifyPage /></FamilyOnly>} />
+        <Route path="/family/consent" element={<FamilyOnly><FamilyConsentPage /></FamilyOnly>} />
         <Route path="/family/help" element={<FamilyHelpPage />} />
         <Route path="/ack/:token" element={<AckPage />} />
         <Route path="/help" element={<HelpPage />} />
