@@ -21,7 +21,7 @@ export function Screen({ children, nav = false }: { children: ReactNode; nav?: b
 }
 
 export function Main({ children }: { children: ReactNode }) {
-  return <main className="flex flex-1 flex-col gap-4 p-4">{children}</main>;
+  return <main className="page-enter flex flex-1 flex-col gap-4 p-4">{children}</main>;
 }
 
 interface HeaderProps {
@@ -169,7 +169,11 @@ export function BottomNav() {
         >
           {({ isActive }) => (
             <>
-              <span className={`rounded-full px-4 py-0.5 ${isActive ? "bg-brand-soft text-ink" : ""}`}>
+              <span
+                className={`rounded-full px-4 py-0.5 transition-[background-color,transform] duration-200 ease-out ${
+                  isActive ? "scale-110 bg-brand-soft text-ink" : ""
+                }`}
+              >
                 <Icon name={tab.icon} size={22} />
               </span>
               <span className={isActive ? "text-ink" : ""}>{t(tab.key)}</span>

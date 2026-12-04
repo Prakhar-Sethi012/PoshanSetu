@@ -92,10 +92,10 @@ body {
     @apply rounded-2xl border border-line bg-card;
   }
   .btn-primary {
-    @apply flex min-h-[56px] w-full items-center justify-center gap-2 rounded-xl bg-brand-dark px-4 text-lg font-semibold text-white disabled:opacity-50;
+    @apply flex min-h-[56px] w-full items-center justify-center gap-2 rounded-xl bg-brand-dark px-4 text-lg font-semibold text-white transition-[transform,opacity,box-shadow] duration-150 ease-out hover:shadow-md active:scale-[0.97] disabled:opacity-50 disabled:active:scale-100;
   }
   .btn-outline {
-    @apply flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-2 border-brand-dark bg-card px-4 font-semibold text-ink;
+    @apply flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-2 border-brand-dark bg-card px-4 font-semibold text-ink transition-[transform,background-color] duration-150 ease-out hover:bg-brand-soft active:scale-[0.97] disabled:active:scale-100;
   }
   .field {
     @apply min-h-[56px] w-full rounded-xl border border-line bg-card px-4 text-lg text-ink;
@@ -142,4 +142,99 @@ body {
     opacity: 1;
     transform: none;
   }
+}
+
+/* ---- Motion: short, calm, and switched off when the phone asks for reduced motion (rule above). ---- */
+
+@keyframes page-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: -200% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+
+/* Each page's blocks rise in one after another. */
+.page-enter > * {
+  animation: page-rise 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.page-enter > *:nth-child(2) { animation-delay: 40ms; }
+.page-enter > *:nth-child(3) { animation-delay: 80ms; }
+.page-enter > *:nth-child(4) { animation-delay: 120ms; }
+.page-enter > *:nth-child(5) { animation-delay: 160ms; }
+.page-enter > *:nth-child(6) { animation-delay: 200ms; }
+.page-enter > *:nth-child(7) { animation-delay: 240ms; }
+.page-enter > *:nth-child(n + 8) { animation-delay: 280ms; }
+/* Sticky bars must not move while the page scrolls under them. */
+.page-enter > .sticky {
+  animation-name: fadein;
+}
+
+/* Tappable cards sink a little when pressed. */
+a.card,
+button.card {
+  transition: transform 150ms ease-out, box-shadow 150ms ease-out;
+}
+a.card:active,
+button.card:active {
+  transform: scale(0.98);
+}
+@media (hover: hover) {
+  a.card:hover,
+  button.card:hover {
+    box-shadow: 0 4px 14px rgb(0 0 0 / 0.08);
+  }
+}
+
+.anim-pop {
+  animation: pop 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.anim-toast {
+  animation: toast-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* Grey placeholder blocks with a moving shine while a page loads. */
+.skeleton {
+  border-radius: 1rem;
+  background: linear-gradient(90deg, var(--line) 25%, var(--card) 50%, var(--line) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.2s ease-in-out infinite;
 }

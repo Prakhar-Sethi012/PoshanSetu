@@ -138,7 +138,7 @@ export function Tag({ tone, children }: { tone: Tone; children: ReactNode }) {
 
 export function Notice({ tone, icon, children }: { tone: Tone; icon: IconName; children: ReactNode }) {
   return (
-    <div className={`flex items-start gap-3 rounded-2xl p-4 font-semibold ${TONES[tone]}`}>
+    <div className={`flex items-start gap-3 rounded-2xl p-4 font-semibold ${TONES[tone]} ${tone === "ok" ? "anim-pop" : ""}`}>
       <Icon name={icon} />
       <div className="min-w-0 flex-1">{children}</div>
     </div>
