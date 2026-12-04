@@ -1,4 +1,9 @@
 import type {
+  AcknowledgementAssuranceLevel,
+  AcknowledgementMethod,
+  BeneficiaryAckRecord,
+  HandoverStatus,
+  StockMovementRecord,
   AppetiteTestResponse,
   AuditVerifyResult,
   BeneficiaryDetailNamedResponse,
@@ -803,6 +808,27 @@ export const MOCK_HANDOVER_KPI: HandoverKpiResponse = {
   no_qr_handovers: 2,
   no_qr_rate_pct: 11.11,
   no_qr_anomaly_alert: false,
+  flagged_for_review_count: 1,
+  fallback_completed_count: 2,
+  low_assurance_canvas_count: 1,
+  anti_collusion_indicators: [
+    {
+      indicator: "REPEATED_CARD_LOST",
+      severity: "HIGH",
+      action: "INVESTIGATE_BENEFICIARY",
+      subject_id: "PS-GDC-515A1C",
+      value: 2,
+      detail: "Child QR card reported lost 2 times in 90 days.",
+    },
+    {
+      indicator: "UNUSUAL_ASHA_COSIGN_PAIRING",
+      severity: "MEDIUM",
+      action: "SUPERVISOR_REVIEW",
+      subject_id: "AWW-GDC-0142 + ASHA-GDC-0217",
+      value: 86,
+      detail: "One AWW–ASHA pair gave 86% of fallback co-signs in 30 days.",
+    },
+  ],
 };
 
 export const MOCK_HANDOVER_ACK_VIEW: HandoverAckViewResponse = {
@@ -1030,6 +1056,10 @@ export const MOCK_SUPPLY_FORECAST: SuppressedSupplyForecastRow[] = [
     ifa_days_of_stock: 12.7,
     rutf_stockout_alert: false,
     ifa_stockout_alert: true,
+    weekly_thr_packets: 77,
+    weekly_ifa_doses: 77,
+    weekly_ors_zinc_kits: 6,
+    nrc_bed_utilization_pct: 40,
   },
   {
     block_id: "GDC-BLK-03",
@@ -1046,6 +1076,10 @@ export const MOCK_SUPPLY_FORECAST: SuppressedSupplyForecastRow[] = [
     ifa_days_of_stock: 37.5,
     rutf_stockout_alert: false,
     ifa_stockout_alert: false,
+    weekly_thr_packets: 56,
+    weekly_ifa_doses: 56,
+    weekly_ors_zinc_kits: "<5",
+    nrc_bed_utilization_pct: 25,
   },
 ];
 
@@ -1849,6 +1883,75 @@ interface MockGiven {
   ack?: "CONFIRMED" | "DISPUTED";
   qrPresent?: boolean;
   noQrReason?: string | null;
+  awc?: string;
+  batch?: string | null;
+  item?: string;
+  awwUser?: string;
+  awwDevice?: string | null;
+  flagged?: boolean;
+  method?: AcknowledgementMethod;
+  ackBy?: string | null;
+  ackDevice?: string | null;
+  ackAt?: string | null;
+  ashaUser?: string | null;
+  ashaDevice?: string | null;
+}
+
+const ASSURANCE: Record<AcknowledgementMethod, AcknowledgementAssuranceLevel> = {
+  PENDING: "NONE",
+  MOTHER_OTP: "HIGH_MOTHER_OTP",
+  ONE_TAP_SMS: "HIGH_ONE_TAP_SMS",
+  OFFLINE_CANVAS_LOW_ASSURANCE: "LOW_OFFLINE_CANVAS",
+  INDEPENDENT_ASHA_CORROBORATION: "MEDIUM_ASHA_CORROBORATION",
+};
+
+/** Stock leaving the centre and the family's receipt are two separate records. */
+function mockRecords(
+  item: { handover_id: string; awc_id: string; batch_id: string | null; item_type: string; aww_user_id: string; initiated_at: string },
+  device: string | null,
+  method: AcknowledgementMethod,
+  ackBy: string | null,
+  ackDevice: string | null,
+  ackAt: string | null,
+): { stock_movement_record: StockMovementRecord; beneficiary_ack_record: BeneficiaryAckRecord } {
+  return {
+    stock_movement_record: {
+      event_type: "INVENTORY_STOCK_DEDUCTED",
+      handover_id: item.handover_id,
+      awc_id: item.awc_id,
+      batch_id: item.batch_id,
+      item_type: item.item_type,
+      deducted_by_user_id: item.aww_user_id,
+      device_id: device,
+      deducted_at: item.initiated_at,
+    },
+    beneficiary_ack_record: {
+      event_type: "BENEFICIARY_ACKNOWLEDGEMENT",
+      acknowledged: method !== "PENDING",
+      acknowledgement_method: method,
+      assurance_level: ASSURANCE[method],
+      verified_by_user_id: method === "PENDING" ? null : ackBy,
+      device_id: method === "PENDING" ? null : ackDevice,
+      acknowledged_at: method === "PENDING" ? null : ackAt,
+    },
+  };
+}
+
+/** The sample list's older rations get the same two records, worked out from how they were confirmed. */
+function withMockRecords(item: HandoverEvent): HandoverEvent {
+  const method: AcknowledgementMethod =
+    item.verification_path === "ASHA_COSIGN"
+      ? "INDEPENDENT_ASHA_CORROBORATION"
+      : item.verification_path === "OFFLINE_CANVAS"
+        ? "OFFLINE_CANVAS_LOW_ASSURANCE"
+        : item.verified_at
+          ? "ONE_TAP_SMS"
+          : "PENDING";
+  return {
+    ...item,
+    acknowledgement_method: method,
+    ...mockRecords(item, "DEV-AWW-PHONE", method, item.verified_by_user_id, null, item.verified_at),
+  };
 }
 
 const GIVEN_KEY = "ps:mock:given";
@@ -1873,20 +1976,45 @@ function saveMockGiven(list: MockGiven[]) {
 const FAMILY_ANSWERS_AFTER_MS = 15_000;
 
 function givenToHandover(item: MockGiven): HandoverEvent {
-  const answered = item.ack ?? (Date.now() - new Date(item.at).getTime() > FAMILY_ANSWERS_AFTER_MS ? "CONFIRMED" : undefined);
-  item = { ...item, ack: answered };
-  const status = item.ack === "CONFIRMED" ? "VERIFIED_COMPLETED" : item.ack === "DISPUTED" ? "DISPUTED" : "PENDING_BENEFICIARY_ACK";
+  const autoAnswered = !item.ack && Date.now() - new Date(item.at).getTime() > FAMILY_ANSWERS_AFTER_MS;
+  const ack = item.ack ?? (autoAnswered ? "CONFIRMED" : undefined);
+  const method: AcknowledgementMethod =
+    ack === "CONFIRMED" ? (item.method ?? "ONE_TAP_SMS") : "PENDING";
   const qrPresent = item.qrPresent ?? true;
   const noQrReason = qrPresent ? null : (item.noQrReason ?? null);
-  return {
+  // QR card + family's receipt = verified; no QR card = fallback; flagged patterns wait for the supervisor.
+  const status: HandoverStatus =
+    ack === "DISPUTED"
+      ? "DISPUTED"
+      : ack !== "CONFIRMED"
+        ? "PENDING_BENEFICIARY_ACK"
+        : item.flagged
+          ? "FLAGGED_FOR_REVIEW"
+          : qrPresent
+            ? "VERIFIED_COMPLETED"
+            : "FALLBACK_COMPLETED";
+  const ackAt = item.ackAt ?? (ack === "CONFIRMED" ? item.at : null);
+  const base: HandoverEvent = {
     ...MOCK_HANDOVERS[1],
     handover_id: item.id,
     pseudonym_id: item.pid,
+    awc_id: item.awc ?? MOCK_HANDOVERS[1].awc_id,
+    batch_id: item.batch ?? MOCK_HANDOVERS[1].batch_id,
+    item_type: item.item ?? MOCK_HANDOVERS[1].item_type,
+    aww_user_id: item.awwUser ?? MOCK_HANDOVERS[1].aww_user_id,
     status,
-    verification_path: item.ack === "CONFIRMED" ? "ONE_TAP_ACK" : null,
+    verification_path:
+      method === "INDEPENDENT_ASHA_CORROBORATION"
+        ? "ASHA_COSIGN"
+        : method === "OFFLINE_CANVAS_LOW_ASSURANCE"
+          ? "OFFLINE_CANVAS"
+          : method === "PENDING"
+            ? null
+            : method,
     initiated_at: item.at,
     captured_at_device_utc: item.at,
-    verified_at: item.ack === "CONFIRMED" ? item.at : null,
+    verified_at: ackAt,
+    verified_by_user_id: item.ackBy ?? null,
     child_qr_present: qrPresent,
     no_qr_reason: noQrReason,
     qr_reissue_recommended:
@@ -1894,7 +2022,26 @@ function givenToHandover(item: MockGiven): HandoverEvent {
     allowed_verification_paths: qrPresent
       ? ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"]
       : ["MOTHER_OTP", "ONE_TAP_SMS", "ASHA_COSIGN"],
+    flagged_for_review: Boolean(item.flagged),
+    aww_device_id: item.awwDevice ?? null,
+    asha_user_id: item.ashaUser ?? null,
+    asha_device_id: item.ashaDevice ?? null,
+    cosigned_at: method === "INDEPENDENT_ASHA_CORROBORATION" ? ackAt : null,
+    acknowledgement_method: method,
   };
+  return {
+    ...base,
+    ...mockRecords(base, item.awwDevice ?? null, method, item.ackBy ?? null, item.ackDevice ?? null, ackAt),
+  };
+}
+
+/** Marks one sample ration as received, keeping who confirmed it and from which phone. */
+function ackMockGiven(id: string, change: Partial<MockGiven>): MockGiven | null {
+  const found = mockGiven().find((item) => item.id === id);
+  if (!found) return null;
+  const next = { ...found, ack: "CONFIRMED" as const, ackAt: new Date().toISOString(), ...change };
+  saveMockGiven(mockGiven().map((item) => (item.id === id ? next : item)));
+  return next;
 }
 
 const mockChanges = new Map<string, Partial<CaseNamedResponse>>();
@@ -2263,12 +2410,23 @@ export function getMockFixture<T>(
   }
   if (m === "GET" && normalized === "/api/v1/handovers") {
     const status = new URLSearchParams(queryString).get("status");
-    const all = [...mockGiven().map(givenToHandover), ...MOCK_HANDOVERS];
+    const all = [...mockGiven().map(givenToHandover), ...MOCK_HANDOVERS.map(withMockRecords)];
     const items = all.filter((item) => !status || item.status === status);
     return { ...MOCK_HANDOVER_LIST, items, total: items.length } as T;
   }
   if (m === "GET" && normalized === "/api/v1/handovers/kpi") {
-    return MOCK_HANDOVER_KPI as T;
+    const recent = mockGiven().map(givenToHandover);
+    return {
+      ...MOCK_HANDOVER_KPI,
+      flagged_for_review_count:
+        (MOCK_HANDOVER_KPI.flagged_for_review_count ?? 0) + recent.filter((item) => item.flagged_for_review).length,
+      fallback_completed_count:
+        (MOCK_HANDOVER_KPI.fallback_completed_count ?? 0) +
+        recent.filter((item) => item.status === "FALLBACK_COMPLETED").length,
+      low_assurance_canvas_count:
+        (MOCK_HANDOVER_KPI.low_assurance_canvas_count ?? 0) +
+        recent.filter((item) => item.acknowledgement_method === "OFFLINE_CANVAS_LOW_ASSURANCE").length,
+    } as T;
   }
   if (m === "POST" && normalized === "/api/v1/handovers/initiate") {
     const req = mockBody(body);
@@ -2297,6 +2455,18 @@ export function getMockFixture<T>(
     const hid = `HO-${stamp}`;
     const at = new Date().toISOString();
     const token = `mock-ack-${stamp}`;
+    const device = typeof req.device_id === "string" && req.device_id ? req.device_id : null;
+    const days = (iso: string) => (Date.now() - new Date(iso).getTime()) / 86_400_000;
+    // Suspicious patterns flag the ration for the supervisor: the same child's card "lost" again within 90 days,
+    // or one phone giving 5 or more rations without a QR card in 30 days.
+    const repeatedLost =
+      noQrReason === "CARD_LOST" &&
+      mockGiven().some((item) => item.pid === pseudonymId && item.noQrReason === "CARD_LOST" && days(item.at) <= 90);
+    const deviceFallbacks =
+      !qrPresent && device
+        ? mockGiven().filter((item) => item.qrPresent === false && item.awwDevice === device && days(item.at) <= 30).length + 1
+        : 0;
+    const batch = typeof req.batch_id === "string" && req.batch_id.trim() ? req.batch_id.trim() : null;
     const given: MockGiven = {
       id: hid,
       token,
@@ -2304,12 +2474,20 @@ export function getMockFixture<T>(
       at,
       qrPresent,
       noQrReason,
+      awc: awcId,
+      batch,
+      item: itemType,
+      awwUser: mockPrincipal(effectiveRole).user_id,
+      awwDevice: device,
+      flagged: repeatedLost || deviceFallbacks >= 5,
     };
     saveMockGiven([given, ...mockGiven()].slice(0, 30));
     mockHandoverQrState.set(hid, qrPresent);
     const reissue = noQrReason === "CARD_LOST" || noQrReason === "NOT_ISSUED_YET";
     return {
       ...MOCK_HANDOVER_INITIATE,
+      ...givenToHandover(given),
+      debug_otp: MOCK_HANDOVER_INITIATE.debug_otp,
       handover_id: hid,
       pseudonym_id: pseudonymId,
       awc_id: awcId,
@@ -2329,12 +2507,15 @@ export function getMockFixture<T>(
   const handoverOtpMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/handovers\/([^/]+)\/confirm-otp$/) : null;
   if (handoverOtpMatch) {
-    return {
+    const hid = decodeURIComponent(handoverOtpMatch[1]);
+    const given = ackMockGiven(hid, { method: "MOTHER_OTP", ackBy: null, ackDevice: null });
+    if (given) return givenToHandover(given) as T;
+    return withMockRecords({
       ...MOCK_HANDOVERS[0],
-      handover_id: handoverOtpMatch[1],
+      handover_id: hid,
       status: "VERIFIED_COMPLETED",
       verification_path: "OTP",
-    } as T;
+    }) as T;
   }
   if (m === "POST" && normalized === "/api/v1/handovers/offline-confirm") {
     const req = mockBody(body);
@@ -2352,6 +2533,9 @@ export function getMockFixture<T>(
     if (suppliedQr) {
       parseMockChildQr(req.child_qr_payload);
     }
+    const device = typeof req.device_id === "string" ? req.device_id : null;
+    const done = hid ? ackMockGiven(hid, { method: "OFFLINE_CANVAS_LOW_ASSURANCE", ackDevice: device }) : null;
+    if (done) return givenToHandover(done) as T;
     return {
       ...MOCK_HANDOVERS[0],
       handover_id: hid ?? MOCK_HANDOVERS[0].handover_id,
@@ -2364,7 +2548,19 @@ export function getMockFixture<T>(
     } as T;
   }
   if (m === "POST" && normalized === "/api/v1/handovers/asha-cosign") {
+    // Only an ASHA signed in on her own phone may co-sign; the AWW cannot do it from her session.
+    if (effectiveRole !== "ASHA") {
+      throw new MockHttpError(403, "Only an ASHA can co-sign a ration hand-over.");
+    }
     const req = mockBody(body);
+    const ashaDevice = typeof req.device_id === "string" && req.device_id ? req.device_id : null;
+    const target = mockGiven().find((item) => item.id === req.handover_id);
+    if (target?.awwDevice && ashaDevice && target.awwDevice === ashaDevice) {
+      throw new MockHttpError(
+        409,
+        "ASHA co-sign must come from ASHA's own authenticated device, not the initiating AWW's device.",
+      );
+    }
     const qrPresent = req.child_qr_present !== false;
     const noQrReason = typeof req.no_qr_reason === "string" ? req.no_qr_reason : null;
     if (qrPresent) {
@@ -2375,10 +2571,23 @@ export function getMockFixture<T>(
     } else if (!noQrReason) {
       throw new MockHttpError(422, "no_qr_reason is required when child_qr_present is False");
     }
+    const ashaUser = mockPrincipal("ASHA").user_id;
+    if (target) {
+      const done = ackMockGiven(target.id, {
+        method: "INDEPENDENT_ASHA_CORROBORATION",
+        ackBy: ashaUser,
+        ackDevice: ashaDevice,
+        ashaUser,
+        ashaDevice,
+        qrPresent: target.qrPresent === false ? false : qrPresent,
+        noQrReason: target.qrPresent === false ? target.noQrReason : qrPresent ? null : noQrReason,
+      });
+      if (done) return givenToHandover(done) as T;
+    }
     return {
       ...MOCK_HANDOVERS[0],
       handover_id: String(req.handover_id ?? MOCK_HANDOVERS[0].handover_id),
-      status: "VERIFIED_BY_ASHA_COSIGN",
+      status: qrPresent ? "VERIFIED_COMPLETED" : "FALLBACK_COMPLETED",
       verification_path: "ASHA_COSIGN",
       child_qr_present: qrPresent,
       no_qr_reason: qrPresent ? null : noQrReason,
@@ -2405,7 +2614,15 @@ export function getMockFixture<T>(
     }
     if (m === "POST") {
       const choice = (mockBody(body) as { choice?: string }).choice === "DISPUTED" ? "DISPUTED" : "CONFIRMED";
-      if (given) saveMockGiven(mockGiven().map((item) => (item === given || item.id === given.id ? { ...item, ack: choice } : item)));
+      if (given) {
+        saveMockGiven(
+          mockGiven().map((item) =>
+            item.id === given.id
+              ? { ...item, ack: choice, method: "ONE_TAP_SMS" as const, ackAt: new Date().toISOString() }
+              : item,
+          ),
+        );
+      }
       return {
         ...MOCK_HANDOVER_ACK_SUBMIT,
         handover_id: given?.id ?? MOCK_HANDOVER_ACK_SUBMIT.handover_id,

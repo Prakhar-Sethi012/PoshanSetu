@@ -586,7 +586,21 @@
     "worker_side": "तुम्ही तुमच्या फोनवर नोंद करा",
     "no_phone": "लाभार्थ्याकडे फोन नाही?",
     "no_phone_sub": "आवाज ऐकवा, मग लाभार्थी तुमच्या फोनवर सही करतात.",
-    "cannot_mark": "लाभार्थ्याने रेशन मिळाले नाही असे सांगितले, म्हणून हे 'दिले' म्हणून नोंदवता येणार नाही."
+    "cannot_mark": "लाभार्थ्याने रेशन मिळाले नाही असे सांगितले, म्हणून हे 'दिले' म्हणून नोंदवता येणार नाही.",
+    "PENDING_SYNC": "पाठवणे बाकी",
+    "FALLBACK_COMPLETED": "QR कार्डशिवाय पूर्ण",
+    "FLAGGED_FOR_REVIEW": "तपासणीसाठी चिन्हांकित",
+    "REJECTED": "नाकारले",
+    "stock_deducted": "साठा कमी केला",
+    "ack_PENDING": "मिळाल्याची खात्री बाकी",
+    "ack_MOTHER_OTP": "मिळाले · आईचा OTP",
+    "ack_ONE_TAP_SMS": "मिळाले · 1-टॅप SMS",
+    "ack_OFFLINE_CANVAS_LOW_ASSURANCE": "मिळाले · सही (कमी खात्री)",
+    "ack_INDEPENDENT_ASHA_CORROBORATION": "आशाकडून खात्री (स्वतंत्र)",
+    "low_assurance": "कमी खात्रीची ऑफलाइन सही",
+    "low_assurance_short": "फक्त सही",
+    "flagged_notice": "हे रेशन संशयास्पद पद्धतीशी जुळते. तुमचे पर्यवेक्षक तपासतील.",
+    "rejected_notice": "मुलाचे QR कार्ड तपासता आले नाही. पुन्हा स्कॅन करा किंवा 'नाही' निवडा."
   },
   "cosign": {
     "title": "रेशन तपासणी",
@@ -1015,5 +1029,21 @@
     "otp": "4 अंकी OTP",
     "change": "नंबर बदला",
     "new": "नवीन कुटुंब? येथे नोंदणी करा"
+  },
+  "risk": {
+    "title": "फसवणूक धोक्याच्या सूचना",
+    "none": "सध्या कोणतीही सूचना नाही.",
+    "HIGH": "जास्त",
+    "MEDIUM": "मध्यम",
+    "QR_LESS_RATE_EXCEEDED": "QR कार्डशिवाय खूप रेशन",
+    "MONTH_OVER_MONTH_SURGE": "QR नसलेल्या रेशनमध्ये अचानक वाढ",
+    "REPEATED_CARD_LOST": "एकाच मुलाचे कार्ड पुन्हा हरवले",
+    "SAME_DEVICE_FALLBACK_CONCENTRATION": "एका फोनवरून खूप QR नसलेले रेशन",
+    "UNUSUAL_ASHA_COSIGN_PAIRING": "एकच AWW–आशा जोडी बहुतेक खात्री करते",
+    "act_SUPERVISOR_ALERT": "कृती: पर्यवेक्षक तपासणी",
+    "act_ANOMALY_ALERT": "कृती: वाढीची चौकशी करा",
+    "act_INVESTIGATE_BENEFICIARY": "कृती: या लाभार्थ्याची चौकशी करा",
+    "act_DEVICE_RISK_FLAG": "कृती: या फोनची तपासणी करा",
+    "act_SUPERVISOR_REVIEW": "कृती: पर्यवेक्षक आढावा"
   }
 }

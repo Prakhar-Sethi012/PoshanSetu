@@ -173,16 +173,50 @@ describe("single child QR handover mocks", () => {
       }),
     ).rejects.toMatchObject({ status: 409 });
 
-    // ASHA co-sign without Child QR succeeds with no_qr_reason
-    const cosign = await mockClient.post<{ status: string; child_qr_present: boolean }>(
-      "/api/v1/handovers/asha-cosign",
-      {
+    // The AWW cannot co-sign from her own session: 403
+    await expect(
+      mockClient.post("/api/v1/handovers/asha-cosign", {
         handover_id: noQr.handover_id,
         child_qr_present: false,
         no_qr_reason: "CARD_LOST",
-      },
-    );
-    expect(cosign.status).toBe("VERIFIED_BY_ASHA_COSIGN");
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+
+    // ASHA co-sign without Child QR, from ASHA's own login, completes as a fallback
+    const ashaClient = new PoshanApiClient({ mode: "mock", baseUrl: "", devRole: "ASHA" });
+    const cosign = await ashaClient.post<HandoverInitiateResponse>("/api/v1/handovers/asha-cosign", {
+      handover_id: noQr.handover_id,
+      child_qr_present: false,
+      no_qr_reason: "CARD_LOST",
+      device_id: "DEV-ASHA-PHONE",
+    });
+    expect(cosign.status).toBe("FALLBACK_COMPLETED");
     expect(cosign.child_qr_present).toBe(false);
+    // Stock leaving the centre and the family's receipt stay separate records
+    expect(cosign.stock_movement_record?.event_type).toBe("INVENTORY_STOCK_DEDUCTED");
+    expect(cosign.beneficiary_ack_record?.acknowledgement_method).toBe("INDEPENDENT_ASHA_CORROBORATION");
+    expect(cosign.beneficiary_ack_record?.assurance_level).toBe("MEDIUM_ASHA_CORROBORATION");
+  });
+
+  it("rejects ASHA co-sign from the AWW's own phone with 409", async () => {
+    const aww = new PoshanApiClient({ mode: "mock", baseUrl: "", devRole: "AWW" });
+    const asha = new PoshanApiClient({ mode: "mock", baseUrl: "", devRole: "ASHA" });
+    const started = await aww.post<HandoverInitiateResponse>("/api/v1/handovers/initiate", {
+      pseudonym_id: "PS-GDC-208C1F",
+      awc_id: "AWC-GDC-001",
+      item_type: "THR_ENERGIZED_MIX",
+      child_qr_present: false,
+      no_qr_reason: "CARD_FORGOTTEN",
+      device_id: "DEV-SHARED",
+    });
+    expect(started.beneficiary_ack_record?.acknowledged).toBe(false);
+    await expect(
+      asha.post("/api/v1/handovers/asha-cosign", {
+        handover_id: started.handover_id,
+        child_qr_present: false,
+        no_qr_reason: "CARD_FORGOTTEN",
+        device_id: "DEV-SHARED",
+      }),
+    ).rejects.toMatchObject({ status: 409 });
   });
 });

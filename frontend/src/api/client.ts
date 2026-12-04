@@ -94,6 +94,24 @@ interface InternalRequestOptions {
   skipAuthRefresh?: boolean;
 }
 
+/**
+ * A stable ID for this phone, sent as X-Device-Id so the server can tell the AWW's phone from the ASHA's.
+ * It is kept per signed-in user, so two people sharing one test browser still look like two phones.
+ */
+export function deviceIdFor(userId: string | null | undefined): string {
+  const key = `ps:device-id:${userId ?? "signed-out"}`;
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved) return saved;
+    const bytes = crypto.getRandomValues(new Uint8Array(8));
+    const id = `DEV-${Array.from(bytes, (part) => part.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+    localStorage.setItem(key, id);
+    return id;
+  } catch {
+    return `DEV-${userId ?? "UNKNOWN"}`;
+  }
+}
+
 export class PoshanApiClient {
   private config: ApiClientConfig;
   private principal: Principal | null = null;
@@ -233,6 +251,11 @@ export class PoshanApiClient {
     this.principal = res.principal;
   }
 
+  /** This phone's device ID for the signed-in user (also sent as the X-Device-Id header). */
+  getDeviceId(): string {
+    return deviceIdFor(this.principal?.user_id);
+  }
+
   private buildHeaders(initHeaders?: HeadersInit, body?: BodyInit | null): Headers {
     const headers = new Headers(initHeaders);
     const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
@@ -241,6 +264,10 @@ export class PoshanApiClient {
       headers.delete("Content-Type");
     } else if (!headers.has("Content-Type") && body !== undefined) {
       headers.set("Content-Type", "application/json");
+    }
+
+    if (!headers.has("X-Device-Id")) {
+      headers.set("X-Device-Id", this.getDeviceId());
     }
 
     if (this.config.jwtToken) {

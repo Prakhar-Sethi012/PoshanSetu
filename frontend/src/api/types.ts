@@ -62,9 +62,17 @@ export type ClosureOutcome =
   | "MIGRATED_OUT"
   | "DIED";
 
-export type HandoverStatus =
+/** Explicit delivery statuses of the QR-first handover flow. PENDING_SYNC is the phone's own state before the server has the record. */
+export type HandoverDeliveryStatus =
   | "PENDING_BENEFICIARY_ACK"
+  | "PENDING_SYNC"
   | "VERIFIED_COMPLETED"
+  | "FALLBACK_COMPLETED"
+  | "FLAGGED_FOR_REVIEW"
+  | "REJECTED";
+
+export type HandoverStatus =
+  | HandoverDeliveryStatus
   | "VERIFIED_BY_ASHA_COSIGN"
   | "DISPUTED"
   | "EXPIRED_UNCONFIRMED";
@@ -694,6 +702,59 @@ export interface QualityScoreRow {
 
 export type NoQrReason = "CARD_FORGOTTEN" | "CARD_LOST" | "NOT_ISSUED_YET";
 
+export type AcknowledgementMethod =
+  | "PENDING"
+  | "MOTHER_OTP"
+  | "ONE_TAP_SMS"
+  | "OFFLINE_CANVAS_LOW_ASSURANCE"
+  | "INDEPENDENT_ASHA_CORROBORATION";
+
+export type AcknowledgementAssuranceLevel =
+  | "NONE"
+  | "LOW_OFFLINE_CANVAS"
+  | "MEDIUM_ASHA_CORROBORATION"
+  | "HIGH_MOTHER_OTP"
+  | "HIGH_ONE_TAP_SMS";
+
+/** Inventory leaves the centre: recorded at initiation, separate from the family's receipt. */
+export interface StockMovementRecord {
+  event_type: "INVENTORY_STOCK_DEDUCTED";
+  handover_id: string;
+  awc_id: string;
+  batch_id: string | null;
+  item_type: string;
+  deducted_by_user_id: string;
+  device_id: string | null;
+  deducted_at: string;
+}
+
+/** The family's receipt (or ASHA's independent corroboration), recorded separately from stock. */
+export interface BeneficiaryAckRecord {
+  event_type: "BENEFICIARY_ACKNOWLEDGEMENT";
+  acknowledged: boolean;
+  acknowledgement_method: AcknowledgementMethod;
+  assurance_level: AcknowledgementAssuranceLevel;
+  verified_by_user_id: string | null;
+  device_id: string | null;
+  acknowledged_at: string | null;
+}
+
+export type AntiCollusionIndicatorCode =
+  | "QR_LESS_RATE_EXCEEDED"
+  | "MONTH_OVER_MONTH_SURGE"
+  | "REPEATED_CARD_LOST"
+  | "SAME_DEVICE_FALLBACK_CONCENTRATION"
+  | "UNUSUAL_ASHA_COSIGN_PAIRING";
+
+export interface AntiCollusionIndicator {
+  indicator: AntiCollusionIndicatorCode;
+  severity: "HIGH" | "MEDIUM";
+  action: "SUPERVISOR_ALERT" | "ANOMALY_ALERT" | "INVESTIGATE_BENEFICIARY" | "DEVICE_RISK_FLAG" | "SUPERVISOR_REVIEW" | string;
+  detail?: string | null;
+  subject_id?: string | null;
+  value?: number | null;
+}
+
 export interface HandoverInitiateRequest {
   pseudonym_id: string;
   awc_id: string;
@@ -702,6 +763,7 @@ export interface HandoverInitiateRequest {
   child_qr_payload?: string | null;
   no_qr_reason?: NoQrReason | null;
   batch_id?: string | null;
+  device_id?: string | null;
   audio_played_flag?: boolean;
   captured_at_device_utc?: string | null;
 }
@@ -716,6 +778,7 @@ export interface HandoverOfflineConfirmRequest {
   item_type?: string | null;
   signature_hash?: string | null;
   signature_payload_b64?: string | null;
+  device_id?: string | null;
   audio_played_flag: boolean;
   captured_at_device_utc?: string | null;
 }
@@ -725,6 +788,7 @@ export interface HandoverAshaCosignRequest {
   child_qr_present: boolean;
   child_qr_payload?: string | null;
   no_qr_reason?: NoQrReason | null;
+  device_id?: string | null;
   notes?: string | null;
 }
 
@@ -746,6 +810,14 @@ export interface HandoverEvent {
   no_qr_reason: NoQrReason | string | null;
   qr_reissue_recommended: boolean;
   allowed_verification_paths: string[];
+  flagged_for_review?: boolean;
+  aww_device_id?: string | null;
+  asha_user_id?: string | null;
+  asha_device_id?: string | null;
+  cosigned_at?: string | null;
+  acknowledgement_method?: AcknowledgementMethod | null;
+  stock_movement_record?: StockMovementRecord | null;
+  beneficiary_ack_record?: BeneficiaryAckRecord | null;
 }
 
 export type HandoverListItem = HandoverEvent;
@@ -764,6 +836,10 @@ export interface HandoverKpiResponse {
   no_qr_handovers: number;
   no_qr_rate_pct: number;
   no_qr_anomaly_alert: boolean;
+  flagged_for_review_count?: number;
+  fallback_completed_count?: number;
+  low_assurance_canvas_count?: number;
+  anti_collusion_indicators?: AntiCollusionIndicator[];
 }
 
 export interface HandoverListResponse {
