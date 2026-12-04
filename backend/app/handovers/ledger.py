@@ -51,7 +51,37 @@ def is_demo_mock_sms() -> bool:
     return settings.env == "demo" and settings.mock_sms
 
 
+_NO_QR_MARKER_PREFIX = "NO_QR:"
+_DEFAULT_STOCK_LOT = "THR-DEFAULT"
+_OFFLINE_NO_QR_DETAIL = (
+    "Offline canvas confirmation requires scanning the child's unique QR card. "
+    "Complete this handover via Mother 4-digit OTP, Mother 1-tap SMS link, or ASHA QR Co-Sign."
+)
+
+
+def encode_no_qr_marker(reason: str | None) -> str | None:
+    if not reason:
+        return None
+    return f"{_NO_QR_MARKER_PREFIX}{reason}"
+
+
+def decode_qr_metadata(event: HandoverEvent) -> tuple[bool, str | None, bool]:
+    marker = event.signature_hash or ""
+    if marker.startswith(_NO_QR_MARKER_PREFIX):
+        reason = marker[len(_NO_QR_MARKER_PREFIX) :] or None
+        reissue = reason in {"CARD_LOST", "NOT_ISSUED_YET"}
+        return False, reason, reissue
+    return True, None, False
+
+
+def allowed_verification_paths_for(child_qr_present: bool) -> list[str]:
+    if child_qr_present:
+        return ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"]
+    return ["MOTHER_OTP", "ONE_TAP_SMS", "ASHA_COSIGN"]
+
+
 def to_event_response(event: HandoverEvent) -> HandoverEventResponse:
+    child_qr_present, no_qr_reason, qr_reissue_recommended = decode_qr_metadata(event)
     return HandoverEventResponse(
         handover_id=event.handover_id,
         pseudonym_id=event.pseudonym_id,
@@ -66,6 +96,10 @@ def to_event_response(event: HandoverEvent) -> HandoverEventResponse:
         initiated_at=event.initiated_at,
         verified_at=event.verified_at,
         verified_by_user_id=event.verified_by_user_id,
+        child_qr_present=child_qr_present,
+        no_qr_reason=no_qr_reason,
+        qr_reissue_recommended=qr_reissue_recommended,
+        allowed_verification_paths=allowed_verification_paths_for(child_qr_present),
     )
 
 
@@ -95,28 +129,44 @@ class HandoverLedgerService:
         await apply_rls_context(db, principal)
         now = clock.get_now()
 
-        child_qr = await verify_qr_payload(
-            req.child_qr,
-            expected_type=QrPayloadType.CHILD_CARD,
-            db=db,
-            actor_id=principal.user_id,
-            now=now,
-        )
-        batch_qr = await verify_qr_payload(
-            req.batch_qr,
-            expected_type=QrPayloadType.THR_BATCH,
-            db=db,
-            actor_id=principal.user_id,
-            now=now,
-        )
+        verified_child_awc: str | None = None
+        if req.child_qr_present:
+            assert req.child_qr_payload is not None
+            child_qr = await verify_qr_payload(
+                req.child_qr_payload,
+                expected_type=QrPayloadType.CHILD_CARD,
+                db=db,
+                actor_id=principal.user_id,
+                now=now,
+            )
+            if child_qr.pseudonym_id != req.pseudonym_id:
+                await log_audit_event(
+                    db,
+                    actor_id=principal.user_id,
+                    action="QR_VERIFY_FAILED",
+                    target_id=req.pseudonym_id,
+                    payload={
+                        "reason": "Child QR pseudonym mismatch",
+                        "expected_pseudonym_id": req.pseudonym_id,
+                        "actual_pseudonym_id": child_qr.pseudonym_id,
+                    },
+                )
+                await db.commit()
+                raise HTTPException(
+                    status_code=400,
+                    detail="Scanned Child QR does not match requested pseudonym_id",
+                )
+            verified_child_awc = child_qr.awc_id
 
         ben = await db.scalar(
-            select(Beneficiary).where(Beneficiary.pseudonym_id == child_qr.pseudonym_id)
+            select(Beneficiary).where(Beneficiary.pseudonym_id == req.pseudonym_id)
         )
         if ben is None:
             raise HTTPException(status_code=404, detail="Beneficiary not found or outside RLS scope")
-        if child_qr.awc_id != ben.awc_id:
-            raise HTTPException(status_code=400, detail="Child QR awc_id does not match beneficiary record")
+        if ben.awc_id != req.awc_id or (
+            verified_child_awc is not None and verified_child_awc != ben.awc_id
+        ):
+            raise HTTPException(status_code=400, detail="Child AWC does not match beneficiary record")
         if principal.role == Role.AWW and principal.awc_id and principal.awc_id != ben.awc_id:
             raise HTTPException(status_code=403, detail="AWW cannot initiate handover outside own AWC")
 
@@ -130,17 +180,20 @@ class HandoverLedgerService:
         )
 
         captured_at = req.captured_at_device_utc or now
+        stock_lot = (req.batch_id or "").strip() or _DEFAULT_STOCK_LOT
+        signature_marker = None if req.child_qr_present else encode_no_qr_marker(req.no_qr_reason)
+
         event = HandoverEvent(
             handover_id=handover_id,
             pseudonym_id=ben.pseudonym_id,
             awc_id=ben.awc_id,
             aww_user_id=principal.user_id,
-            batch_id=batch_qr.batch_id or "",
-            item_type=batch_qr.item_type or "",
+            batch_id=stock_lot,
+            item_type=req.item_type.strip(),
             status=HandoverStatus.PENDING_BENEFICIARY_ACK.value,
             verification_path=None,
             ack_token_hash=sha256_hex(ack_token),
-            signature_hash=None,
+            signature_hash=signature_marker,
             audio_played_flag=req.audio_played_flag,
             captured_at_device_utc=captured_at,
             initiated_at=now,
@@ -182,6 +235,9 @@ class HandoverLedgerService:
                 "awc_id": ben.awc_id,
                 "batch_id": event.batch_id,
                 "item_type": event.item_type,
+                "child_qr_present": req.child_qr_present,
+                "no_qr_reason": req.no_qr_reason,
+                "qr_reissue_recommended": req.no_qr_reason in {"CARD_LOST", "NOT_ISSUED_YET"},
             },
         )
         await db.commit()
@@ -199,6 +255,9 @@ class HandoverLedgerService:
         principal: Principal,
     ) -> HandoverKpiResponse:
         await apply_rls_context(db, principal)
+        now = clock.get_now()
+        cutoff_30d = now - timedelta(days=30)
+
         stmt = select(
             func.coalesce(
                 func.sum(
@@ -251,14 +310,61 @@ class HandoverLedgerService:
                 0,
             ).label("expired"),
             func.count(HandoverEvent.handover_id).label("total"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            HandoverEvent.signature_hash.like(f"{_NO_QR_MARKER_PREFIX}%"),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("no_qr_total"),
         )
         row = (await db.execute(stmt)).one()
+
+        awc_30d_rows = (
+            await db.execute(
+                select(
+                    HandoverEvent.awc_id,
+                    func.count(HandoverEvent.handover_id).label("tot_30d"),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (
+                                    HandoverEvent.signature_hash.like(f"{_NO_QR_MARKER_PREFIX}%"),
+                                    1,
+                                ),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ).label("no_qr_30d"),
+                )
+                .where(HandoverEvent.initiated_at >= cutoff_30d)
+                .group_by(HandoverEvent.awc_id)
+            )
+        ).all()
+
+        recent_total = sum(int(r.tot_30d or 0) for r in awc_30d_rows)
+        recent_no_qr = sum(int(r.no_qr_30d or 0) for r in awc_30d_rows)
+        no_qr_rate_pct = round((recent_no_qr / recent_total) * 100.0, 2) if recent_total > 0 else 0.0
+        no_qr_anomaly_alert = any(
+            int(r.tot_30d or 0) >= 5 and ((int(r.no_qr_30d or 0) / int(r.tot_30d)) * 100.0) > 20.0
+            for r in awc_30d_rows
+        )
+
         return HandoverKpiResponse(
             verified_deliveries=int(row.verified or 0),
             pending_ack=int(row.pending or 0),
             disputed=int(row.disputed or 0),
             expired_unconfirmed=int(row.expired or 0),
             total_handovers=int(row.total or 0),
+            no_qr_handovers=int(row.no_qr_total or 0),
+            no_qr_rate_pct=no_qr_rate_pct,
+            no_qr_anomaly_alert=no_qr_anomaly_alert,
         )
 
     async def record_offline_confirm(
@@ -271,19 +377,13 @@ class HandoverLedgerService:
     ) -> HandoverEventResponse:
         await apply_rls_context(db, principal)
         now = clock.get_now()
+
+        if not req.child_qr_present:
+            raise HTTPException(status_code=409, detail=_OFFLINE_NO_QR_DETAIL)
+
         sig_hash = (req.signature_hash or "").strip()
         if not sig_hash and req.signature_payload_b64:
             sig_hash = sha256_hex(req.signature_payload_b64.strip())
-        if len(sig_hash) < 8:
-            raise HTTPException(
-                status_code=422,
-                detail="Offline canvas confirm requires signature_hash or signature_payload_b64",
-            )
-        if not req.audio_played_flag:
-            raise HTTPException(
-                status_code=422,
-                detail="Offline canvas confirm requires audio_played_flag=true",
-            )
 
         captured_at = req.captured_at_device_utc or now
         if req.handover_id:
@@ -293,6 +393,54 @@ class HandoverLedgerService:
             if event is None:
                 raise HTTPException(status_code=404, detail="Handover event not found")
             assert_pending_handover(event)
+
+            init_qr_present, _, _ = decode_qr_metadata(event)
+            supplied_qr = (req.child_qr_payload or "").strip()
+            if not init_qr_present and not supplied_qr:
+                raise HTTPException(status_code=409, detail=_OFFLINE_NO_QR_DETAIL)
+
+            if supplied_qr:
+                verified_child = await verify_qr_payload(
+                    supplied_qr,
+                    expected_type=QrPayloadType.CHILD_CARD,
+                    db=db,
+                    actor_id=principal.user_id,
+                    now=now,
+                    commit_on_error=auto_commit,
+                )
+                if (
+                    verified_child.pseudonym_id != event.pseudonym_id
+                    or verified_child.awc_id != event.awc_id
+                ):
+                    await log_audit_event(
+                        db,
+                        actor_id=principal.user_id,
+                        action="QR_VERIFY_FAILED",
+                        target_id=event.handover_id,
+                        payload={
+                            "reason": "Offline confirm child QR mismatch",
+                            "expected_pseudonym_id": event.pseudonym_id,
+                            "actual_pseudonym_id": verified_child.pseudonym_id,
+                        },
+                    )
+                    if auto_commit:
+                        await db.commit()
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Scanned child QR does not match handover record",
+                    )
+
+            if len(sig_hash) < 8:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Offline canvas confirm requires signature_hash or signature_payload_b64",
+                )
+            if not req.audio_played_flag:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Offline canvas confirm requires audio_played_flag=true",
+                )
+
             event.status = HandoverStatus.VERIFIED_COMPLETED.value
             event.verification_path = "OFFLINE_CANVAS"
             event.signature_hash = sig_hash
@@ -302,46 +450,60 @@ class HandoverLedgerService:
             event.verified_by_user_id = principal.user_id
             await self._otp_store.delete_otp(event.handover_id)
         else:
-            if req.child_qr and req.batch_qr:
-                child = await verify_qr_payload(
-                    req.child_qr,
-                    expected_type=QrPayloadType.CHILD_CARD,
-                    db=db,
-                    actor_id=principal.user_id,
-                    now=now,
-                    commit_on_error=auto_commit,
+            supplied_qr = (req.child_qr_payload or "").strip()
+            if not supplied_qr:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Offline confirm without handover_id requires child_qr_payload",
                 )
-                batch = await verify_qr_payload(
-                    req.batch_qr,
-                    expected_type=QrPayloadType.THR_BATCH,
-                    db=db,
+            child = await verify_qr_payload(
+                supplied_qr,
+                expected_type=QrPayloadType.CHILD_CARD,
+                db=db,
+                actor_id=principal.user_id,
+                now=now,
+                commit_on_error=auto_commit,
+            )
+            if req.pseudonym_id and req.pseudonym_id.strip() != child.pseudonym_id:
+                await log_audit_event(
+                    db,
                     actor_id=principal.user_id,
-                    now=now,
-                    commit_on_error=auto_commit,
+                    action="QR_VERIFY_FAILED",
+                    target_id=req.pseudonym_id.strip(),
+                    payload={
+                        "reason": "Offline confirm child QR pseudonym mismatch",
+                        "expected_pseudonym_id": req.pseudonym_id.strip(),
+                        "actual_pseudonym_id": child.pseudonym_id,
+                    },
                 )
-                pseudonym_id = child.pseudonym_id or ""
-                awc_id = child.awc_id or ""
-                batch_id = batch.batch_id or ""
-                item_type = batch.item_type or ""
-            else:
-                pseudonym_id = (req.pseudonym_id or "").strip()
-                batch_id = (req.batch_id or "").strip()
-                item_type = (req.item_type or "THR_RATION").strip()
-                awc_id = (req.awc_id or principal.awc_id or "").strip()
-                if not pseudonym_id or not batch_id:
-                    raise HTTPException(
-                        status_code=422,
-                        detail="Offline confirm without handover_id requires child_qr+batch_qr or pseudonym_id+batch_id",
-                    )
+                if auto_commit:
+                    await db.commit()
+                raise HTTPException(
+                    status_code=400,
+                    detail="Scanned child QR does not match requested pseudonym_id",
+                )
+            if len(sig_hash) < 8:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Offline canvas confirm requires signature_hash or signature_payload_b64",
+                )
+            if not req.audio_played_flag:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Offline canvas confirm requires audio_played_flag=true",
+                )
+
+            pseudonym_id = child.pseudonym_id or ""
+            awc_id = (req.awc_id or child.awc_id or "").strip()
+            batch_id = (req.batch_id or "").strip() or _DEFAULT_STOCK_LOT
+            item_type = (req.item_type or "THR_ENERGIZED_MIX").strip()
 
             ben = await db.scalar(
                 select(Beneficiary).where(Beneficiary.pseudonym_id == pseudonym_id)
             )
             if ben is None:
                 raise HTTPException(status_code=404, detail="Beneficiary not found or outside RLS scope")
-            if not awc_id:
-                awc_id = ben.awc_id
-            elif awc_id != ben.awc_id:
+            if awc_id != ben.awc_id or child.awc_id != ben.awc_id:
                 raise HTTPException(status_code=400, detail="awc_id does not match beneficiary record")
 
             event = HandoverEvent(
@@ -373,6 +535,7 @@ class HandoverLedgerService:
                 "pseudonym_id": event.pseudonym_id,
                 "batch_id": event.batch_id,
                 "signature_hash": sig_hash,
+                "child_qr_present": True,
             },
         )
         if auto_commit:
@@ -390,21 +553,6 @@ class HandoverLedgerService:
         await apply_rls_context(db, principal)
         now = clock.get_now()
 
-        child_qr = await verify_qr_payload(
-            req.child_qr,
-            expected_type=QrPayloadType.CHILD_CARD,
-            db=db,
-            actor_id=principal.user_id,
-            now=now,
-        )
-        batch_qr = await verify_qr_payload(
-            req.batch_qr,
-            expected_type=QrPayloadType.THR_BATCH,
-            db=db,
-            actor_id=principal.user_id,
-            now=now,
-        )
-
         event = await db.scalar(
             select(HandoverEvent).where(HandoverEvent.handover_id == req.handover_id)
         )
@@ -412,29 +560,36 @@ class HandoverLedgerService:
             raise HTTPException(status_code=404, detail="Handover event not found or outside RLS scope")
         assert_pending_handover(event)
 
-        if (
-            child_qr.pseudonym_id != event.pseudonym_id
-            or child_qr.awc_id != event.awc_id
-            or batch_qr.batch_id != event.batch_id
-        ):
-            await log_audit_event(
-                db,
+        if req.child_qr_present:
+            assert req.child_qr_payload is not None
+            child_qr = await verify_qr_payload(
+                req.child_qr_payload,
+                expected_type=QrPayloadType.CHILD_CARD,
+                db=db,
                 actor_id=principal.user_id,
-                action="QR_VERIFY_FAILED",
-                target_id=event.handover_id,
-                payload={
-                    "reason": "ASHA co-sign QR metadata mismatch",
-                    "expected_pseudonym_id": event.pseudonym_id,
-                    "actual_pseudonym_id": child_qr.pseudonym_id,
-                    "expected_batch_id": event.batch_id,
-                    "actual_batch_id": batch_qr.batch_id,
-                },
+                now=now,
             )
-            await db.commit()
-            raise HTTPException(
-                status_code=400,
-                detail="Scanned child or batch QR does not match handover record",
-            )
+            if child_qr.pseudonym_id != event.pseudonym_id or child_qr.awc_id != event.awc_id:
+                await log_audit_event(
+                    db,
+                    actor_id=principal.user_id,
+                    action="QR_VERIFY_FAILED",
+                    target_id=event.handover_id,
+                    payload={
+                        "reason": "ASHA co-sign child QR metadata mismatch",
+                        "expected_pseudonym_id": event.pseudonym_id,
+                        "actual_pseudonym_id": child_qr.pseudonym_id,
+                        "expected_awc_id": event.awc_id,
+                        "actual_awc_id": child_qr.awc_id,
+                    },
+                )
+                await db.commit()
+                raise HTTPException(
+                    status_code=400,
+                    detail="Scanned child QR does not match handover record",
+                )
+        elif not (event.signature_hash or "").startswith(_NO_QR_MARKER_PREFIX):
+            event.signature_hash = encode_no_qr_marker(req.no_qr_reason)
 
         event.status = HandoverStatus.VERIFIED_BY_ASHA_COSIGN.value
         event.verification_path = "ASHA_COSIGN"
@@ -450,6 +605,8 @@ class HandoverLedgerService:
             payload={
                 "pseudonym_id": event.pseudonym_id,
                 "batch_id": event.batch_id,
+                "child_qr_present": req.child_qr_present,
+                "no_qr_reason": req.no_qr_reason,
                 "notes": req.notes,
             },
         )

@@ -1,9 +1,9 @@
 # PoshanSetu — Complete Frontend API Contract & Integration Audit
 
 > **Generated from Live FastAPI OpenAPI Schema** (`create_app().openapi()` with `ENV=demo`)  
-> **Machine-Readable Spec:** `docs/openapi.json` (`100` paths / `101` operations)  
+> **Machine-Readable Spec:** `docs/openapi.json` (`102` paths / `103` operations)  
 > **Backend Base Version:** `0.1.0` (`PoshanSetu API`)  
-> **Last Synced:** Overflow Digest Queuing, Life-Threatening Emergency Bypass & Scheduled Digest Flusher (`POST /api/v1/notifications/flush-digest`, `OVERFLOW_DIGEST` -> `DIGEST_QUEUED`/`DIGEST_SENT`, emergency cap bypass)
+> **Last Synced:** Single Child Unique QR Scan + Yes/No Fallback (`child_qr_present`, `no_qr_reason`, `qr_reissue_recommended`, `allowed_verification_paths`, `409` solo-offline guard, `no_qr_rate_pct` / `no_qr_anomaly_alert`, zero packet QR at handover)
 
 ---
 
@@ -145,7 +145,7 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ---
 
-## 3. Complete Endpoint Reference (All 93 Paths / 94 Operations)
+## 3. Complete Endpoint Reference (All 102 Paths / 103 Operations)
 
 > Unless noted otherwise, `Content-Type` for JSON endpoints is `application/json`. Nullable fields may be omitted when `null` or returned explicitly as `null`.
 
@@ -278,7 +278,7 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   - Valid `event_type` values: `"CONSENT_OFFLINE_WITNESS"`, `"HANDOVER_OFFLINE_CONFIRM"`, `"MEASUREMENT_REMEASURE"`, `"CASE_CLOSURE_PROOF"`.
   - Required per-`event_type` payload keys:
     - `CONSENT_OFFLINE_WITNESS`: matches `OfflineWitnessConsentRequest` (`captured_at_device_utc` auto-filled from event).
-    - `HANDOVER_OFFLINE_CONFIRM`: matches `HandoverOfflineConfirmRequest` (`handover_id` or `child_qr`+`batch_qr`, `signature_hash`/`signature_payload_b64`, `audio_played_flag: true`).
+    - `HANDOVER_OFFLINE_CONFIRM`: matches `HandoverOfflineConfirmRequest` (`handover_id` or `child_qr_payload`, `child_qr_present: true`, `signature_hash`/`signature_payload_b64`, `audio_played_flag: true`). Returns `status: "CONFLICT"` if `child_qr_present: false` or the handover was initiated without scanning the child's unique QR card.
     - `MEASUREMENT_REMEASURE`: `{ "pseudonym_id": "...", "weight_kg": 7.4, "height_cm": 77.0, "posture": "RECUMBENT", "muac_cm": 11.8, "oedema_grade": "NONE", "measurement_date": "2026-11-28", "danger_signs": [], "appetite_test_passed": true }` — runs WHO Quality Guardian + Clinical Engine and creates/updates cases!
     - `CASE_CLOSURE_PROOF`: `{ "case_id": "CASE-...", "closure_outcome": "RECOVERED_AT_AWC", "closure_proof": { "measurement_id": "MEAS-..." } }`.
 - **Response (`200` `OutboxBatchResponse`):**
@@ -1071,7 +1071,7 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 
 ---
 
-### 3.12 Anti-Ghost Dual-Party Ration Handovers (`/api/v1/handovers`)
+### 3.12 Anti-Ghost Dual-Party Ration Handovers (`/api/v1/handovers`) — QR-First + Yes/No Fallback
 
 #### `GET /api/v1/handovers`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO` (**`DPO` and `PHC_MO` rejected with `HTTP 403`**)
@@ -1086,7 +1086,7 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
 {
   "items": [
     {
-      "handover_id": "ho-12ab34cd56ef",
+      "handover_id": "HO-GDC-001",
       "pseudonym_id": "PS-GDC-104A2B",
       "awc_id": "AWC-GDC-001",
       "aww_user_id": "demo-aww-01",
@@ -1098,7 +1098,11 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
       "captured_at_device_utc": "2026-11-28T10:50:00Z",
       "initiated_at": "2026-11-28T10:50:00Z",
       "verified_at": null,
-      "verified_by_user_id": null
+      "verified_by_user_id": null,
+      "child_qr_present": true,
+      "no_qr_reason": null,
+      "qr_reissue_recommended": false,
+      "allowed_verification_paths": ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"]
     }
   ],
   "total": 1,
@@ -1106,23 +1110,31 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   "offset": 0
 }
 ```
-- **Notes:** Enforces PostgreSQL RLS via `apply_rls_context` and orders newest-first by `initiated_at DESC`.
+- **Notes:** Enforces PostgreSQL RLS via `apply_rls_context` and orders newest-first by `initiated_at DESC`. Ration Packet QR (`PS:B:...`) scanning is no longer required at handover; `batch_id` is an optional plain-text stock lot reference.
 
 #### `POST /api/v1/handovers/initiate`
 - **Allowed Roles:** `AWW`, `SUPERVISOR`
-- **Request Body (`HandoverInitiateRequest`):**
+- **Request Body (`HandoverInitiateRequest` — Single Child Unique QR Scan `"Yes"` OR Fallback `"No"`):**
 ```json
 {
-  "child_qr": "PS:C:PS-GDC-104A2B:AWC-GDC-001:F8A2109B",
-  "batch_qr": "PS:B:THR-2611-01:THR_ENERGIZED_MIX:2712:C4D1E902",
-  "audio_played_flag": true,
+  "pseudonym_id": "PS-GDC-104A2B",
+  "awc_id": "AWC-GDC-001",
+  "item_type": "THR_ENERGIZED_MIX",
+  "child_qr_present": true,
+  "child_qr_payload": "PS:C:PS-GDC-104A2B:AWC-GDC-001:F8A2109B",
+  "no_qr_reason": null,
+  "batch_id": "THR-2611-01",
+  "audio_played_flag": false,
   "captured_at_device_utc": "2026-11-28T10:50:00Z"
 }
 ```
+- **Validation Rules:**
+  - **When `child_qr_present: true` ("Yes"):** `child_qr_payload` is mandatory (`422` if omitted/blank); HMAC signature, `PS:C` type, matching `pseudonym_id`, and `awc_id` are verified (`400` on mismatch or invalid QR).
+  - **When `child_qr_present: false` ("No"):** `no_qr_reason` (`"CARD_FORGOTTEN" | "CARD_LOST" | "NOT_ISSUED_YET"`) is mandatory (`422` if omitted), `child_qr_payload` must be `null` (`422` if supplied), `OFFLINE_CANVAS` is excluded from `allowed_verification_paths`, and `qr_reissue_recommended: true` when `no_qr_reason` is `"CARD_LOST"` or `"NOT_ISSUED_YET"`.
 - **Response (`200` `HandoverInitiateResponse`):**
 ```json
 {
-  "handover_id": "ho-12ab34cd56ef",
+  "handover_id": "HO-12AB34CD56",
   "pseudonym_id": "PS-GDC-104A2B",
   "awc_id": "AWC-GDC-001",
   "aww_user_id": "demo-aww-01",
@@ -1130,16 +1142,20 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   "item_type": "THR_ENERGIZED_MIX",
   "status": "PENDING_BENEFICIARY_ACK",
   "verification_path": null,
-  "audio_played_flag": true,
+  "audio_played_flag": false,
   "captured_at_device_utc": "2026-11-28T10:50:00Z",
   "initiated_at": "2026-11-28T10:50:00Z",
   "verified_at": null,
   "verified_by_user_id": null,
-  "debug_otp": "591024",
+  "child_qr_present": true,
+  "no_qr_reason": null,
+  "qr_reissue_recommended": false,
+  "allowed_verification_paths": ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"],
+  "debug_otp": "5910",
   "debug_ack_token": "tok_urlsafe_ack"
 }
 ```
-- **Notes:** Anti-ghost rule: initiates in **`PENDING_BENEFICIARY_ACK`** and is **excluded** from `verified_deliveries` KPI until verified via Path 1 (`/confirm-otp`), Path 2 (`POST /api/v1/ack/{token}`), Path 3 (`/offline-confirm`), or Path 4 (`/asha-cosign`). `debug_otp` and `debug_ack_token` are returned only in `ENV=demo` & `MOCK_SMS=true`.
+- **Notes:** Initiates in **`PENDING_BENEFICIARY_ACK`** and records `child_qr_present` / `no_qr_reason` in audit metadata and the handover ledger. `debug_otp` (`4`-digit) and `debug_ack_token` are returned only in `ENV=demo` & `MOCK_SMS=true`.
 
 #### `GET /api/v1/handovers/kpi`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`
@@ -1150,50 +1166,56 @@ Every non-2xx error response carries the **`X-Request-ID`** header and structure
   "pending_ack": 3,
   "disputed": 1,
   "expired_unconfirmed": 0,
-  "total_handovers": 18
+  "total_handovers": 18,
+  "no_qr_handovers": 2,
+  "no_qr_rate_pct": 11.11,
+  "no_qr_anomaly_alert": false
 }
 ```
+- **Notes:** Computes `no_qr_rate_pct` over trailing 30 days and sets `no_qr_anomaly_alert: true` whenever any AWC in scope has `total >= 5` handovers and `no_qr_rate_pct > 20.0`. Hourly anti-collusion watchdog also alerts supervisors when rolling 7-day No-QR fallback exceeds `20%` (`HIGH_NO_QR_FALLBACK_RATE`).
 
 #### `POST /api/v1/handovers/{handover_id}/confirm-otp`
 - **Allowed Roles:** `AWW`, `ASHA`, `SUPERVISOR`, `CDPO`
 - **Parameters:** `handover_id` (`path`, `string`, required)
-- **Request Body (`HandoverOtpConfirmRequest`):** `{"otp": "591024"}` *(length `4..6`)*
+- **Request Body (`HandoverOtpConfirmRequest`):** `{"otp": "5910"}` *(4-digit pattern `^\d{4}$`)*
 - **Response (`200` `HandoverEventResponse`):** `status: "VERIFIED_COMPLETED"`, `verification_path: "OTP"`.
-- **Notes:** Returns `409` if handover already finalized/expired; `400` on wrong/expired OTP.
+- **Notes:** Returns `409` if handover already finalized/expired; `400` on wrong/expired OTP (`429` after 5 failed attempts).
 
 #### `POST /api/v1/handovers/offline-confirm`
 - **Allowed Roles:** `AWW`, `SUPERVISOR`
 - **Request Body (`HandoverOfflineConfirmRequest`):**
 ```json
 {
-  "handover_id": "ho-12ab34cd56ef",
-  "child_qr": null,
-  "batch_qr": null,
+  "handover_id": "HO-12AB34CD56",
+  "child_qr_present": true,
+  "child_qr_payload": null,
   "pseudonym_id": null,
   "awc_id": null,
   "batch_id": null,
   "item_type": null,
   "signature_hash": null,
-  "signature_payload_b64": "data:image/png;base64,iVBOR...",
+  "signature_payload_b64": "iVBOR...",
   "audio_played_flag": true,
   "captured_at_device_utc": "2026-11-28T10:52:00Z"
 }
 ```
 - **Response (`200` `HandoverEventResponse`):** `status: "VERIFIED_COMPLETED"`, `verification_path: "OFFLINE_CANVAS"`.
-- **Notes:** Can either confirm an existing pending `handover_id` OR create+verify offline when given `child_qr` + `batch_qr`. Requires `audio_played_flag=true` and non-empty signature (`422` otherwise).
+- **Notes:** Anti-collusion guardrail: returns **`409 Conflict`** if `child_qr_present: false` OR if the handover was initiated with `child_qr_present: false` and no valid `child_qr_payload` is supplied. When `handover_id` is omitted, requires valid `child_qr_payload` (`PS:C:...`), `audio_played_flag=true`, and non-empty signature (`400` on invalid/mismatched `PS:C` QR, `422` on missing audio/signature).
 
 #### `POST /api/v1/handovers/asha-cosign`
 - **Allowed Roles:** `ASHA`, `SUPERVISOR`
 - **Request Body (`HandoverAshaCosignRequest`):**
 ```json
 {
-  "handover_id": "ho-12ab34cd56ef",
-  "child_qr": "PS:C:PS-GDC-104A2B:AWC-GDC-001:F8A2109B",
-  "batch_qr": "PS:B:THR-2611-01:THR_ENERGIZED_MIX:2712:C4D1E902",
+  "handover_id": "HO-12AB34CD56",
+  "child_qr_present": true,
+  "child_qr_payload": "PS:C:PS-GDC-104A2B:AWC-GDC-001:F8A2109B",
+  "no_qr_reason": null,
   "notes": "Household confirmed ration packet received"
 }
 ```
 - **Response (`200` `HandoverEventResponse`):** `status: "VERIFIED_BY_ASHA_COSIGN"`, `verification_path: "ASHA_COSIGN"`.
+- **Notes:** When `child_qr_present: true`, verifies `child_qr_payload` (`PS:C`) and matching child/AWC (`400` on mismatch). When `child_qr_present: false`, requires `no_qr_reason` (`422` if omitted) and completes physical independent witness co-sign without denying nutrition.
 
 ---
 
@@ -2074,23 +2096,25 @@ Every module exposes a standardized `{"status": "ok", "module": "<name>"}` readi
       - Download CSV: `GET /api/v1/governance/ndgfp-export?format=csv`
    4. Tamper-evident audit check: `GET /api/v1/audit/verify` -> inspect `verified`, `records_checked`, `head_hash` (`tampered_at_seq`).
 
-5. **Flow 5 — Offline PWA Outbox + QR Scan -> Dual-Party Anti-Ghost Ration Handover**
-   1. Issue signed QRs: `POST /api/v1/qr/sign-batch` -> `qr_payload` (`PS:B:...`) and `POST /api/v1/qr/sign-child-card` -> `qr_payload` (`PS:C:...`).
+5. **Flow 5 — Single Child Unique QR Scan + Yes/No Fallback -> Anti-Ghost Ration Handover**
+   1. Issue signed Child Card QR: `POST /api/v1/qr/sign-child-card` -> `qr_payload` (`PS:C:...`). *(Optional packet QR `/api/v1/qr/sign-batch` is no longer required at handover; `batch_id` is plain-text optional stock reference).*
    2. Verify scanned QR offline/online: `POST /api/v1/qr/verify`.
-   3. Initiate handover (`AWW`): `POST /api/v1/handovers/initiate` `{"child_qr": "...", "batch_qr": "...", "audio_played_flag": true}` -> returns `handover_id` in `PENDING_BENEFICIARY_ACK` + `debug_otp` + `debug_ack_token`.
-   4. Check `GET /api/v1/handovers/kpi` -> confirms `pending_ack` incremented while `verified_deliveries` has **NOT** incremented yet!
-   5. Complete verification via any of 4 paths:
+   3. Initiate handover (`AWW`): `POST /api/v1/handovers/initiate`:
+      - **Yes (Child QR Present):** `{"pseudonym_id": "...", "awc_id": "AWC-GDC-001", "item_type": "THR_ENERGIZED_MIX", "child_qr_present": true, "child_qr_payload": "<PS:C:...>", "audio_played_flag": false}` -> `allowed_verification_paths` includes `OFFLINE_CANVAS`.
+      - **No (Fallback):** `{"pseudonym_id": "...", "awc_id": "AWC-GDC-001", "item_type": "THR_ENERGIZED_MIX", "child_qr_present": false, "no_qr_reason": "CARD_LOST"}` -> sets `qr_reissue_recommended: true`, omits `OFFLINE_CANVAS` (`POST /api/v1/handovers/offline-confirm` and `HANDOVER_OFFLINE_CONFIRM` outbox return `409`), and returns `debug_otp` + `debug_ack_token`.
+   4. Check `GET /api/v1/handovers/kpi` -> confirms `pending_ack` incremented while `verified_deliveries` has **NOT** incremented yet, and tracks `no_qr_rate_pct` / `no_qr_anomaly_alert`.
+   5. Complete verification via permitted paths:
       - Caregiver SMS 1-Tap (`Public`): `GET /api/v1/ack/{debug_ack_token}` -> `POST /api/v1/ack/{debug_ack_token}` `{"choice": "CONFIRMED"}`.
       - OTP Confirm (`AWW`/`ASHA`): `POST /api/v1/handovers/{handover_id}/confirm-otp` `{"otp": "<debug_otp>"}`.
-      - Offline Canvas queued into PWA outbox -> flushed when online via `POST /api/v1/sync/outbox` (`event_type: "HANDOVER_OFFLINE_CONFIRM"`) or directly `POST /api/v1/handovers/offline-confirm`.
-      - ASHA Co-Sign: `POST /api/v1/handovers/asha-cosign`.
+      - Offline Canvas (only when `child_qr_present: true`): queued via `POST /api/v1/sync/outbox` (`event_type: "HANDOVER_OFFLINE_CONFIRM"`) or directly `POST /api/v1/handovers/offline-confirm` (`409` if `child_qr_present: false`).
+      - ASHA Co-Sign: `POST /api/v1/handovers/asha-cosign` (`child_qr_present: true` + `child_qr_payload`, OR `child_qr_present: false` + `no_qr_reason`).
    6. Re-check `GET /api/v1/handovers/kpi` -> `verified_deliveries` increments cleanly!
 
 ---
 
 ## 5. Frontend Contract Drift Audit — Zero Unresolved Drift (`frontend/src/api/` vs Live Backend)
 
-> **Status:** **ZERO UNRESOLVED DRIFT** (`npm run typecheck` and `npm run build` both exit `0`; automated 101-route `test_security_role_matrix.py` passes against live PostgreSQL). Every discrepancy between [`frontend/src/api/client.ts`](../frontend/src/api/client.ts), [`frontend/src/api/types.ts`](../frontend/src/api/types.ts), [`frontend/src/api/mocks/index.ts`](../frontend/src/api/mocks/index.ts), and the live OpenAPI schema (`docs/openapi.json`) has been resolved:
+> **Status:** **ZERO UNRESOLVED DRIFT** (`npm run typecheck` and `npm run build` both exit `0`; automated 103-route `test_security_role_matrix.py` passes against live PostgreSQL). Every discrepancy between [`frontend/src/api/client.ts`](../frontend/src/api/client.ts), [`frontend/src/api/types.ts`](../frontend/src/api/types.ts), [`frontend/src/api/mocks/index.ts`](../frontend/src/api/mocks/index.ts), and the live OpenAPI schema (`docs/openapi.json`) has been resolved:
 
 ### 5.1 Transport, Auth Lifecycle & HTTP Client Fixes (`frontend/src/api/client.ts`)
 - **Full Auth Lifecycle (`login`, `refresh`, `logout`):** Exposes `apiClient.login(phoneOrLogin, mpin)`, `apiClient.refresh()`, `apiClient.logout()`, `getPrincipal()`, and `clearSession()` with `credentials: "include"` so rotating `poshan_refresh_token` `HttpOnly` cookies persist cleanly.
@@ -2107,5 +2131,5 @@ Every module exposes a standardized `{"status": "ok", "module": "<name>"}` readi
   - **Dev B & Demo:** `/ingest/{poshan-csv,rch-uwin,register-bulk,batches,batches/{id}/receipt}`, `/measurements`, `/quality/{who-lms-bundle,evaluate,evaluate-batch,awc-scores,scale-drift-alerts}`, `/clinical/{evaluate,evaluate-maternal,evaluate-birth,appetite-test}`, `/ml/{score,batch-score,model-info,evaluation-metrics,toggle-mode}` (without `artifact_path`), `/voice/{supported-languages,triage}`, `/webhooks/{templates,dispatch-safe,notifications}`, `/notifications/flush-digest`, `/analytics/{district-summary,supply-forecast,supply-forecast/suppressed,nfhs-benchmarks,random-audit-sample}`, `/governance/ndgfp-export`, `/audit/verify`, `/demo/*`, `/health`, and all 22 `/*/status` probes.
 
 ### 5.3 Strict TypeScript Model Sync (`frontend/src/api/types.ts`)
-- Implemented **required `view`-discriminated unions** across [`BeneficiaryDetailResponse`](../frontend/src/api/types.ts), [`CaseDetail`](../frontend/src/api/types.ts), [`CaseWorklistItem`](../frontend/src/api/types.ts), and [`SplinkQueueItem`](../frontend/src/api/types.ts) (`view: "named" | "pseudonymised" | "phc_consented"` and `view: "supervisor" | "pseudonymised"`), plus [`SplinkResolveResponse`](../frontend/src/api/types.ts) with `merged_duplicate_pseudonym_id` clearly JSDoc-separated from `canonical_pseudonym_id`, `next_cursor?: string | null` on paginated lists (`CaseListResponse`, `MeasurementListResponse`), `ApiErrorBody` (`code`, `detail`, `request_id`), `MintedBeneficiaryResult`, `MlModelInfo` (without `artifact_path`), `HealthStatusResponse`, `ModuleStatusResponse`, `AppetiteTestResponse`, `DispatchSafeResponse`, `NotificationDeliveryStatus`, `DigestGroupSummary`, `DigestFlushResponse`, `WhoLmsBundleResponse`, and JSDoc-documented `QualityEvaluationResult` highlighting HTTP `200` `FLAGGED_*` branching.
+- Implemented **required `view`-discriminated unions** across [`BeneficiaryDetailResponse`](../frontend/src/api/types.ts), [`CaseDetail`](../frontend/src/api/types.ts), [`CaseWorklistItem`](../frontend/src/api/types.ts), and [`SplinkQueueItem`](../frontend/src/api/types.ts) (`view: "named" | "pseudonymised" | "phc_consented"` and `view: "supervisor" | "pseudonymised"`), plus [`SplinkResolveResponse`](../frontend/src/api/types.ts) with `merged_duplicate_pseudonym_id` clearly JSDoc-separated from `canonical_pseudonym_id`, `next_cursor?: string | null` on paginated lists (`CaseListResponse`, `MeasurementListResponse`), `ApiErrorBody` (`code`, `detail`, `request_id`), `MintedBeneficiaryResult`, `MlModelInfo` (without `artifact_path`), `HealthStatusResponse`, `ModuleStatusResponse`, `AppetiteTestResponse`, `DispatchSafeResponse`, `NotificationDeliveryStatus`, `DigestGroupSummary`, `DigestFlushResponse`, `NoQrReason`, `HandoverInitiateRequest`, `HandoverOfflineConfirmRequest`, `HandoverAshaCosignRequest`, `HandoverEvent` (`child_qr_present`, `no_qr_reason`, `qr_reissue_recommended`, `allowed_verification_paths`), `HandoverKpiResponse` (`no_qr_handovers`, `no_qr_rate_pct`, `no_qr_anomaly_alert`), `WhoLmsBundleResponse`, and JSDoc-documented `QualityEvaluationResult` highlighting HTTP `200` `FLAGGED_*` branching.
 - Preserved `SuppressedCount = number | "<5"`, `LocaleCode = "en" | "mr" | "hi" | "gon"`, and full interfaces for every domain DTO across all 6 portals.

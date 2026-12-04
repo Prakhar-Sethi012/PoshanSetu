@@ -270,8 +270,8 @@ class SyncOutboxService:
         if item.event_type == "HANDOVER_OFFLINE_CONFIRM":
             proof_keys = {
                 "handover_id",
-                "child_qr",
-                "batch_qr",
+                "child_qr_present",
+                "child_qr_payload",
                 "signature_hash",
                 "signature_payload_b64",
                 "audio_played_flag",

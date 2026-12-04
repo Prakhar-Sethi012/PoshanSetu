@@ -66,8 +66,8 @@ class ConsentOfflineWitnessPayload(BaseModel):
 class HandoverOfflineConfirmPayload(BaseModel):
     model_config = ConfigDict(extra="allow")
     handover_id: str | None = Field(default=None, max_length=64)
-    child_qr: str | None = Field(default=None, max_length=256)
-    batch_qr: str | None = Field(default=None, max_length=256)
+    child_qr_present: bool = True
+    child_qr_payload: str | None = Field(default=None, max_length=256)
     pseudonym_id: str | None = Field(default=None, max_length=64)
     awc_id: str | None = Field(default=None, max_length=64)
     batch_id: str | None = Field(default=None, max_length=64)

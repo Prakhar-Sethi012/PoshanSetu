@@ -726,6 +726,10 @@ export const MOCK_HANDOVERS: HandoverEvent[] = [
     initiated_at: "2026-11-28T07:10:00Z",
     verified_at: "2026-11-28T07:14:00Z",
     verified_by_user_id: "ASHA-GDC-0217",
+    child_qr_present: true,
+    no_qr_reason: null,
+    qr_reissue_recommended: false,
+    allowed_verification_paths: ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"],
   },
   {
     handover_id: "HO-GDC-002",
@@ -741,8 +745,37 @@ export const MOCK_HANDOVERS: HandoverEvent[] = [
     initiated_at: "2026-11-28T09:20:00Z",
     verified_at: null,
     verified_by_user_id: null,
+    child_qr_present: true,
+    no_qr_reason: null,
+    qr_reissue_recommended: false,
+    allowed_verification_paths: ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"],
   },
 ];
+
+const mockHandoverQrState = new Map<string, boolean>([
+  ["HO-GDC-001", true],
+  ["HO-GDC-002", true],
+]);
+
+class MockHttpError extends Error {
+  public readonly status: number;
+  public readonly detail: string;
+
+  constructor(status: number, detail: string) {
+    super(detail);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+function parseMockChildQr(payload: unknown): { pseudonym_id: string; awc_id: string } {
+  const raw = typeof payload === "string" ? payload.trim() : "";
+  const parts = raw.split(":");
+  if (parts.length !== 5 || parts[0] !== "PS" || parts[1] !== "C" || !parts[2] || !parts[3] || parts[4].length !== 8) {
+    throw new MockHttpError(400, "Invalid or tampered PS:C child QR payload");
+  }
+  return { pseudonym_id: parts[2], awc_id: parts[3] };
+}
 
 export const MOCK_HANDOVER_LIST: HandoverListResponse = {
   items: MOCK_HANDOVERS,
@@ -767,6 +800,9 @@ export const MOCK_HANDOVER_KPI: HandoverKpiResponse = {
   disputed: 1,
   expired_unconfirmed: 0,
   total_handovers: 18,
+  no_qr_handovers: 2,
+  no_qr_rate_pct: 11.11,
+  no_qr_anomaly_alert: false,
 };
 
 export const MOCK_HANDOVER_ACK_VIEW: HandoverAckViewResponse = {
@@ -1811,6 +1847,8 @@ interface MockGiven {
   pid: string;
   at: string;
   ack?: "CONFIRMED" | "DISPUTED";
+  qrPresent?: boolean;
+  noQrReason?: string | null;
 }
 
 const GIVEN_KEY = "ps:mock:given";
@@ -1838,6 +1876,8 @@ function givenToHandover(item: MockGiven): HandoverEvent {
   const answered = item.ack ?? (Date.now() - new Date(item.at).getTime() > FAMILY_ANSWERS_AFTER_MS ? "CONFIRMED" : undefined);
   item = { ...item, ack: answered };
   const status = item.ack === "CONFIRMED" ? "VERIFIED_COMPLETED" : item.ack === "DISPUTED" ? "DISPUTED" : "PENDING_BENEFICIARY_ACK";
+  const qrPresent = item.qrPresent ?? true;
+  const noQrReason = qrPresent ? null : (item.noQrReason ?? null);
   return {
     ...MOCK_HANDOVERS[1],
     handover_id: item.id,
@@ -1847,6 +1887,13 @@ function givenToHandover(item: MockGiven): HandoverEvent {
     initiated_at: item.at,
     captured_at_device_utc: item.at,
     verified_at: item.ack === "CONFIRMED" ? item.at : null,
+    child_qr_present: qrPresent,
+    no_qr_reason: noQrReason,
+    qr_reissue_recommended:
+      !qrPresent && (noQrReason === "CARD_LOST" || noQrReason === "NOT_ISSUED_YET"),
+    allowed_verification_paths: qrPresent
+      ? ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"]
+      : ["MOTHER_OTP", "ONE_TAP_SMS", "ASHA_COSIGN"],
   };
 }
 
@@ -1918,6 +1965,40 @@ export function getMockFixture<T>(
     return { ...mockPrincipal(effectiveRole), preferred_locale: effectiveLocale } as T;
   }
   if (m === "POST" && normalized === "/api/v1/sync/outbox") {
+    const req = mockBody(body);
+    const events = Array.isArray(req.events) ? req.events : [];
+    if (events.length > 0) {
+      return {
+        results: events.map((ev) => {
+          const item = (ev ?? {}) as Record<string, unknown>;
+          const cid = String(item.client_event_id ?? "mock-evt-001");
+          const et = String(item.event_type ?? "");
+          const payload = (item.payload && typeof item.payload === "object"
+            ? item.payload
+            : {}) as Record<string, unknown>;
+          if (et === "HANDOVER_OFFLINE_CONFIRM") {
+            const hid = typeof payload.handover_id === "string" ? payload.handover_id : null;
+            const qrPresent = payload.child_qr_present !== false;
+            const knownQr = hid ? mockHandoverQrState.get(hid) ?? true : true;
+            const suppliedQr =
+              typeof payload.child_qr_payload === "string" && payload.child_qr_payload.trim().length > 0;
+            if (!qrPresent || (!knownQr && !suppliedQr)) {
+              return {
+                client_event_id: cid,
+                status: "CONFLICT",
+                detail:
+                  "Offline canvas confirmation requires scanning the child's unique QR card. Complete this handover via Mother 4-digit OTP, Mother 1-tap SMS link, or ASHA QR Co-Sign.",
+              };
+            }
+          }
+          return {
+            client_event_id: cid,
+            status: "APPLIED",
+            detail: `${et || "EVENT"} recorded`,
+          };
+        }),
+      } as T;
+    }
     return MOCK_SYNC_OUTBOX_RESPONSE as T;
   }
 
@@ -2190,19 +2271,59 @@ export function getMockFixture<T>(
     return MOCK_HANDOVER_KPI as T;
   }
   if (m === "POST" && normalized === "/api/v1/handovers/initiate") {
+    const req = mockBody(body);
+    const qrPresent = Boolean(req.child_qr_present);
+    const pseudonymId = String(req.pseudonym_id ?? MOCK_HANDOVER_INITIATE.pseudonym_id);
+    const awcId = String(req.awc_id ?? MOCK_HANDOVER_INITIATE.awc_id);
+    const itemType = String(req.item_type ?? MOCK_HANDOVER_INITIATE.item_type);
+    const noQrReason = typeof req.no_qr_reason === "string" ? req.no_qr_reason : null;
+    if (qrPresent) {
+      if (typeof req.child_qr_payload !== "string" || !req.child_qr_payload.trim()) {
+        throw new MockHttpError(422, "child_qr_payload is required when child_qr_present is True");
+      }
+      const parsed = parseMockChildQr(req.child_qr_payload);
+      if (parsed.pseudonym_id !== pseudonymId) {
+        throw new MockHttpError(400, "Scanned Child QR does not match requested pseudonym_id");
+      }
+    } else {
+      if (!noQrReason) {
+        throw new MockHttpError(422, "no_qr_reason is required when child_qr_present is False");
+      }
+      if (req.child_qr_payload !== undefined && req.child_qr_payload !== null) {
+        throw new MockHttpError(422, "child_qr_payload must be None when child_qr_present is False");
+      }
+    }
     const stamp = Date.now().toString(36).toUpperCase();
-    const sent = mockBody(body) as { child_qr?: string };
-    const pid = sent.child_qr?.split(":")[2] || MOCK_HANDOVER_INITIATE.pseudonym_id;
-    const given: MockGiven = { id: `HO-${stamp}`, token: `mock-ack-${stamp}`, pid, at: new Date().toISOString() };
+    const hid = `HO-${stamp}`;
+    const at = new Date().toISOString();
+    const token = `mock-ack-${stamp}`;
+    const given: MockGiven = {
+      id: hid,
+      token,
+      pid: pseudonymId,
+      at,
+      qrPresent,
+      noQrReason,
+    };
     saveMockGiven([given, ...mockGiven()].slice(0, 30));
+    mockHandoverQrState.set(hid, qrPresent);
+    const reissue = noQrReason === "CARD_LOST" || noQrReason === "NOT_ISSUED_YET";
     return {
       ...MOCK_HANDOVER_INITIATE,
-      handover_id: given.id,
-      pseudonym_id: pid,
-      initiated_at: given.at,
-      captured_at_device_utc: given.at,
-      debug_otp: null,
-      debug_ack_token: given.token,
+      handover_id: hid,
+      pseudonym_id: pseudonymId,
+      awc_id: awcId,
+      batch_id: typeof req.batch_id === "string" && req.batch_id.trim() ? req.batch_id.trim() : "THR-DEFAULT",
+      item_type: itemType,
+      initiated_at: at,
+      captured_at_device_utc: at,
+      debug_ack_token: token,
+      child_qr_present: qrPresent,
+      no_qr_reason: qrPresent ? null : noQrReason,
+      qr_reissue_recommended: reissue,
+      allowed_verification_paths: qrPresent
+        ? ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"]
+        : ["MOTHER_OTP", "ONE_TAP_SMS", "ASHA_COSIGN"],
     } as T;
   }
   const handoverOtpMatch =
@@ -2216,17 +2337,56 @@ export function getMockFixture<T>(
     } as T;
   }
   if (m === "POST" && normalized === "/api/v1/handovers/offline-confirm") {
+    const req = mockBody(body);
+    const qrPresent = req.child_qr_present !== false;
+    const hid = typeof req.handover_id === "string" ? req.handover_id : null;
+    const knownQr = hid ? mockHandoverQrState.get(hid) ?? true : true;
+    const suppliedQr =
+      typeof req.child_qr_payload === "string" && req.child_qr_payload.trim().length > 0;
+    if (!qrPresent || (!knownQr && !suppliedQr)) {
+      throw new MockHttpError(
+        409,
+        "Offline canvas confirmation requires scanning the child's unique QR card. Complete this handover via Mother 4-digit OTP, Mother 1-tap SMS link, or ASHA QR Co-Sign.",
+      );
+    }
+    if (suppliedQr) {
+      parseMockChildQr(req.child_qr_payload);
+    }
     return {
       ...MOCK_HANDOVERS[0],
+      handover_id: hid ?? MOCK_HANDOVERS[0].handover_id,
       status: "VERIFIED_COMPLETED",
       verification_path: "OFFLINE_CANVAS",
+      child_qr_present: true,
+      no_qr_reason: null,
+      qr_reissue_recommended: false,
+      allowed_verification_paths: ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"],
     } as T;
   }
   if (m === "POST" && normalized === "/api/v1/handovers/asha-cosign") {
+    const req = mockBody(body);
+    const qrPresent = req.child_qr_present !== false;
+    const noQrReason = typeof req.no_qr_reason === "string" ? req.no_qr_reason : null;
+    if (qrPresent) {
+      if (typeof req.child_qr_payload !== "string" || !req.child_qr_payload.trim()) {
+        throw new MockHttpError(422, "child_qr_payload is required when child_qr_present is True");
+      }
+      parseMockChildQr(req.child_qr_payload);
+    } else if (!noQrReason) {
+      throw new MockHttpError(422, "no_qr_reason is required when child_qr_present is False");
+    }
     return {
       ...MOCK_HANDOVERS[0],
+      handover_id: String(req.handover_id ?? MOCK_HANDOVERS[0].handover_id),
       status: "VERIFIED_BY_ASHA_COSIGN",
       verification_path: "ASHA_COSIGN",
+      child_qr_present: qrPresent,
+      no_qr_reason: qrPresent ? null : noQrReason,
+      qr_reissue_recommended:
+        !qrPresent && (noQrReason === "CARD_LOST" || noQrReason === "NOT_ISSUED_YET"),
+      allowed_verification_paths: qrPresent
+        ? ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"]
+        : ["MOTHER_OTP", "ONE_TAP_SMS", "ASHA_COSIGN"],
     } as T;
   }
   const ackMatch = normalized.match(/^\/api\/v1\/ack\/([^/]+)$/);
@@ -2538,6 +2698,9 @@ export function getMockFixture<T>(
   }
   if (m === "POST" && normalized === "/api/v1/demo/reset") {
     mockChanges.clear();
+    mockHandoverQrState.clear();
+    mockHandoverQrState.set("HO-GDC-001", true);
+    mockHandoverQrState.set("HO-GDC-002", true);
     return MOCK_DEMO_RESET as T;
   }
   if (m === "GET" && normalized === "/api/v1/demo/mock-sms-outbox") {

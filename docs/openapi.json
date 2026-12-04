@@ -8848,158 +8848,6 @@
         }
       }
     },
-    "/api/v1/demo/status": {
-      "get": {
-        "tags": [
-          "demo"
-        ],
-        "summary": "Demo Status",
-        "operationId": "demo_status_api_v1_demo_status_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Demo Status Api V1 Demo Status Get"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/demo/switch-role": {
-      "post": {
-        "tags": [
-          "demo"
-        ],
-        "summary": "Switch Role",
-        "operationId": "switch_role_api_v1_demo_switch_role_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DemoSwitchRoleRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DemoSwitchRoleResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/demo/time-warp": {
-      "post": {
-        "tags": [
-          "demo"
-        ],
-        "summary": "Time Warp",
-        "operationId": "time_warp_api_v1_demo_time_warp_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DemoTimeWarpRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DemoTimeWarpResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/demo/reset": {
-      "post": {
-        "tags": [
-          "demo"
-        ],
-        "summary": "Reset Demo",
-        "operationId": "reset_demo_api_v1_demo_reset_post",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DemoResetResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/demo/mock-sms-outbox": {
-      "get": {
-        "tags": [
-          "demo-sms-outbox"
-        ],
-        "summary": "Mock Sms Outbox List",
-        "description": "Return mock SMS previews + recent zero-PII notification_logs entries for demo mode.",
-        "operationId": "mock_sms_outbox_list_api_v1_demo_mock_sms_outbox_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Mock Sms Outbox List Api V1 Demo Mock Sms Outbox Get"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/analytics/cross-portal-dropoffs": {
       "get": {
         "tags": [
@@ -9182,6 +9030,158 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/demo/status": {
+      "get": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Demo Status",
+        "operationId": "demo_status_api_v1_demo_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Demo Status Api V1 Demo Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/demo/switch-role": {
+      "post": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Switch Role",
+        "operationId": "switch_role_api_v1_demo_switch_role_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoSwitchRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoSwitchRoleResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/demo/time-warp": {
+      "post": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Time Warp",
+        "operationId": "time_warp_api_v1_demo_time_warp_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoTimeWarpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoTimeWarpResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/demo/reset": {
+      "post": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Reset Demo",
+        "operationId": "reset_demo_api_v1_demo_reset_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoResetResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/demo/mock-sms-outbox": {
+      "get": {
+        "tags": [
+          "demo-sms-outbox"
+        ],
+        "summary": "Mock Sms Outbox List",
+        "description": "Return mock SMS previews + recent zero-PII notification_logs entries for demo mode.",
+        "operationId": "mock_sms_outbox_list_api_v1_demo_mock_sms_outbox_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Mock Sms Outbox List Api V1 Demo Mock Sms Outbox Get"
                 }
               }
             }
@@ -9386,6 +9386,36 @@
           "scale_drift_alert"
         ],
         "title": "AwcQualityScoreResult"
+      },
+      "AwcVisitRecord": {
+        "properties": {
+          "pseudonym_id": {
+            "type": "string",
+            "title": "Pseudonym Id"
+          },
+          "awc_id": {
+            "type": "string",
+            "title": "Awc Id"
+          },
+          "visit_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Visit Date"
+          },
+          "visit_type": {
+            "type": "string",
+            "title": "Visit Type"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pseudonym_id",
+          "awc_id",
+          "visit_date",
+          "visit_type"
+        ],
+        "title": "AwcVisitRecord"
       },
       "BatchTriageToggleRequest": {
         "properties": {
@@ -11902,6 +11932,162 @@
         ],
         "title": "ConsentHistoryResponse"
       },
+      "CrossPortalConvergenceResponse": {
+        "properties": {
+          "reference_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Reference Date"
+          },
+          "total_rch_high_risk_events": {
+            "type": "integer",
+            "title": "Total Rch High Risk Events"
+          },
+          "silent_dropoff_count": {
+            "type": "integer",
+            "title": "Silent Dropoff Count"
+          },
+          "sla_14d_breach_rate_pct": {
+            "type": "number",
+            "title": "Sla 14D Breach Rate Pct"
+          },
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/CrossPortalDropoffAlert"
+            },
+            "type": "array",
+            "title": "Alerts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reference_date",
+          "total_rch_high_risk_events",
+          "silent_dropoff_count",
+          "sla_14d_breach_rate_pct"
+        ],
+        "title": "CrossPortalConvergenceResponse"
+      },
+      "CrossPortalDropoffAlert": {
+        "properties": {
+          "pseudonym_id": {
+            "type": "string",
+            "title": "Pseudonym Id"
+          },
+          "awc_id": {
+            "type": "string",
+            "title": "Awc Id"
+          },
+          "gap_type": {
+            "type": "string",
+            "enum": [
+              "UNLINKED_HIGH_RISK_PREGNANCY",
+              "UNLINKED_LBW_PRETERM_NEWBORN"
+            ],
+            "title": "Gap Type"
+          },
+          "rch_event_type": {
+            "type": "string",
+            "title": "Rch Event Type"
+          },
+          "rch_event_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Rch Event Date"
+          },
+          "days_since_rch_event": {
+            "type": "integer",
+            "title": "Days Since Rch Event"
+          },
+          "days_overdue_beyond_14d": {
+            "type": "integer",
+            "title": "Days Overdue Beyond 14D"
+          },
+          "convergence_urgency_score": {
+            "type": "number",
+            "title": "Convergence Urgency Score"
+          },
+          "referral_dropout_prob": {
+            "type": "number",
+            "title": "Referral Dropout Prob"
+          },
+          "shap_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Shap Reasons"
+          },
+          "assigned_frontline_workflow": {
+            "type": "string",
+            "title": "Assigned Frontline Workflow"
+          },
+          "sla_window": {
+            "type": "string",
+            "title": "Sla Window"
+          },
+          "advisory_only": {
+            "type": "boolean",
+            "const": true,
+            "title": "Advisory Only",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pseudonym_id",
+          "awc_id",
+          "gap_type",
+          "rch_event_type",
+          "rch_event_date",
+          "days_since_rch_event",
+          "days_overdue_beyond_14d",
+          "convergence_urgency_score",
+          "referral_dropout_prob",
+          "assigned_frontline_workflow",
+          "sla_window"
+        ],
+        "title": "CrossPortalDropoffAlert"
+      },
+      "CrossPortalReconcileRequest": {
+        "properties": {
+          "rch_events": {
+            "items": {
+              "$ref": "#/components/schemas/RchSharedEvent"
+            },
+            "type": "array",
+            "title": "Rch Events"
+          },
+          "awc_visits": {
+            "items": {
+              "$ref": "#/components/schemas/AwcVisitRecord"
+            },
+            "type": "array",
+            "title": "Awc Visits"
+          },
+          "reference_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Date"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "rch_events",
+          "awc_visits"
+        ],
+        "title": "CrossPortalReconcileRequest"
+      },
       "DemoResetResponse": {
         "properties": {
           "status": {
@@ -12621,17 +12807,38 @@
             "pattern": "^[A-Za-z0-9_.:-]+$",
             "title": "Handover Id"
           },
-          "child_qr": {
-            "type": "string",
-            "maxLength": 256,
-            "minLength": 5,
-            "title": "Child Qr"
+          "child_qr_present": {
+            "type": "boolean",
+            "title": "Child Qr Present",
+            "default": true
           },
-          "batch_qr": {
-            "type": "string",
-            "maxLength": 256,
-            "minLength": 5,
-            "title": "Batch Qr"
+          "child_qr_payload": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Child Qr Payload"
+          },
+          "no_qr_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "CARD_FORGOTTEN",
+                  "CARD_LOST",
+                  "NOT_ISSUED_YET"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Qr Reason"
           },
           "notes": {
             "anyOf": [
@@ -12648,9 +12855,7 @@
         },
         "type": "object",
         "required": [
-          "handover_id",
-          "child_qr",
-          "batch_qr"
+          "handover_id"
         ],
         "title": "HandoverAshaCosignRequest"
       },
@@ -12731,6 +12936,34 @@
               }
             ],
             "title": "Verified By User Id"
+          },
+          "child_qr_present": {
+            "type": "boolean",
+            "title": "Child Qr Present",
+            "default": true
+          },
+          "no_qr_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Qr Reason"
+          },
+          "qr_reissue_recommended": {
+            "type": "boolean",
+            "title": "Qr Reissue Recommended",
+            "default": false
+          },
+          "allowed_verification_paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Verification Paths"
           }
         },
         "type": "object",
@@ -12750,17 +12983,70 @@
       },
       "HandoverInitiateRequest": {
         "properties": {
-          "child_qr": {
+          "pseudonym_id": {
             "type": "string",
-            "maxLength": 256,
-            "minLength": 5,
-            "title": "Child Qr"
+            "maxLength": 64,
+            "minLength": 3,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Pseudonym Id"
           },
-          "batch_qr": {
+          "awc_id": {
             "type": "string",
-            "maxLength": 256,
-            "minLength": 5,
-            "title": "Batch Qr"
+            "maxLength": 64,
+            "minLength": 3,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Awc Id"
+          },
+          "item_type": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Item Type"
+          },
+          "child_qr_present": {
+            "type": "boolean",
+            "title": "Child Qr Present"
+          },
+          "child_qr_payload": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Child Qr Payload"
+          },
+          "no_qr_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "CARD_FORGOTTEN",
+                  "CARD_LOST",
+                  "NOT_ISSUED_YET"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Qr Reason"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
           },
           "audio_played_flag": {
             "type": "boolean",
@@ -12782,8 +13068,10 @@
         },
         "type": "object",
         "required": [
-          "child_qr",
-          "batch_qr"
+          "pseudonym_id",
+          "awc_id",
+          "item_type",
+          "child_qr_present"
         ],
         "title": "HandoverInitiateRequest"
       },
@@ -12865,6 +13153,34 @@
             ],
             "title": "Verified By User Id"
           },
+          "child_qr_present": {
+            "type": "boolean",
+            "title": "Child Qr Present",
+            "default": true
+          },
+          "no_qr_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Qr Reason"
+          },
+          "qr_reissue_recommended": {
+            "type": "boolean",
+            "title": "Qr Reissue Recommended",
+            "default": false
+          },
+          "allowed_verification_paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Verification Paths"
+          },
           "debug_otp": {
             "anyOf": [
               {
@@ -12924,6 +13240,21 @@
           "total_handovers": {
             "type": "integer",
             "title": "Total Handovers"
+          },
+          "no_qr_handovers": {
+            "type": "integer",
+            "title": "No Qr Handovers",
+            "default": 0
+          },
+          "no_qr_rate_pct": {
+            "type": "number",
+            "title": "No Qr Rate Pct",
+            "default": 0.0
+          },
+          "no_qr_anomaly_alert": {
+            "type": "boolean",
+            "title": "No Qr Anomaly Alert",
+            "default": false
           }
         },
         "type": "object",
@@ -12983,31 +13314,22 @@
             ],
             "title": "Handover Id"
           },
-          "child_qr": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 256,
-                "minLength": 5
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Child Qr"
+          "child_qr_present": {
+            "type": "boolean",
+            "title": "Child Qr Present",
+            "default": true
           },
-          "batch_qr": {
+          "child_qr_payload": {
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 256,
-                "minLength": 5
+                "maxLength": 256
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Batch Qr"
+            "title": "Child Qr Payload"
           },
           "pseudonym_id": {
             "anyOf": [
@@ -13041,9 +13363,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 64,
-                "minLength": 2,
-                "pattern": "^[A-Za-z0-9_.:-]+$"
+                "maxLength": 64
               },
               {
                 "type": "null"
@@ -15727,6 +16047,90 @@
         ],
         "title": "QualityStatus"
       },
+      "RchSharedEvent": {
+        "properties": {
+          "pseudonym_id": {
+            "type": "string",
+            "title": "Pseudonym Id"
+          },
+          "awc_id": {
+            "type": "string",
+            "title": "Awc Id"
+          },
+          "event_type": {
+            "type": "string",
+            "enum": [
+              "RCH_ANC_SEVERE_ANAEMIA",
+              "RCH_ANC_HIGH_RISK",
+              "RCH_DELIVERY_LBW",
+              "RCH_DELIVERY_PRETERM"
+            ],
+            "title": "Event Type"
+          },
+          "event_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Event Date"
+          },
+          "hb_g_dl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hb G Dl"
+          },
+          "birth_weight_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birth Weight Kg"
+          },
+          "gestational_weeks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gestational Weeks"
+          },
+          "prior_missed_followups": {
+            "type": "integer",
+            "title": "Prior Missed Followups",
+            "default": 0
+          },
+          "is_migrant_flag": {
+            "type": "integer",
+            "title": "Is Migrant Flag",
+            "default": 0
+          },
+          "distance_to_phc_km": {
+            "type": "number",
+            "title": "Distance To Phc Km",
+            "default": 5.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pseudonym_id",
+          "awc_id",
+          "event_type",
+          "event_date"
+        ],
+        "title": "RchSharedEvent"
+      },
       "RefreshRequest": {
         "properties": {
           "refresh_token": {
@@ -16912,276 +17316,6 @@
         ],
         "title": "WhoZScoreResult",
         "description": "Output of the pure-Python WHO 2006 LMS anthropometric Z-score calculation."
-      },
-      "AwcVisitRecord": {
-        "properties": {
-          "pseudonym_id": {
-            "type": "string",
-            "title": "Pseudonym Id"
-          },
-          "awc_id": {
-            "type": "string",
-            "title": "Awc Id"
-          },
-          "visit_date": {
-            "type": "string",
-            "format": "date",
-            "title": "Visit Date"
-          },
-          "visit_type": {
-            "type": "string",
-            "title": "Visit Type"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "pseudonym_id",
-          "awc_id",
-          "visit_date",
-          "visit_type"
-        ],
-        "title": "AwcVisitRecord"
-      },
-      "CrossPortalConvergenceResponse": {
-        "properties": {
-          "reference_date": {
-            "type": "string",
-            "format": "date",
-            "title": "Reference Date"
-          },
-          "total_rch_high_risk_events": {
-            "type": "integer",
-            "title": "Total Rch High Risk Events"
-          },
-          "silent_dropoff_count": {
-            "type": "integer",
-            "title": "Silent Dropoff Count"
-          },
-          "sla_14d_breach_rate_pct": {
-            "type": "number",
-            "title": "Sla 14D Breach Rate Pct"
-          },
-          "alerts": {
-            "items": {
-              "$ref": "#/components/schemas/CrossPortalDropoffAlert"
-            },
-            "type": "array",
-            "title": "Alerts"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "reference_date",
-          "total_rch_high_risk_events",
-          "silent_dropoff_count",
-          "sla_14d_breach_rate_pct"
-        ],
-        "title": "CrossPortalConvergenceResponse"
-      },
-      "CrossPortalDropoffAlert": {
-        "properties": {
-          "pseudonym_id": {
-            "type": "string",
-            "title": "Pseudonym Id"
-          },
-          "awc_id": {
-            "type": "string",
-            "title": "Awc Id"
-          },
-          "gap_type": {
-            "type": "string",
-            "enum": [
-              "UNLINKED_HIGH_RISK_PREGNANCY",
-              "UNLINKED_LBW_PRETERM_NEWBORN"
-            ],
-            "title": "Gap Type"
-          },
-          "rch_event_type": {
-            "type": "string",
-            "title": "Rch Event Type"
-          },
-          "rch_event_date": {
-            "type": "string",
-            "format": "date",
-            "title": "Rch Event Date"
-          },
-          "days_since_rch_event": {
-            "type": "integer",
-            "title": "Days Since Rch Event"
-          },
-          "days_overdue_beyond_14d": {
-            "type": "integer",
-            "title": "Days Overdue Beyond 14D"
-          },
-          "convergence_urgency_score": {
-            "type": "number",
-            "title": "Convergence Urgency Score"
-          },
-          "referral_dropout_prob": {
-            "type": "number",
-            "title": "Referral Dropout Prob"
-          },
-          "shap_reasons": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Shap Reasons"
-          },
-          "assigned_frontline_workflow": {
-            "type": "string",
-            "title": "Assigned Frontline Workflow"
-          },
-          "sla_window": {
-            "type": "string",
-            "title": "Sla Window"
-          },
-          "advisory_only": {
-            "type": "boolean",
-            "const": true,
-            "title": "Advisory Only",
-            "default": true
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "pseudonym_id",
-          "awc_id",
-          "gap_type",
-          "rch_event_type",
-          "rch_event_date",
-          "days_since_rch_event",
-          "days_overdue_beyond_14d",
-          "convergence_urgency_score",
-          "referral_dropout_prob",
-          "assigned_frontline_workflow",
-          "sla_window"
-        ],
-        "title": "CrossPortalDropoffAlert"
-      },
-      "CrossPortalReconcileRequest": {
-        "properties": {
-          "rch_events": {
-            "items": {
-              "$ref": "#/components/schemas/RchSharedEvent"
-            },
-            "type": "array",
-            "title": "Rch Events"
-          },
-          "awc_visits": {
-            "items": {
-              "$ref": "#/components/schemas/AwcVisitRecord"
-            },
-            "type": "array",
-            "title": "Awc Visits"
-          },
-          "reference_date": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reference Date"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "rch_events",
-          "awc_visits"
-        ],
-        "title": "CrossPortalReconcileRequest"
-      },
-      "RchSharedEvent": {
-        "properties": {
-          "pseudonym_id": {
-            "type": "string",
-            "title": "Pseudonym Id"
-          },
-          "awc_id": {
-            "type": "string",
-            "title": "Awc Id"
-          },
-          "event_type": {
-            "type": "string",
-            "enum": [
-              "RCH_ANC_SEVERE_ANAEMIA",
-              "RCH_ANC_HIGH_RISK",
-              "RCH_DELIVERY_LBW",
-              "RCH_DELIVERY_PRETERM"
-            ],
-            "title": "Event Type"
-          },
-          "event_date": {
-            "type": "string",
-            "format": "date",
-            "title": "Event Date"
-          },
-          "hb_g_dl": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hb G Dl"
-          },
-          "birth_weight_kg": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Birth Weight Kg"
-          },
-          "gestational_weeks": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gestational Weeks"
-          },
-          "prior_missed_followups": {
-            "type": "integer",
-            "title": "Prior Missed Followups",
-            "default": 0
-          },
-          "is_migrant_flag": {
-            "type": "integer",
-            "title": "Is Migrant Flag",
-            "default": 0
-          },
-          "distance_to_phc_km": {
-            "type": "number",
-            "title": "Distance To Phc Km",
-            "default": 5.0
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "pseudonym_id",
-          "awc_id",
-          "event_type",
-          "event_date"
-        ],
-        "title": "RchSharedEvent"
       }
     }
   }

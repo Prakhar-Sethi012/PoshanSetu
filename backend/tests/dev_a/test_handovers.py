@@ -296,28 +296,33 @@ async def test_handover_initiate_kpi_and_three_verification_paths(
                 )
             ).json()["qr_payload"]
             batch_id = f"BTH-{prefix.upper()}"
-            batch_ids.append(batch_id)
-            batch_qr = (
-                await client.post(
-                    "/api/v1/qr/sign-batch",
-                    headers=aww_hdr,
-                    json={
-                        "batch_id": batch_id,
-                        "item_type": "THR_ENERGIZED_MIX",
-                        "exp_yymm": "2912",
-                    },
-                )
-            ).json()["qr_payload"]
 
-            # 1. Initiate Handover #1 -> PENDING_BENEFICIARY_ACK (not counted as verified)
+            # 1. Initiate Handover #1 (Child QR present, plain-text optional lot) -> PENDING_BENEFICIARY_ACK
             init1 = await client.post(
                 "/api/v1/handovers/initiate",
                 headers=aww_hdr,
-                json={"child_qr": child_qr, "batch_qr": batch_qr, "audio_played_flag": False},
+                json={
+                    "pseudonym_id": pid,
+                    "awc_id": "AWC-GDC-001",
+                    "item_type": "THR_ENERGIZED_MIX",
+                    "child_qr_present": True,
+                    "child_qr_payload": child_qr,
+                    "batch_id": batch_id,
+                    "audio_played_flag": False,
+                },
             )
             assert init1.status_code == 200
             h1 = init1.json()
             assert h1["status"] == HandoverStatus.PENDING_BENEFICIARY_ACK.value
+            assert h1["child_qr_present"] is True
+            assert h1["no_qr_reason"] is None
+            assert h1["qr_reissue_recommended"] is False
+            assert h1["allowed_verification_paths"] == [
+                "MOTHER_OTP",
+                "ONE_TAP_SMS",
+                "OFFLINE_CANVAS",
+                "ASHA_COSIGN",
+            ]
             assert h1["debug_otp"] is not None
             assert h1["debug_ack_token"] is not None
 
@@ -357,7 +362,14 @@ async def test_handover_initiate_kpi_and_three_verification_paths(
                 await client.post(
                     "/api/v1/handovers/initiate",
                     headers=aww_hdr,
-                    json={"child_qr": child_qr, "batch_qr": batch_qr},
+                    json={
+                        "pseudonym_id": pid,
+                        "awc_id": "AWC-GDC-001",
+                        "item_type": "THR_ENERGIZED_MIX",
+                        "child_qr_present": True,
+                        "child_qr_payload": child_qr,
+                        "batch_id": batch_id,
+                    },
                 )
             ).json()
             tok2 = init2["debug_ack_token"]
@@ -380,7 +392,14 @@ async def test_handover_initiate_kpi_and_three_verification_paths(
                 await client.post(
                     "/api/v1/handovers/initiate",
                     headers=aww_hdr,
-                    json={"child_qr": child_qr, "batch_qr": batch_qr},
+                    json={
+                        "pseudonym_id": pid,
+                        "awc_id": "AWC-GDC-001",
+                        "item_type": "THR_ENERGIZED_MIX",
+                        "child_qr_present": True,
+                        "child_qr_payload": child_qr,
+                        "batch_id": batch_id,
+                    },
                 )
             ).json()
             ack_dispute = await client.post(
@@ -395,8 +414,9 @@ async def test_handover_initiate_kpi_and_three_verification_paths(
                 "/api/v1/handovers/offline-confirm",
                 headers=aww_hdr,
                 json={
-                    "child_qr": child_qr,
-                    "batch_qr": batch_qr,
+                    "child_qr_present": True,
+                    "child_qr_payload": child_qr,
+                    "batch_id": batch_id,
                     "signature_hash": "sigcanvas012345",
                     "audio_played_flag": False,
                 },
@@ -413,8 +433,9 @@ async def test_handover_initiate_kpi_and_three_verification_paths(
                             "event_type": "HANDOVER_OFFLINE_CONFIRM",
                             "captured_at_device_utc": datetime.now(timezone.utc).isoformat(),
                             "payload": {
-                                "child_qr": child_qr,
-                                "batch_qr": batch_qr,
+                                "child_qr_present": True,
+                                "child_qr_payload": child_qr,
+                                "batch_id": batch_id,
                                 "signature_hash": "sigcanvasabcdef12",
                                 "audio_played_flag": True,
                             },
@@ -425,12 +446,19 @@ async def test_handover_initiate_kpi_and_three_verification_paths(
             assert sync_resp.status_code == 200
             assert sync_resp.json()["results"][0]["status"] == "APPLIED"
 
-            # 5. Path 3: ASHA Co-Sign
+            # 5. Path 3: ASHA Co-Sign (single Child QR only, zero batch QR)
             init4 = (
                 await client.post(
                     "/api/v1/handovers/initiate",
                     headers=aww_hdr,
-                    json={"child_qr": child_qr, "batch_qr": batch_qr},
+                    json={
+                        "pseudonym_id": pid,
+                        "awc_id": "AWC-GDC-001",
+                        "item_type": "THR_ENERGIZED_MIX",
+                        "child_qr_present": True,
+                        "child_qr_payload": child_qr,
+                        "batch_id": batch_id,
+                    },
                 )
             ).json()
             cosign_resp = await client.post(
@@ -438,8 +466,8 @@ async def test_handover_initiate_kpi_and_three_verification_paths(
                 headers=asha_hdr,
                 json={
                     "handover_id": init4["handover_id"],
-                    "child_qr": child_qr,
-                    "batch_qr": batch_qr,
+                    "child_qr_present": True,
+                    "child_qr_payload": child_qr,
                     "notes": "Visited beneficiary home with AWW",
                 },
             )
@@ -725,4 +753,414 @@ async def test_handover_anticollusion_72h_expiry_and_aww_flags() -> None:
             batch_ids=[],
             case_ids=[],
             event_ids=[],
+        )
+
+
+@pytest.mark.asyncio
+async def test_handover_single_child_qr_yes_no_fallback_and_anti_collusion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AUTH_STUB_MODE", "false")
+    monkeypatch.setenv("DEMO_TIME_WARP", "false")
+    monkeypatch.setenv("ENV", "demo")
+    monkeypatch.setenv("MOCK_SMS", "true")
+    prefix = f"yesno-{uuid4().hex[:6]}"
+    users = await _seed_handover_users(prefix)
+    user_ids = [u["user_id"] for u in users.values()]
+    pseudonym_ids: list[str] = []
+    event_ids = [uuid4(), uuid4()]
+
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            tokens = await _login_map(client, users)
+            aww_hdr = {"Authorization": f"Bearer {tokens['aww1']}"}
+            aww2_hdr = {"Authorization": f"Bearer {tokens['aww2']}"}
+            asha_hdr = {"Authorization": f"Bearer {tokens['asha']}"}
+
+            # Mint two children at AWC-GDC-001 (one for QR forgery/wrong-child test)
+            pids: list[str] = []
+            for idx, nm in enumerate(("Tara", "Rohan")):
+                r = await client.post(
+                    "/api/v1/identity/mint",
+                    headers=aww_hdr,
+                    json={
+                        "source_child_ref": f"{prefix}-C{idx}",
+                        "awc_id": "AWC-GDC-001",
+                        "village_lgd_code": "538401",
+                        "sector_id": "GDC-SEC-01",
+                        "block_id": "GDC-BLK-01",
+                        "district_id": "GDC",
+                        "sex": "F",
+                        "dob": "2024-06-01",
+                        "child_name": f"{nm} Kumoti",
+                        "mother_name": "Meera Kumoti",
+                        "guardian_phone": "+919822334455",
+                    },
+                )
+                assert r.status_code == 200
+                pids.append(r.json()["pseudonym_id"])
+            pseudonym_ids.extend(pids)
+            pid_main, pid_other = pids[0], pids[1]
+
+            child_qr_main = (
+                await client.post(
+                    "/api/v1/qr/sign-child-card",
+                    headers=aww_hdr,
+                    json={"pseudonym_id": pid_main},
+                )
+            ).json()["qr_payload"]
+            child_qr_other = (
+                await client.post(
+                    "/api/v1/qr/sign-child-card",
+                    headers=aww_hdr,
+                    json={"pseudonym_id": pid_other},
+                )
+            ).json()["qr_payload"]
+            batch_qr, _ = sign_thr_batch_qr(f"B-{prefix.upper()}", "THR_ENERGIZED_MIX", "2912")
+
+            # --- A. YES path validation checks ---
+            # 1. Missing child_qr_payload -> 422
+            assert (
+                await client.post(
+                    "/api/v1/handovers/initiate",
+                    headers=aww_hdr,
+                    json={
+                        "pseudonym_id": pid_main,
+                        "awc_id": "AWC-GDC-001",
+                        "item_type": "THR_ENERGIZED_MIX",
+                        "child_qr_present": True,
+                    },
+                )
+            ).status_code == 422
+
+            # 2. Tampered QR -> 400
+            assert (
+                await client.post(
+                    "/api/v1/handovers/initiate",
+                    headers=aww_hdr,
+                    json={
+                        "pseudonym_id": pid_main,
+                        "awc_id": "AWC-GDC-001",
+                        "item_type": "THR_ENERGIZED_MIX",
+                        "child_qr_present": True,
+                        "child_qr_payload": child_qr_main[:-4] + "FFFF",
+                    },
+                )
+            ).status_code == 400
+
+            # 3. Packet QR supplied instead of Child QR -> 400
+            assert (
+                await client.post(
+                    "/api/v1/handovers/initiate",
+                    headers=aww_hdr,
+                    json={
+                        "pseudonym_id": pid_main,
+                        "awc_id": "AWC-GDC-001",
+                        "item_type": "THR_ENERGIZED_MIX",
+                        "child_qr_present": True,
+                        "child_qr_payload": batch_qr,
+                    },
+                )
+            ).status_code == 400
+
+            # 4. Different child's signed QR -> 400
+            assert (
+                await client.post(
+                    "/api/v1/handovers/initiate",
+                    headers=aww_hdr,
+                    json={
+                        "pseudonym_id": pid_main,
+                        "awc_id": "AWC-GDC-001",
+                        "item_type": "THR_ENERGIZED_MIX",
+                        "child_qr_present": True,
+                        "child_qr_payload": child_qr_other,
+                    },
+                )
+            ).status_code == 400
+
+            # 5. Valid Yes without batch_id -> 200 with omitted lot defaulted & audit logged
+            yes_no_batch = await client.post(
+                "/api/v1/handovers/initiate",
+                headers=aww_hdr,
+                json={
+                    "pseudonym_id": pid_main,
+                    "awc_id": "AWC-GDC-001",
+                    "item_type": "THR_ENERGIZED_MIX",
+                    "child_qr_present": True,
+                    "child_qr_payload": child_qr_main,
+                },
+            )
+            assert yes_no_batch.status_code == 200
+            yes_body = yes_no_batch.json()
+            assert yes_body["child_qr_present"] is True
+            assert yes_body["batch_id"] == "THR-DEFAULT"
+            assert "OFFLINE_CANVAS" in yes_body["allowed_verification_paths"]
+            assert (
+                await client.post(
+                    f"/api/v1/handovers/{yes_body['handover_id']}/confirm-otp",
+                    headers=aww_hdr,
+                    json={"otp": yes_body["debug_otp"]},
+                )
+            ).status_code == 200
+
+            # --- B. NO path validation + 409 offline canvas guard ---
+            # 1. Missing no_qr_reason -> 422
+            assert (
+                await client.post(
+                    "/api/v1/handovers/initiate",
+                    headers=aww_hdr,
+                    json={
+                        "pseudonym_id": pid_main,
+                        "awc_id": "AWC-GDC-001",
+                        "item_type": "THR_ENERGIZED_MIX",
+                        "child_qr_present": False,
+                    },
+                )
+            ).status_code == 422
+
+            # 2. Supplying child_qr_payload alongside child_qr_present=False -> 422
+            assert (
+                await client.post(
+                    "/api/v1/handovers/initiate",
+                    headers=aww_hdr,
+                    json={
+                        "pseudonym_id": pid_main,
+                        "awc_id": "AWC-GDC-001",
+                        "item_type": "THR_ENERGIZED_MIX",
+                        "child_qr_present": False,
+                        "child_qr_payload": child_qr_main,
+                        "no_qr_reason": "CARD_LOST",
+                    },
+                )
+            ).status_code == 422
+
+            # 3. Valid No (CARD_LOST) -> reissue recommended + OFFLINE_CANVAS disabled
+            no_lost_resp = await client.post(
+                "/api/v1/handovers/initiate",
+                headers=aww_hdr,
+                json={
+                    "pseudonym_id": pid_main,
+                    "awc_id": "AWC-GDC-001",
+                    "item_type": "THR_ENERGIZED_MIX",
+                    "child_qr_present": False,
+                    "no_qr_reason": "CARD_LOST",
+                    "batch_id": f"LOT-{prefix}",
+                },
+            )
+            assert no_lost_resp.status_code == 200
+            h_lost = no_lost_resp.json()
+            assert h_lost["child_qr_present"] is False
+            assert h_lost["no_qr_reason"] == "CARD_LOST"
+            assert h_lost["qr_reissue_recommended"] is True
+            assert h_lost["allowed_verification_paths"] == [
+                "MOTHER_OTP",
+                "ONE_TAP_SMS",
+                "ASHA_COSIGN",
+            ]
+
+            # Offline canvas confirm on No-QR handover MUST return 409 Conflict!
+            guard_1 = await client.post(
+                "/api/v1/handovers/offline-confirm",
+                headers=aww_hdr,
+                json={
+                    "handover_id": h_lost["handover_id"],
+                    "child_qr_present": False,
+                    "signature_hash": "sigcanvasnoqr123",
+                    "audio_played_flag": True,
+                },
+            )
+            assert guard_1.status_code == 409
+
+            guard_2 = await client.post(
+                "/api/v1/handovers/offline-confirm",
+                headers=aww_hdr,
+                json={
+                    "handover_id": h_lost["handover_id"],
+                    "child_qr_present": True,
+                    "signature_hash": "sigcanvasnoqr123",
+                    "audio_played_flag": True,
+                },
+            )
+            assert guard_2.status_code == 409
+
+            # Sync outbox HANDOVER_OFFLINE_CONFIRM also returns CONFLICT when QR is absent
+            sync_conflict = await client.post(
+                "/api/v1/sync/outbox",
+                headers=aww_hdr,
+                json={
+                    "events": [
+                        {
+                            "client_event_id": str(event_ids[0]),
+                            "event_type": "HANDOVER_OFFLINE_CONFIRM",
+                            "captured_at_device_utc": datetime.now(timezone.utc).isoformat(),
+                            "payload": {
+                                "handover_id": h_lost["handover_id"],
+                                "child_qr_present": False,
+                                "signature_hash": "sigcanvasnoqr123",
+                                "audio_played_flag": True,
+                            },
+                        },
+                        {
+                            "client_event_id": str(event_ids[1]),
+                            "event_type": "HANDOVER_OFFLINE_CONFIRM",
+                            "captured_at_device_utc": datetime.now(timezone.utc).isoformat(),
+                            "payload": {
+                                "handover_id": h_lost["handover_id"],
+                                "child_qr_present": True,
+                                "signature_hash": "sigcanvasnoqr123",
+                                "audio_played_flag": True,
+                            },
+                        },
+                    ]
+                },
+            )
+            assert sync_conflict.status_code == 200
+            assert [r["status"] for r in sync_conflict.json()["results"]] == ["CONFLICT", "CONFLICT"]
+
+            # Complete No-QR handover via Mother 4-digit OTP -> succeeds & preserves no_qr metadata
+            otp_ok = await client.post(
+                f"/api/v1/handovers/{h_lost['handover_id']}/confirm-otp",
+                headers=aww_hdr,
+                json={"otp": h_lost["debug_otp"]},
+            )
+            assert otp_ok.status_code == 200
+            assert otp_ok.json()["status"] == HandoverStatus.VERIFIED_COMPLETED.value
+            assert otp_ok.json()["child_qr_present"] is False
+            assert otp_ok.json()["no_qr_reason"] == "CARD_LOST"
+            assert otp_ok.json()["qr_reissue_recommended"] is True
+
+            # Complete No-QR (CARD_FORGOTTEN -> qr_reissue_recommended=False) via 1-Tap SMS Ack
+            no_forgot = (
+                await client.post(
+                    "/api/v1/handovers/initiate",
+                    headers=aww_hdr,
+                    json={
+                        "pseudonym_id": pid_main,
+                        "awc_id": "AWC-GDC-001",
+                        "item_type": "THR_ENERGIZED_MIX",
+                        "child_qr_present": False,
+                        "no_qr_reason": "CARD_FORGOTTEN",
+                    },
+                )
+            ).json()
+            assert no_forgot["qr_reissue_recommended"] is False
+            ack_ok = await client.post(
+                f"/api/v1/ack/{no_forgot['debug_ack_token']}",
+                json={"choice": "CONFIRMED"},
+            )
+            assert ack_ok.status_code == 200
+            assert ack_ok.json()["status"] == HandoverStatus.VERIFIED_COMPLETED.value
+
+            # Complete No-QR (NOT_ISSUED_YET) via ASHA Co-Sign (also rejecting missing reason & wrong QR)
+            no_unissued = (
+                await client.post(
+                    "/api/v1/handovers/initiate",
+                    headers=aww_hdr,
+                    json={
+                        "pseudonym_id": pid_main,
+                        "awc_id": "AWC-GDC-001",
+                        "item_type": "THR_ENERGIZED_MIX",
+                        "child_qr_present": False,
+                        "no_qr_reason": "NOT_ISSUED_YET",
+                    },
+                )
+            ).json()
+            assert no_unissued["qr_reissue_recommended"] is True
+
+            assert (
+                await client.post(
+                    "/api/v1/handovers/asha-cosign",
+                    headers=asha_hdr,
+                    json={"handover_id": no_unissued["handover_id"], "child_qr_present": False},
+                )
+            ).status_code == 422
+
+            assert (
+                await client.post(
+                    "/api/v1/handovers/asha-cosign",
+                    headers=asha_hdr,
+                    json={
+                        "handover_id": no_unissued["handover_id"],
+                        "child_qr_present": True,
+                        "child_qr_payload": child_qr_other,
+                    },
+                )
+            ).status_code == 400
+
+            asha_ok = await client.post(
+                "/api/v1/handovers/asha-cosign",
+                headers=asha_hdr,
+                json={
+                    "handover_id": no_unissued["handover_id"],
+                    "child_qr_present": False,
+                    "no_qr_reason": "NOT_ISSUED_YET",
+                    "notes": "Verified at home; new Child QR card needed",
+                },
+            )
+            assert asha_ok.status_code == 200
+            assert asha_ok.json()["status"] == HandoverStatus.VERIFIED_BY_ASHA_COSIGN.value
+            assert asha_ok.json()["child_qr_present"] is False
+
+            # --- C. AWC 30-day No-QR Anomaly KPI + Watchdog Supervisory Alert (>20% & >=5 handovers) ---
+            pid_awc2 = (
+                await client.post(
+                    "/api/v1/identity/mint",
+                    headers=aww2_hdr,
+                    json={
+                        "source_child_ref": f"{prefix}-AWC2",
+                        "awc_id": "AWC-GDC-002",
+                        "village_lgd_code": "538402",
+                        "sector_id": "GDC-SEC-01",
+                        "block_id": "GDC-BLK-01",
+                        "district_id": "GDC",
+                        "sex": "M",
+                        "dob": "2024-08-01",
+                        "child_name": "Kunal Madavi",
+                        "mother_name": "Anita Madavi",
+                    },
+                )
+            ).json()["pseudonym_id"]
+            pseudonym_ids.append(pid_awc2)
+            qr_awc2 = (
+                await client.post(
+                    "/api/v1/qr/sign-child-card",
+                    headers=aww2_hdr,
+                    json={"pseudonym_id": pid_awc2},
+                )
+            ).json()["qr_payload"]
+
+            for idx in range(5):
+                use_qr = idx < 3
+                r = await client.post(
+                    "/api/v1/handovers/initiate",
+                    headers=aww2_hdr,
+                    json={
+                        "pseudonym_id": pid_awc2,
+                        "awc_id": "AWC-GDC-002",
+                        "item_type": "THR_ENERGIZED_MIX",
+                        "child_qr_present": use_qr,
+                        "child_qr_payload": qr_awc2 if use_qr else None,
+                        "no_qr_reason": None if use_qr else "CARD_FORGOTTEN",
+                    },
+                )
+                assert r.status_code == 200
+
+            kpi_awc2 = (await client.get("/api/v1/handovers/kpi", headers=aww2_hdr)).json()
+            assert kpi_awc2["no_qr_rate_pct"] >= 40.0
+            assert kpi_awc2["no_qr_anomaly_alert"] is True
+
+        async with AsyncSessionLocal() as db:
+            watchdog = await run_handover_anticollusion_check(db)
+            flagged = {item["aww_user_id"]: item["reasons"] for item in watchdog["flagged_awws"]}
+            assert users["aww2"]["user_id"] in flagged
+            assert any("HIGH_NO_QR_FALLBACK_RATE" in r for r in flagged[users["aww2"]["user_id"]])
+    finally:
+        await _cleanup_handover_data(
+            user_ids=user_ids,
+            pseudonym_ids=pseudonym_ids,
+            batch_ids=[],
+            case_ids=[],
+            event_ids=event_ids,
         )

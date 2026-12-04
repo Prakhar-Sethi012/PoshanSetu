@@ -229,7 +229,10 @@ function Item({
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-line p-3">
       <p className="flex items-center justify-between gap-2 font-bold">
-        {name}
+        <span className="flex items-center gap-2">
+          <Icon name={icon} size={18} />
+          {name}
+        </span>
         {numericHave > 0 && <Tag tone={low ? "danger" : "ok"}>{t(low ? "stock.low" : "stock.enough")}</Tag>}
       </p>
       <Row label={t("stock.need")} value={need} />

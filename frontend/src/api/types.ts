@@ -692,6 +692,42 @@ export interface QualityScoreRow {
   copy_paste_rate_pct: number;
 }
 
+export type NoQrReason = "CARD_FORGOTTEN" | "CARD_LOST" | "NOT_ISSUED_YET";
+
+export interface HandoverInitiateRequest {
+  pseudonym_id: string;
+  awc_id: string;
+  item_type: string;
+  child_qr_present: boolean;
+  child_qr_payload?: string | null;
+  no_qr_reason?: NoQrReason | null;
+  batch_id?: string | null;
+  audio_played_flag?: boolean;
+  captured_at_device_utc?: string | null;
+}
+
+export interface HandoverOfflineConfirmRequest {
+  handover_id?: string | null;
+  child_qr_present?: boolean;
+  child_qr_payload?: string | null;
+  pseudonym_id?: string | null;
+  awc_id?: string | null;
+  batch_id?: string | null;
+  item_type?: string | null;
+  signature_hash?: string | null;
+  signature_payload_b64?: string | null;
+  audio_played_flag: boolean;
+  captured_at_device_utc?: string | null;
+}
+
+export interface HandoverAshaCosignRequest {
+  handover_id: string;
+  child_qr_present: boolean;
+  child_qr_payload?: string | null;
+  no_qr_reason?: NoQrReason | null;
+  notes?: string | null;
+}
+
 export interface HandoverEvent {
   handover_id: string;
   pseudonym_id: string;
@@ -706,7 +742,13 @@ export interface HandoverEvent {
   initiated_at: string;
   verified_at: string | null;
   verified_by_user_id: string | null;
+  child_qr_present: boolean;
+  no_qr_reason: NoQrReason | string | null;
+  qr_reissue_recommended: boolean;
+  allowed_verification_paths: string[];
 }
+
+export type HandoverListItem = HandoverEvent;
 
 export interface HandoverInitiateResponse extends HandoverEvent {
   debug_otp: string | null;
@@ -719,6 +761,9 @@ export interface HandoverKpiResponse {
   disputed: number;
   expired_unconfirmed: number;
   total_handovers: number;
+  no_qr_handovers: number;
+  no_qr_rate_pct: number;
+  no_qr_anomaly_alert: boolean;
 }
 
 export interface HandoverListResponse {
