@@ -586,7 +586,21 @@
     "worker_side": "You mark it on your phone",
     "no_phone": "Beneficiary has no phone?",
     "no_phone_sub": "Play the voice, then the beneficiary signs on your phone.",
-    "cannot_mark": "The beneficiary said not received, so this ration cannot be marked as given."
+    "cannot_mark": "The beneficiary said not received, so this ration cannot be marked as given.",
+    "PENDING_SYNC": "Waiting to send",
+    "FALLBACK_COMPLETED": "Done without QR card",
+    "FLAGGED_FOR_REVIEW": "Flagged for review",
+    "REJECTED": "Rejected",
+    "stock_deducted": "Stock deducted",
+    "ack_PENDING": "Receipt pending",
+    "ack_MOTHER_OTP": "Received · Mother OTP",
+    "ack_ONE_TAP_SMS": "Received · 1-tap SMS",
+    "ack_OFFLINE_CANVAS_LOW_ASSURANCE": "Received · signature (lower assurance)",
+    "ack_INDEPENDENT_ASHA_CORROBORATION": "Confirmed by ASHA (independent)",
+    "low_assurance": "Lower-assurance offline signature",
+    "low_assurance_short": "Signature only",
+    "flagged_notice": "This ration matches a suspicious pattern. Your supervisor will review it.",
+    "rejected_notice": "The child's QR card could not be verified. Scan it again or choose No."
   },
   "cosign": {
     "title": "Ration check",
@@ -1015,5 +1029,21 @@
     "otp": "4-digit OTP",
     "change": "Change number",
     "new": "New family? Register here"
+  },
+  "risk": {
+    "title": "Fraud risk warnings",
+    "none": "No warnings right now.",
+    "HIGH": "High",
+    "MEDIUM": "Medium",
+    "QR_LESS_RATE_EXCEEDED": "Too many rations without QR card",
+    "MONTH_OVER_MONTH_SURGE": "Sudden rise in no-QR rations",
+    "REPEATED_CARD_LOST": "Same child's card lost again",
+    "SAME_DEVICE_FALLBACK_CONCENTRATION": "One phone gives many no-QR rations",
+    "UNUSUAL_ASHA_COSIGN_PAIRING": "Same AWW–ASHA pair co-signs most",
+    "act_SUPERVISOR_ALERT": "Action: supervisor check",
+    "act_ANOMALY_ALERT": "Action: look into the rise",
+    "act_INVESTIGATE_BENEFICIARY": "Action: check this beneficiary",
+    "act_DEVICE_RISK_FLAG": "Action: check this phone",
+    "act_SUPERVISOR_REVIEW": "Action: supervisor review"
   }
 }

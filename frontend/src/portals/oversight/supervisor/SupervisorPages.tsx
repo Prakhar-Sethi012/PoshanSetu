@@ -28,6 +28,7 @@ import { Empty, FieldError, Header, LanguageSelect, Main, OnlinePill, Screen, Se
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { useDateText } from "../../frontline/ChildPages";
+import { RecordBadges } from "../../frontline/RationPages";
 import { expiryCode, OfficerScreen, Tile } from "../shared";
 
 const WEAK_SCORE = 70;
@@ -560,7 +561,11 @@ export function PacketQrPage() {
 
 const STATUS_TONE: Record<HandoverStatus, Tone> = {
   PENDING_BENEFICIARY_ACK: "warn",
+  PENDING_SYNC: "grey",
   VERIFIED_COMPLETED: "ok",
+  FALLBACK_COMPLETED: "ok",
+  FLAGGED_FOR_REVIEW: "danger",
+  REJECTED: "danger",
   VERIFIED_BY_ASHA_COSIGN: "ok",
   DISPUTED: "danger",
   EXPIRED_UNCONFIRMED: "grey",
@@ -611,9 +616,40 @@ export function RationReportPage() {
                 "EXPIRED_UNCONFIRMED",
               )}
             </div>
+            <div className="grid grid-cols-3 gap-2">
+              {tile(
+                <Tile value={data.flagged_for_review_count ?? 0} label={t("ration.FLAGGED_FOR_REVIEW")} tone="danger" />,
+                "FLAGGED_FOR_REVIEW",
+              )}
+              {tile(
+                <Tile value={data.fallback_completed_count ?? 0} label={t("ration.FALLBACK_COMPLETED")} tone="ok" />,
+                "FALLBACK_COMPLETED",
+              )}
+              <Tile value={data.low_assurance_canvas_count ?? 0} label={t("ration.low_assurance_short")} tone="warn" />
+            </div>
             <p className="text-sm text-muted">
               {t("ration.no_qr_rate")}: {data.no_qr_rate_pct}%
             </p>
+            <SectionTitle icon="warning">{t("risk.title")}</SectionTitle>
+            {(data.anti_collusion_indicators ?? []).length === 0 ? (
+              <Notice tone="ok" icon="check">
+                {t("risk.none")}
+              </Notice>
+            ) : (
+              (data.anti_collusion_indicators ?? []).map((item) => (
+                <article
+                  key={`${item.indicator}:${item.subject_id ?? ""}`}
+                  className={`card flex flex-col gap-1 border-l-4 p-3 ${item.severity === "HIGH" ? "border-l-red-700" : "border-l-amber-500"}`}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="font-bold">{t(`risk.${item.indicator}`)}</span>
+                    <Tag tone={item.severity === "HIGH" ? "danger" : "warn"}>{t(`risk.${item.severity}`)}</Tag>
+                  </span>
+                  {item.subject_id && <span className="break-words text-sm text-muted">{item.subject_id}</span>}
+                  <span className="text-sm font-semibold">{t(`risk.act_${item.action}`, { defaultValue: item.action })}</span>
+                </article>
+              ))
+            )}
           </>
         )}
       </LoadView>
@@ -623,7 +659,7 @@ export function RationReportPage() {
           <>
             {data.items.length === 0 && <Empty>{t("ration.none")}</Empty>}
             {data.items.map((item) => (
-              <div key={item.handover_id} className="card flex min-h-[68px] items-center gap-2 px-4 py-2">
+              <div key={item.handover_id} className="card flex min-h-[68px] flex-wrap items-center gap-2 px-4 py-2">
                 <span className="min-w-0 flex-1">
                   <span className="block break-words font-bold">{item.awc_id}</span>
                   <span className="text-sm text-muted">
@@ -632,6 +668,9 @@ export function RationReportPage() {
                 </span>
                 {!item.child_qr_present && <Tag tone="warn">{t("ration.no_qr_tag")}</Tag>}
                 <Tag tone={STATUS_TONE[item.status]}>{t(`ration.${item.status}`)}</Tag>
+                <span className="basis-full">
+                  <RecordBadges item={item} />
+                </span>
               </div>
             ))}
           </>

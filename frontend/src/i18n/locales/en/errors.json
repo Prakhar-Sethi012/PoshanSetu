@@ -59,5 +59,7 @@
   "address": "Write the full address.",
   "not_child_card": "This is not a child card QR.",
   "scan_packet": "Scan the packet QR.",
-  "not_packet": "This is not a packet QR."
+  "not_packet": "This is not a packet QR.",
+  "asha_only": "Only an ASHA, logged in on her own phone, can co-sign.",
+  "same_device": "ASHA must co-sign from her own phone, not the AWW's phone."
 }

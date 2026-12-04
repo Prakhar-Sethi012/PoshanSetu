@@ -586,7 +586,21 @@
     "worker_side": "आप अपने फ़ोन पर दर्ज करें",
     "no_phone": "लाभार्थी के पास फ़ोन नहीं?",
     "no_phone_sub": "आवाज़ सुनाएँ, फिर लाभार्थी आपके फ़ोन पर हस्ताक्षर करें।",
-    "cannot_mark": "लाभार्थी ने कहा राशन नहीं मिला, इसलिए इसे 'दिया' दर्ज नहीं किया जा सकता।"
+    "cannot_mark": "लाभार्थी ने कहा राशन नहीं मिला, इसलिए इसे 'दिया' दर्ज नहीं किया जा सकता।",
+    "PENDING_SYNC": "भेजना बाकी",
+    "FALLBACK_COMPLETED": "QR कार्ड के बिना पूरा",
+    "FLAGGED_FOR_REVIEW": "जाँच के लिए चिह्नित",
+    "REJECTED": "अस्वीकृत",
+    "stock_deducted": "स्टॉक घटाया गया",
+    "ack_PENDING": "प्राप्ति बाकी",
+    "ack_MOTHER_OTP": "प्राप्त · माँ का OTP",
+    "ack_ONE_TAP_SMS": "प्राप्त · 1-टैप SMS",
+    "ack_OFFLINE_CANVAS_LOW_ASSURANCE": "प्राप्त · हस्ताक्षर (कम भरोसा)",
+    "ack_INDEPENDENT_ASHA_CORROBORATION": "आशा द्वारा पुष्टि (स्वतंत्र)",
+    "low_assurance": "कम भरोसे वाला ऑफ़लाइन हस्ताक्षर",
+    "low_assurance_short": "केवल हस्ताक्षर",
+    "flagged_notice": "यह राशन संदिग्ध पैटर्न से मिलता है। आपके पर्यवेक्षक इसकी जाँच करेंगे।",
+    "rejected_notice": "बच्चे का QR कार्ड सत्यापित नहीं हुआ। फिर से स्कैन करें या 'नहीं' चुनें।"
   },
   "cosign": {
     "title": "राशन जाँच",
@@ -1015,5 +1029,21 @@
     "otp": "4 अंकों का OTP",
     "change": "नंबर बदलें",
     "new": "नया परिवार? यहाँ पंजीकरण करें"
+  },
+  "risk": {
+    "title": "धोखाधड़ी जोखिम चेतावनी",
+    "none": "अभी कोई चेतावनी नहीं।",
+    "HIGH": "उच्च",
+    "MEDIUM": "मध्यम",
+    "QR_LESS_RATE_EXCEEDED": "QR कार्ड के बिना बहुत राशन",
+    "MONTH_OVER_MONTH_SURGE": "बिना QR राशन में अचानक बढ़त",
+    "REPEATED_CARD_LOST": "एक ही बच्चे का कार्ड फिर खोया",
+    "SAME_DEVICE_FALLBACK_CONCENTRATION": "एक फ़ोन से बहुत बिना-QR राशन",
+    "UNUSUAL_ASHA_COSIGN_PAIRING": "एक ही AWW–आशा जोड़ी ज़्यादातर पुष्टि करती है",
+    "act_SUPERVISOR_ALERT": "कार्रवाई: पर्यवेक्षक जाँच",
+    "act_ANOMALY_ALERT": "कार्रवाई: बढ़त की जाँच करें",
+    "act_INVESTIGATE_BENEFICIARY": "कार्रवाई: इस लाभार्थी की जाँच करें",
+    "act_DEVICE_RISK_FLAG": "कार्रवाई: इस फ़ोन की जाँच करें",
+    "act_SUPERVISOR_REVIEW": "कार्रवाई: पर्यवेक्षक समीक्षा"
   }
 }

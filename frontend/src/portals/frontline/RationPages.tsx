@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { apiClient } from "../../api/client";
+import { apiClient, ApiError } from "../../api/client";
 import type {
   CaseListResponse,
   HandoverEvent,
@@ -16,7 +16,7 @@ import { saveEvent } from "../../core/outbox";
 import { useSettings } from "../../core/settings/SettingsContext";
 import { readJson, removeKey, scopedKey, writeJson } from "../../core/storage";
 import { QrImage, QrInput, SignaturePad, downloadQrPdf, speak } from "../../core/ui/capture";
-import { Choices, Notice, Tag, TextField, type Tone } from "../../core/ui/forms";
+import { Notice, Tag, TextField, type Tone } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
 import { Empty, FieldError, Header, LanguageSelect, Main, Screen, SectionTitle } from "../../core/ui/layout";
 import { HoldButton } from "../../core/ui/proof";
@@ -25,13 +25,54 @@ import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
 import { useDateText } from "./ChildPages";
 
-const TONE: Record<HandoverStatus, Tone> = {
+export const TONE: Record<HandoverStatus, Tone> = {
   PENDING_BENEFICIARY_ACK: "warn",
+  PENDING_SYNC: "grey",
   VERIFIED_COMPLETED: "ok",
+  FALLBACK_COMPLETED: "ok",
+  FLAGGED_FOR_REVIEW: "danger",
+  REJECTED: "danger",
   VERIFIED_BY_ASHA_COSIGN: "ok",
   DISPUTED: "danger",
   EXPIRED_UNCONFIRMED: "grey",
 };
+
+/** Receipt done (by the family, or independently by ASHA), whatever the review state. */
+const RECEIVED: HandoverStatus[] = ["VERIFIED_COMPLETED", "FALLBACK_COMPLETED", "FLAGGED_FOR_REVIEW", "VERIFIED_BY_ASHA_COSIGN"];
+
+/** "Does the child have their QR card?" answered by holding Yes or No, so a stray tap cannot choose. */
+function QrChoice({ value, onChange }: { value: "yes" | "no" | null; onChange: (value: "yes" | "no") => void }) {
+  const { t } = useTranslation("common");
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-2 font-semibold">{t("ration.qr_question")}</legend>
+      <div className="grid grid-cols-2 gap-3">
+        <HoldButton label={t("ration.qr_yes")} icon="qr" chosen={value === "yes"} onDone={() => onChange("yes")} />
+        <HoldButton label={t("ration.qr_no")} icon="close" tone="danger" chosen={value === "no"} onDone={() => onChange("no")} />
+      </div>
+    </fieldset>
+  );
+}
+
+/** Stock leaving the centre and the family's receipt are shown as two separate badges. */
+export function RecordBadges({ item }: { item: HandoverEvent }) {
+  const { t } = useTranslation("common");
+  const stock = item.stock_movement_record;
+  const ack = item.beneficiary_ack_record;
+  return (
+    <span className="flex flex-wrap gap-1">
+      {stock && <Tag tone="grey">{t("ration.stock_deducted")}</Tag>}
+      {ack &&
+        (ack.acknowledged ? (
+          <Tag tone={ack.assurance_level === "LOW_OFFLINE_CANVAS" ? "warn" : "ok"}>
+            {t(`ration.ack_${ack.acknowledgement_method}`)}
+          </Tag>
+        ) : (
+          <Tag tone="warn">{t("ration.ack_PENDING")}</Tag>
+        ))}
+    </span>
+  );
+}
 
 const NO_QR_REASONS: NoQrReason[] = ["CARD_FORGOTTEN", "CARD_LOST", "NOT_ISSUED_YET"];
 
@@ -206,6 +247,7 @@ export function GiveRationPage() {
         child_qr_payload: hasQr === "yes" ? childQr.trim() : null,
         no_qr_reason: hasQr === "no" ? noQrReason : null,
         batch_id: batchId.trim() || null,
+        device_id: apiClient.getDeviceId(),
         audio_played_flag: false,
         captured_at_device_utc: new Date().toISOString(),
       });
@@ -230,13 +272,8 @@ export function GiveRationPage() {
         <Steps step={1} />
 
         <section className="card flex flex-col gap-4 p-4">
-          <Choices
-            label={t("ration.qr_question")}
+          <QrChoice
             value={hasQr}
-            options={[
-              { value: "yes", label: t("ration.qr_yes") },
-              { value: "no", label: t("ration.qr_no") },
-            ]}
             onChange={(choice) => {
               setHasQr(choice);
               submit.setErrorKey("");
@@ -344,7 +381,12 @@ export function GiveRationPage() {
                     <Tag tone={TONE[item.status]}>{t(`ration.${item.status}`)}</Tag>
                   </>
                 );
-                const box = "card flex min-h-[68px] items-center gap-2 px-4 py-2";
+                const badges = (item.stock_movement_record || item.beneficiary_ack_record) && (
+                  <span className="basis-full">
+                    <RecordBadges item={item} />
+                  </span>
+                );
+                const box = "card flex min-h-[68px] flex-wrap items-center gap-2 px-4 py-2";
                 return item.status === "PENDING_BENEFICIARY_ACK" ? (
                   <Link
                     key={item.handover_id}
@@ -354,10 +396,12 @@ export function GiveRationPage() {
                   >
                     {body}
                     <Icon name="right" size={20} />
+                    {badges}
                   </Link>
                 ) : (
                   <div key={item.handover_id} className={box}>
                     {body}
+                    {badges}
                   </div>
                 );
               })}
@@ -455,9 +499,10 @@ export function RationConfirmPage() {
   const confirmOtp = () => {
     if (!/^\d{4}$/.test(otp)) return otpStep.setErrorKey("otp");
     void otpStep.run(async () => {
-      await apiClient.post(`/api/v1/handovers/${encodeURIComponent(id)}/confirm-otp`, { otp });
+      const done = await apiClient.post<HandoverEvent>(`/api/v1/handovers/${encodeURIComponent(id)}/confirm-otp`, { otp });
       setOtpVerified(true);
-      setStatus("VERIFIED_COMPLETED");
+      setFetchedHandover(done);
+      setStatus(done.status ?? (qrPresent ? "VERIFIED_COMPLETED" : "FALLBACK_COMPLETED"));
     });
   };
 
@@ -480,6 +525,7 @@ export function RationConfirmPage() {
           child_qr_present: true,
           child_qr_payload: state?.childQr ?? null,
           signature_payload_b64: signature,
+          device_id: apiClient.getDeviceId(),
           audio_played_flag: true,
         },
         t("ration.title"),
@@ -490,11 +536,7 @@ export function RationConfirmPage() {
     });
   };
 
-  const beneficiaryOk =
-    status === "VERIFIED_COMPLETED" ||
-    status === "VERIFIED_BY_ASHA_COSIGN" ||
-    otpVerified ||
-    offline !== null;
+  const beneficiaryOk = RECEIVED.includes(status) || otpVerified || offline !== null;
   const complete = (beneficiaryOk && given !== null) || otpVerified;
 
   return (
@@ -502,11 +544,26 @@ export function RationConfirmPage() {
       <Header title={t("ration.title")} backTo="/ration" action={<LanguageSelect />} />
       <Main>
         <Steps step={2} />
-        <section className="card flex items-center gap-2 p-4">
+        <section className="card flex flex-wrap items-center gap-2 p-4">
           <span className="min-w-0 flex-1 break-words font-bold">{id}</span>
           {!qrPresent && <Tag tone="warn">{t("ration.no_qr_tag")}</Tag>}
           <Tag tone={TONE[status]}>{t(`ration.${status}`)}</Tag>
+          {activeHandover && (
+            <span className="basis-full">
+              <RecordBadges item={activeHandover} />
+            </span>
+          )}
         </section>
+        {(status === "FLAGGED_FOR_REVIEW" || activeHandover?.flagged_for_review) && (
+          <Notice tone="danger" icon="warning">
+            {t("ration.flagged_notice")}
+          </Notice>
+        )}
+        {status === "REJECTED" && (
+          <Notice tone="danger" icon="warning">
+            {t("ration.rejected_notice")}
+          </Notice>
+        )}
 
         {complete ? (
           <>
@@ -618,6 +675,7 @@ export function RationConfirmPage() {
                   </button>
                   {noPhone && (
                     <>
+                      <Tag tone="warn">{t("ration.low_assurance")}</Tag>
                       <p className="text-sm text-muted">{t("ration.no_phone_sub")}</p>
                       <button type="button" className="btn-outline" onClick={() => void play()}>
                         <Icon name={heard ? "check" : "speaker"} />
@@ -679,13 +737,21 @@ export function CosignPage() {
       return submit.setErrorKey("choose_no_qr_reason");
     }
     void submit.run(async () => {
-      await apiClient.post("/api/v1/handovers/asha-cosign", {
-        handover_id: chosen,
-        child_qr_present: hasQr === "yes",
-        child_qr_payload: hasQr === "yes" ? childQr.trim() : null,
-        no_qr_reason: hasQr === "no" ? noQrReason : null,
-        notes: notes.trim() || null,
-      });
+      try {
+        await apiClient.post("/api/v1/handovers/asha-cosign", {
+          handover_id: chosen,
+          child_qr_present: hasQr === "yes",
+          child_qr_payload: hasQr === "yes" ? childQr.trim() : null,
+          no_qr_reason: hasQr === "no" ? noQrReason : null,
+          device_id: apiClient.getDeviceId(),
+          notes: notes.trim() || null,
+        });
+      } catch (error) {
+        // Co-sign is independent: only ASHA's own login (403) on ASHA's own phone (409).
+        if (error instanceof ApiError && error.status === 403) return submit.setErrorKey("asha_only");
+        if (error instanceof ApiError && error.status === 409) return submit.setErrorKey("same_device");
+        throw error;
+      }
       toast(t("ration.done"));
       setChosen("");
       setChildQr("");
@@ -725,13 +791,8 @@ export function CosignPage() {
                   </button>
                 ))}
                 <section className="card flex flex-col gap-4 p-4">
-                  <Choices
-                    label={t("ration.qr_question")}
+                  <QrChoice
                     value={hasQr}
-                    options={[
-                      { value: "yes", label: t("ration.qr_yes") },
-                      { value: "no", label: t("ration.qr_no") },
-                    ]}
                     onChange={(choice) => {
                       setHasQr(choice);
                       submit.setErrorKey("");
