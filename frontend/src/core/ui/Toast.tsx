@@ -31,7 +31,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         className="pointer-events-none fixed inset-x-0 bottom-40 z-50 mx-auto w-full max-w-[480px] px-4"
       >
         {message && (
-          <p className="rounded-xl bg-black px-4 py-3 text-center text-white">{message}</p>
+          <p key={message} className="anim-toast rounded-xl bg-black px-4 py-3 text-center text-white shadow-lg">
+            {message}
+          </p>
         )}
       </div>
     </ToastContext.Provider>

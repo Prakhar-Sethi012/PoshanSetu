@@ -40,7 +40,16 @@ export function LoadView<T>({
   children: (data: T) => ReactNode;
 }) {
   const { t } = useTranslation(["common", "errors"]);
-  if (result.state === "loading") return <p role="status">{t("ui.loading")}</p>;
+  if (result.state === "loading") {
+    return (
+      <div role="status" className="flex flex-col gap-3">
+        <span className="sr-only">{t("ui.loading")}</span>
+        <div className="skeleton h-20" />
+        <div className="skeleton h-20 opacity-80" />
+        <div className="skeleton h-20 opacity-60" />
+      </div>
+    );
+  }
   if (result.state === "error") {
     return (
       <div role="alert" className="card flex flex-col gap-3 p-4">
