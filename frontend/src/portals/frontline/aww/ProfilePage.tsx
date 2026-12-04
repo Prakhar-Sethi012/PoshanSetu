@@ -58,6 +58,9 @@ function showAbha(abha: string) {
   return abha ? abha.replace(/^(\d{2})(\d{4})(\d{4})(\d{4})$/, "$1-$2-$3-$4") : "—";
 }
 
+/** Details with their own update page (copied from the Stitch project "EXTRA"). */
+const UPDATE_PAGE: Record<string, string> = { mobile: "/profile/mobile", address: "/profile/address" };
+
 export default function ProfilePage() {
   const { t } = useTranslation("common");
   const principal = usePrincipal();
@@ -107,12 +110,28 @@ export default function ProfilePage() {
                 <span className="block text-sm text-muted">{t(`profile.${item.key}`)}</span>
                 <span className="block break-words font-bold">{item.value}</span>
               </span>
+              {UPDATE_PAGE[item.key] && (
+                <Link
+                  to={UPDATE_PAGE[item.key]}
+                  className="tap shrink-0 font-semibold underline"
+                  aria-label={`${t("profile.update")}: ${t(`profile.${item.key}`)}`}
+                >
+                  {t("profile.update")}
+                </Link>
+              )}
             </div>
           ))}
         </div>
 
         <SectionTitle icon="settings">{t("profile.account")}</SectionTitle>
         <div className="card divide-y divide-line">
+          {(principal.role === "AWW" || principal.role === "ASHA") && (
+            <Link to="/child-ids" className={row}>
+              <Icon name="id" />
+              <span className="flex-1">{t("extra.child_ids_title")}</span>
+              <Icon name="right" size={20} />
+            </Link>
+          )}
           <Link to="/settings" className={row}>
             <Icon name="settings" />
             <span className="flex-1">{t("profile.settings")}</span>
