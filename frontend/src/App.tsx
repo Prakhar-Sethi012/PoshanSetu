@@ -28,6 +28,7 @@ import {
   MoveToLactatingPage,
   TenurePage,
 } from "./portals/frontline/aww/MovePages";
+import { ChildIdsPage, UpdateAddressPage, UpdateMobilePage } from "./portals/frontline/aww/ExtraPages";
 import ProfilePage, { ProfileEditPage } from "./portals/frontline/aww/ProfilePage";
 import { AddOtherPage, AddPregnantPage, AddTypePage } from "./portals/frontline/aww/RegisterPages";
 import SettingsPage from "./portals/frontline/aww/SettingsPage";
@@ -148,6 +149,8 @@ export default function App() {
           <Route path="/home" element={<HomePage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/profile/edit" element={<ProfileEditPage />} />
+          <Route path="/profile/mobile" element={<UpdateMobilePage />} />
+          <Route path="/profile/address" element={<UpdateAddressPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Route>
         <Route element={<RoleOnly roles={["AWW", "ASHA", "SUPERVISOR", "PHC_MO", "CDPO"]} />}>
@@ -195,6 +198,7 @@ export default function App() {
           <Route path="/pregnant" element={<PregnantPage />} />
           <Route path="/newborn" element={<NewbornPage />} />
           <Route path="/outbox" element={<OutboxPage />} />
+          <Route path="/child-ids" element={<ChildIdsPage />} />
           <Route path="/visits" element={<HomeVisitsPage />} />
           <Route path="/home-visit/:caseId" element={<HomeVisitPage />} />
           <Route path="/growth" element={<GrowthPage />} />
