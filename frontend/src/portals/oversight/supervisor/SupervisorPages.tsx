@@ -25,7 +25,7 @@ import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { useDateText } from "../../frontline/ChildPages";
 import { dueState, flagTone, matchesTab, personName } from "../../frontline/people";
-import { centreWorkers, newId, readNotes, saveNotes, visitIn } from "./supervisorStore";
+import { centreWorkers, newId, readNotes, saveNotes } from "./supervisorStore";
 import { readJson, writeJson } from "../../../core/storage";
 import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
 import { RecordBadges } from "../../frontline/RationPages";
@@ -40,7 +40,7 @@ type Tile = { to: string; icon: IconName; key: string; colour: string; count?: "
 const SUP_GROUPS: Array<{ key: string; icon: IconName; tiles: Tile[] }> = [
   {
     key: "supgroup.children",
-    icon: "people",
+    icon: "calendar",
     tiles: [
       { to: "/emergency", icon: "warning", key: "glance.emergency", colour: "bg-[#FDECEC] text-[#B42318]", count: "urgent" },
       { to: "/same-child", icon: "people", key: "same.title", colour: "bg-[#F3E8FF] text-[#6D28D9]", count: "same" },
@@ -70,14 +70,13 @@ export function SupervisorHome() {
   const { t } = useTranslation("common");
   const principal = usePrincipal();
   const [result, reload] = useLoad(principal.user_id, async () => {
-    const [inbox, scores, same, cases, kpi] = await Promise.all([
+    const [inbox, scores, same, cases] = await Promise.all([
       apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
       apiClient.get<QualityScoreRow[]>("/api/v1/quality/awc-scores"),
       apiClient.get<SplinkQueueResponse>("/api/v1/splink/queue?status=PENDING"),
       apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
-      apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
     ]);
-    return { inbox, scores, same, cases, kpi };
+    return { inbox, scores, same, cases };
   });
   return (
     <Screen nav>
@@ -89,22 +88,12 @@ export function SupervisorHome() {
       />
       <Main>
         <LoadView result={result} reload={reload}>
-          {({ scores, same, cases, kpi }) => {
+          {({ scores, same, cases }) => {
             // Every open express-lane case in the sector.
             const emergency = cases.items.filter((item) => item.is_express_lane && matchesTab(item, "all"));
-            const centres = new Set(cases.items.map((item) => item.awc_id));
-            const month = new Date().toISOString().slice(0, 7);
-            const notVisited = [...centres].filter((awc) => !visitIn(awc, month)).length;
             const counts = { urgent: emergency.length, weak: scores.filter(isWeak).length, same: same.total };
             return (
               <>
-                <SectionTitle icon="calendar">{t("sup.today")}</SectionTitle>
-                <div className="grid grid-cols-3 gap-2">
-                  <Glance to="/emergency" icon="warning" value={counts.urgent} label={t("glance.s_emergency")} tone={counts.urgent ? "danger" : "ok"} />
-                  <Glance to="/ration-report" icon="close" value={kpi.disputed} label={t("glance.s_not_received")} tone={kpi.disputed ? "danger" : "ok"} />
-                  <Glance to="/centre-report" icon="home" value={notVisited} label={t("glance.s_not_visited")} tone={notVisited ? "warn" : "ok"} />
-                </div>
-
                 {SUP_GROUPS.map((group) => (
                   <section key={group.key} className="flex flex-col gap-3">
                     <SectionTitle icon={group.icon}>{t(group.key)}</SectionTitle>
@@ -141,7 +130,6 @@ export function SupervisorHome() {
   );
 }
 
-/** One "today" number that opens the page behind it. */
 /** Every open emergency case in the sector, grouped by centre, most overdue first. */
 export function EmergencyCasesPage() {
   const { t } = useTranslation("common");
@@ -357,31 +345,6 @@ export function RiskCheckPage() {
         }}
       </LoadView>
     </OfficerScreen>
-  );
-}
-
-function Glance({
-  to,
-  icon,
-  value,
-  label,
-  tone,
-}: {
-  to: string;
-  icon: IconName;
-  value: number;
-  label: string;
-  tone: "ok" | "warn" | "danger";
-}) {
-  const colour = tone === "danger" ? "text-danger" : tone === "warn" ? "text-warn" : "text-ok";
-  return (
-    <Link to={to} className="card flex min-h-[112px] flex-col items-center justify-center gap-1 p-2 text-center">
-      <span className={`flex h-9 w-9 items-center justify-center rounded-full bg-brand-soft ${colour}`}>
-        <Icon name={icon} size={18} />
-      </span>
-      <span className={`text-2xl font-bold leading-none ${colour}`}>{value}</span>
-      <span className="text-xs font-semibold leading-tight">{label}</span>
-    </Link>
   );
 }
 

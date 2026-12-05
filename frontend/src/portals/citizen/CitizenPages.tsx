@@ -672,7 +672,7 @@ export function FamilyHelpPage() {
             <section className="space-y-2">
               <div className="flex items-center justify-between px-0.5">
                 <span className="font-outfit text-a-section-indicator text-on-surface-variant uppercase tracking-wider">
-                  {x("Raise a Grievance")}
+                  {t("ticket.raise")}
                 </span>
               </div>
               <form className="bg-surface-container-lowest rounded-lg p-3.5 shadow-sm space-y-3.5 border border-[#E5E7EB]" onSubmit={(event) => { event.preventDefault(); submitTicket(); }}>
@@ -726,7 +726,7 @@ export function FamilyHelpPage() {
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="material-symbols-outlined text-primary text-[20px]" aria-hidden="true">add_a_photo</span>
                     <span className="font-noto text-a-label-md text-on-surface truncate">
-                      {x("Attach Ration packet or MCP Card photo")}
+                      {t("ticket.photo")}
                     </span>
                   </div>
                   <PhotoButton className="h-8 px-3 rounded bg-surface-container-lowest text-primary font-noto text-a-label-sm font-semibold shadow-xs shrink-0 active:scale-95 transition-transform flex items-center">{x("Upload")}</PhotoButton>

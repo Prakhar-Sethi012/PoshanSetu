@@ -1527,7 +1527,7 @@
     "s_not_visited": "Centres not visited"
   },
   "supgroup": {
-    "children": "Children & cases",
+    "children": "Today's Work",
     "centres": "Centres",
     "records": "Ration & records"
   },
@@ -1672,5 +1672,9 @@
     "assigned_tag": "Given to worker",
     "solved_on": "Checked and solved on {{date}}.",
     "assigned_on": "Given to {{name}} on {{date}}."
+  },
+  "ticket": {
+    "raise": "Raise a ticket",
+    "photo": "Attach photo (optional)"
   }
 }
