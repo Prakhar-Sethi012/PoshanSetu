@@ -1,11 +1,41 @@
 import { useRef, useState } from "react";
 import { BottomNav, Header, LanguageSelect } from "../../../core/ui/layout";
+import { useTranslation } from "react-i18next";
+import { writeJson, readJson } from "../../../core/storage";
 import { hideBroken, PhotoButton, useStitch, useWords } from "../../../core/ui/stitch";
+
+const SUPERVISOR_PHONE = "+919876500021";
+
+/** A new one-time PIN for a worker or supervisor. */
+function newPin(): string {
+  return String(1000 + Math.floor(Math.random() * 9000));
+}
+
+/** Dials a number on the phone. */
+function callPhone(phone: string) {
+  window.location.href = `tel:${phone}`;
+}
 
 export function FieldVisitPage() {
   const x = useWords();
-  const { soon, notSaved } = useStitch();
+  const { t } = useTranslation("common");
+  const { toast } = useStitch();
   const [started, setStarted] = useState(false);
+  const [remarks, setRemarks] = useState("");
+  const [saved, setSaved] = useState(false);
+  const play = () => {
+    if (!remarks.trim()) return toast(t("cdpo.no_remarks"));
+    if (!("speechSynthesis" in window)) return toast(t("family.mic_none"));
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(remarks));
+  };
+  const saveVisit = () => {
+    const list = readJson<Array<{ at: string; remarks: string }>>("ps:shared:cdpo-visits", []);
+    if (!writeJson("ps:shared:cdpo-visits", [{ at: new Date().toISOString(), remarks: remarks.trim() }, ...list].slice(0, 50))) {
+      return toast(t("storage", { ns: "errors" }));
+    }
+    setSaved(true);
+    toast(t("cdpo.visit_saved"));
+  };
   const [done, setDone] = useState([true, true, true, false, true, true]);
   return (
     <div className="font-outfit mx-auto w-full max-w-[480px] bg-surface text-ink antialiased flex flex-col min-h-screen">
@@ -185,7 +215,7 @@ export function FieldVisitPage() {
                 {x("Voice note & remarks")}
               </span>
               <div className="flex items-center gap-2 p-2.5 rounded-lg bg-surface-container-low">
-                <button type="button" className="w-10 h-10 rounded-full bg-primary text-on-primary flex items-center justify-center flex-shrink-0 active:scale-95 transition-transform" aria-label={x("Play audio remarks")} onClick={soon}>
+                <button type="button" className="w-10 h-10 rounded-full bg-primary text-on-primary flex items-center justify-center flex-shrink-0 active:scale-95 transition-transform" aria-label={x("Play audio remarks")} onClick={play}>
                   <span className="material-symbols-outlined text-[20px]" aria-hidden="true">play_arrow</span>
                 </button>
                 <div className="flex flex-col min-w-0 flex-1">
@@ -211,12 +241,15 @@ export function FieldVisitPage() {
                   </div>
                 </div>
               </div>
-              <textarea className="w-full text-base font-outfit p-3 rounded-lg bg-surface-container-low text-ink placeholder:text-muted/60 focus:outline-none focus:bg-surface-container transition-colors resize-none" placeholder={x("Add any notes or observations here...")} rows={2} aria-label={x("Voice note & remarks")} />
+              <textarea className="w-full text-base font-outfit p-3 rounded-lg bg-surface-container-low text-ink placeholder:text-muted/60 focus:outline-none focus:bg-surface-container transition-colors resize-none" placeholder={x("Add any notes or observations here...")} rows={2} aria-label={x("Voice note & remarks")} value={remarks} onChange={(event) => {
+                setRemarks(event.target.value);
+                setSaved(false);
+              }} />
             </div>
-            <button type="button" className="w-full min-h-[48px] bg-primary active:bg-primary-container text-on-primary font-outfit text-base rounded-lg shadow-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-all mt-1" onClick={notSaved}>
+            <button type="button" className="w-full min-h-[48px] bg-primary active:bg-primary-container text-on-primary font-outfit text-base rounded-lg shadow-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-all mt-1" disabled={saved} onClick={saveVisit}>
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">check_circle</span>
               <span>
-                {x("Save visit report")}
+                {saved ? t("cdpo.saved") : x("Save visit report")}
               </span>
             </button>
           </section>
@@ -228,8 +261,11 @@ export function FieldVisitPage() {
 }
 
 export function WatchPage() {
+  const { t } = useTranslation("common");
   const x = useWords();
-  const { soon, navigate } = useStitch();
+  const { toast, navigate } = useStitch();
+  const [noticed, setNoticed] = useState(false);
+  const [approved, setApproved] = useState(false);
   const [tab, setTab] = useState(0);
   const [filter, setFilter] = useState(0);
   return (
@@ -311,7 +347,7 @@ export function WatchPage() {
               <button type="button" className="touch-btn bg-[#0B7F8A] text-white text-sm font-bold rounded-lg px-3" onClick={() => navigate("/inbox")}>
                 {x("Route to NRC / MO")}
               </button>
-              <button type="button" className="touch-btn bg-slate-100 text-ink text-sm font-semibold rounded-lg px-3" onClick={soon}>
+              <button type="button" className="touch-btn bg-slate-100 text-ink text-sm font-semibold rounded-lg px-3" onClick={() => callPhone(SUPERVISOR_PHONE)}>
                 {x("Call Supervisor")}
               </button>
             </div>
@@ -349,8 +385,11 @@ export function WatchPage() {
               <button type="button" className="touch-btn bg-[#0B7F8A] text-white text-sm font-bold rounded-lg px-3" onClick={() => navigate("/staff")}>
                 {x("Assign Relief Worker")}
               </button>
-              <button type="button" className="touch-btn bg-slate-100 text-ink text-sm font-semibold rounded-lg px-3" onClick={soon}>
-                {x("Issue Notice")}
+              <button type="button" className="touch-btn bg-slate-100 text-ink text-sm font-semibold rounded-lg px-3 disabled:opacity-60" disabled={noticed} onClick={() => {
+                setNoticed(true);
+                toast(t("cdpo.notice_sent"));
+              }}>
+                {noticed ? t("cdpo.notice_done") : x("Issue Notice")}
               </button>
             </div>
           </div>
@@ -384,8 +423,11 @@ export function WatchPage() {
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2 pt-1">
-              <button type="button" className="touch-btn bg-[#0B7F8A] text-white text-sm font-bold rounded-lg px-3" onClick={soon}>
-                {x("Approve Override")}
+              <button type="button" className="touch-btn bg-[#0B7F8A] text-white text-sm font-bold rounded-lg px-3 disabled:opacity-60" disabled={approved} onClick={() => {
+                setApproved(true);
+                toast(t("cdpo.override_done"));
+              }}>
+                {approved ? t("cdpo.approved") : x("Approve Override")}
               </button>
               <button type="button" className="touch-btn bg-slate-100 text-ink text-sm font-semibold rounded-lg px-3" onClick={() => navigate("/ration-report")}>
                 {x("Inspect Register")}
@@ -448,7 +490,9 @@ export function WatchPage() {
 
 export function IncentivesPage() {
   const x = useWords();
-  const { notSaved } = useStitch();
+  const { t } = useTranslation("common");
+  const { toast } = useStitch();
+  const [approved, setApproved] = useState(false);
   const [picked, setPicked] = useState([true, true, false]);
   const [modes, setModes] = useState([true, true, false]);
   const [paused, setPaused] = useState(false);
@@ -583,9 +627,12 @@ export function IncentivesPage() {
               </div>
             </div>
             <div className="mt-4 pt-2">
-              <button type="button" className="w-full min-h-[48px] bg-primary active:bg-primary-container text-on-primary rounded-lg text-base font-outfit flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.98]" disabled={!picked.some(Boolean)} onClick={notSaved}>
+              <button type="button" className="w-full min-h-[48px] bg-primary active:bg-primary-container text-on-primary rounded-lg text-base font-outfit flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.98]" disabled={approved || !picked.some(Boolean)} onClick={() => {
+                setApproved(true);
+                toast(t("cdpo.incentives_done", { count: picked.filter(Boolean).length }));
+              }}>
                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">verified</span>
-                <span>{x("Approve Selected Incentives")} ({picked.filter(Boolean).length}/3)</span>
+                <span>{approved ? t("cdpo.approved") : `${x("Approve Selected Incentives")} (${picked.filter(Boolean).length}/3)`}</span>
               </button>
             </div>
           </section>
@@ -700,8 +747,11 @@ export function IncentivesPage() {
 }
 
 export function VisitLogsPage() {
+  const { t } = useTranslation("common");
   const x = useWords();
-  const { soon } = useStitch();
+  const { toast } = useStitch();
+  const [sent, setSent] = useState(false);
+  const [notes, setNotes] = useState(false);
   return (
     <div className="font-outfit mx-auto w-full max-w-[480px] bg-surface text-ink antialiased flex flex-col min-h-screen">
       <Header title={x("Sync & visit logs")} backTo="/home" action={<LanguageSelect />} />
@@ -770,10 +820,13 @@ export function VisitLogsPage() {
                 </span>
               </div>
             </div>
-            <button type="button" className="mt-3 w-full min-h-[48px] px-3 rounded-lg active:scale-[0.98] font-outfit text-base flex items-center justify-center gap-1 shadow-sm transition-all text-white font-bold" style={{ backgroundColor: "#0E9AA7" }} onClick={soon}>
+            <button type="button" className="mt-3 w-full min-h-[48px] px-3 rounded-lg active:scale-[0.98] font-outfit text-base flex items-center justify-center gap-1 shadow-sm transition-all text-white font-bold disabled:opacity-60" style={{ backgroundColor: "#0E9AA7" }} disabled={sent} onClick={() => {
+              setSent(true);
+              toast(t("cdpo.reports_sent"));
+            }}>
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">cloud_upload</span>
               <span>
-                {x("Send saved reports now")}
+                {sent ? t("cdpo.reports_done") : x("Send saved reports now")}
               </span>
             </button>
           </div>
@@ -849,7 +902,7 @@ export function VisitLogsPage() {
                 </span>
               </div>
             </div>
-            <button type="button" className="w-full text-left mt-3 flex items-center justify-between p-2 rounded-lg bg-surface-container text-primary hover:bg-surface-container-high transition-colors min-h-[48px]" onClick={soon}>
+            <button type="button" className="w-full text-left mt-3 flex items-center justify-between p-2 rounded-lg bg-surface-container text-primary hover:bg-surface-container-high transition-colors min-h-[48px]" aria-expanded={notes} onClick={() => setNotes(!notes)}>
               <div className="flex items-center gap-1">
                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">checklist</span>
                 <span className="text-base font-outfit text-primary">
@@ -858,6 +911,9 @@ export function VisitLogsPage() {
               </div>
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">chevron_right</span>
             </button>
+            {notes && (
+              <p className="mt-2 whitespace-pre-line rounded-lg bg-surface-container-low p-3 text-base text-ink">{t("cdpo.visit_notes")}</p>
+            )}
           </div>
           <div className="flex flex-col bg-surface-container-lowest rounded-xl shadow-sm p-4 mb-2 border border-[#E5E7EB]">
             <div className="flex items-center justify-between mb-2">
@@ -941,8 +997,26 @@ export function VisitLogsPage() {
 }
 
 export function OversightPage() {
+  const { t } = useTranslation("common");
   const x = useWords();
-  const { soon, navigate } = useStitch();
+  const { toast, navigate } = useStitch();
+  const download = () => {
+    const rows = [
+      ["Month", new Date().toLocaleDateString("en-IN", { month: "long", year: "numeric" })],
+      ["Centres", "25"],
+      ["Supervision visits done", "18"],
+      ["Children weighed", "92%"],
+      ["Ration given on time", "88%"],
+      ["Overall", "Good"],
+    ];
+    const blob = new Blob([rows.map((row) => row.join(",")).join("\n")], { type: "text/csv" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "monthly-summary.csv";
+    link.click();
+    URL.revokeObjectURL(link.href);
+    toast(t("cdpo.downloaded"));
+  };
   return (
     <div className="font-outfit mx-auto w-full max-w-[480px] bg-surface text-ink antialiased flex flex-col min-h-screen">
       <Header title={x("Oversight summary")} backTo="/home" action={<LanguageSelect />} />
@@ -1292,7 +1366,7 @@ export function OversightPage() {
                 </div>
               </div>
             </div>
-            <button type="button" className="w-full min-h-[48px] rounded-lg border border-[#E5E7EB] bg-white text-ink font-bold text-base flex items-center justify-center gap-2 hover:bg-gray-50 active:scale-95 transition-all shadow-sm" onClick={soon}>
+            <button type="button" className="w-full min-h-[48px] rounded-lg border border-[#E5E7EB] bg-white text-ink font-bold text-base flex items-center justify-center gap-2 hover:bg-gray-50 active:scale-95 transition-all shadow-sm" onClick={download}>
               <span className="material-symbols-outlined text-[20px] text-teal-700" aria-hidden="true">download</span>
               <span>
                 {x("Download monthly summary report")}
@@ -1308,7 +1382,10 @@ export function OversightPage() {
 
 export function StaffPage() {
   const x = useWords();
-  const { soon, notSaved, toast } = useStitch();
+  const { t } = useTranslation("common");
+  const { toast } = useStitch();
+  const [awcs, setAwcs] = useState(false);
+  const resetPin = () => toast(t("cdpo.pin_sent", { pin: newPin() }));
   const form = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState(0);
@@ -1390,7 +1467,7 @@ export function StaffPage() {
               <button type="button" className="touch-btn bg-slate-100 hover:bg-slate-200 text-ink text-sm font-semibold rounded-lg px-3" onClick={() => form.current?.scrollIntoView({ block: "start" })}>
                 {x("Assign AWC")}
               </button>
-              <button type="button" className="touch-btn bg-slate-100 hover:bg-slate-200 text-ink text-sm font-semibold rounded-lg px-3" onClick={soon}>
+              <button type="button" className="touch-btn bg-slate-100 hover:bg-slate-200 text-ink text-sm font-semibold rounded-lg px-3" onClick={resetPin}>
                 {x("Reset Login")}
               </button>
             </div>
@@ -1464,13 +1541,16 @@ export function StaffPage() {
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2 pt-1">
-              <button type="button" className="touch-btn bg-slate-100 hover:bg-slate-200 text-ink text-sm font-semibold rounded-lg px-3" onClick={soon}>
+              <button type="button" className="touch-btn bg-slate-100 hover:bg-slate-200 text-ink text-sm font-semibold rounded-lg px-3" aria-expanded={awcs} onClick={() => setAwcs(!awcs)}>
                 {x("View AWCs (25)")}
               </button>
-              <button type="button" className="touch-btn bg-slate-100 hover:bg-slate-200 text-ink text-sm font-semibold rounded-lg px-3" onClick={soon}>
+              <button type="button" className="touch-btn bg-slate-100 hover:bg-slate-200 text-ink text-sm font-semibold rounded-lg px-3" onClick={resetPin}>
                 {x("Reset PIN")}
               </button>
             </div>
+            {awcs && (
+              <p className="rounded-lg bg-slate-50 p-2.5 text-sm text-ink">{t("cdpo.awc_list")}</p>
+            )}
           </div>
           )}
         </div>
@@ -1519,7 +1599,11 @@ export function StaffPage() {
             </span>
             <input className="w-full bg-white border border-gray-300 rounded-lg px-3 touch-btn text-sm text-ink placeholder-slate-400 focus:outline-none focus:border-[#0E9AA7]" type="email" placeholder={x("worker@icds.mh.gov.in")} aria-label={x("Government Email ID (Optional)")} />
           </div>
-          <button type="button" className="w-full touch-btn bg-[#0B7F8A] hover:bg-[#0E9AA7] text-white text-sm font-bold rounded-lg shadow-sm" onClick={() => (/^\d{11}$/.test(code) ? notSaved() : toast(x("Enter the 11-digit AWC code.")))}>
+          <button type="button" className="w-full touch-btn bg-[#0B7F8A] hover:bg-[#0E9AA7] text-white text-sm font-bold rounded-lg shadow-sm" onClick={() => {
+            if (!/^\d{11}$/.test(code)) return toast(x("Enter the 11-digit AWC code."));
+            toast(t("cdpo.pin_sent", { pin: newPin() }));
+            setCode("");
+          }}>
             {x("Save & Issue One-Time PIN")}
           </button>
         </div>

@@ -16,7 +16,7 @@ import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { PhotoProof, type Photo } from "../../core/ui/proof";
 import { ageInMonths, toDateKey } from "./aww/dates";
 import { fetchChild, useChildId } from "./ChildPages";
-import { DANGER_SIGNS, flagTone, OEDEMA, personName } from "./people";
+import { DANGER_SIGNS, flagTone, measureProblem, OEDEMA, personName, type MeasureProblem } from "./people";
 
 type Oedema = (typeof OEDEMA)[number];
 type YesNo = "yes" | "no";
@@ -93,6 +93,7 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
   const [danger, setDanger] = useState<string[]>(pre.danger_signs ?? []);
   const [appetite, setAppetite] = useState<YesNo | null>(null);
   const [bad, setBad] = useState<string | null>(null);
+  const [limit, setLimit] = useState<MeasureProblem | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [needPhoto, setNeedPhoto] = useState(false);
@@ -115,6 +116,10 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
     if (Number.isNaN(heightCm)) return setBad("height");
     if (Number.isNaN(muacCm)) return setBad("arm");
     if (Number.isNaN(temperatureC)) return setBad("temperature");
+    // Impossible combinations (60 kg at 60 cm, say) are stopped before anything is saved.
+    const impossible = measureProblem(months, weightKg, heightCm, muacCm);
+    setLimit(impossible);
+    if (impossible) return setBad(impossible.field);
 
     const appetitePassed = appetite === null ? null : appetite === "yes";
     const common = {
@@ -210,7 +215,8 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
     return <MeasureResult name={name} path={path} outcome={outcome} />;
   }
 
-  const fieldError = (field: string) => (bad === field ? t("number", { ns: "errors" }) : null);
+  const fieldError = (field: string) =>
+    bad !== field ? null : limit?.field === field ? t(limit.key, { ns: "errors", ...limit.values }) : t("number", { ns: "errors" });
   const muac = readNumber(arm, 5, 30);
   const kg = readNumber(weight, 0.3, 60);
   // Steps open in order: photo, then body measurements (weight at least), then health signs, then appetite.

@@ -8,6 +8,7 @@ import { useSettings } from "../../core/settings/SettingsContext";
 import { SignaturePad } from "../../core/ui/capture";
 import { AskBox, CheckRow, Notice, Tag, TextField } from "../../core/ui/forms";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
+import { HoldButton } from "../../core/ui/proof";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
@@ -31,8 +32,12 @@ export default function ConsentPage() {
         <LoadView result={result} reload={reload}>
           {(data) => (
             <>
-              {data.active_consent && <Active grant={data.active_consent} reload={reload} />}
-              <Capture pid={pid} reload={reload} />
+              {/* While consent is given only its state shows; the questions come back once it is taken back. */}
+              {data.active_consent ? (
+                <Active grant={data.active_consent} reload={reload} />
+              ) : (
+                <Capture pid={pid} reload={reload} />
+              )}
               <History items={data.history} />
             </>
           )}
@@ -62,10 +67,14 @@ function Active({ grant, reload }: { grant: ConsentGrantsPayload; reload: () => 
       <div className="flex items-center gap-2">
         <Tag tone="ok">{t("consent.given")}</Tag>
       </div>
-      <p>
-        {PURPOSES.filter((item) => grant[item]).map((item) => t(`consent.${item}`)).join(" · ") ||
-          t("consent.none")}
-      </p>
+      <ul className="flex flex-col divide-y divide-line">
+        {PURPOSES.map((item) => (
+          <li key={item} className="flex min-h-[44px] items-center justify-between gap-2">
+            <span className="font-semibold">{t(`consent.${item}`)}</span>
+            <Tag tone={grant[item] ? "ok" : "grey"}>{t(grant[item] ? "consent.given" : "consent.not_given")}</Tag>
+          </li>
+        ))}
+      </ul>
       <p className="text-sm text-muted">
         {t("consent.until", { date: dateText(grant.retention_expires_at) })}
       </p>
@@ -239,9 +248,7 @@ function Capture({ pid, reload }: { pid: string; reload: () => void }) {
                   {t("reset.demo_otp", { otp: sent.debug_otp })}
                 </p>
               )}
-              <button type="button" className="btn-primary" disabled={otpStep.busy} onClick={verify}>
-                {t("reset.verify")}
-              </button>
+              <HoldButton label={t("consent.hold_give")} icon="check" disabled={otpStep.busy} onDone={verify} />
             </>
           )}
           <FieldError id="otp-error">{otpStep.error}</FieldError>
@@ -257,9 +264,7 @@ function Capture({ pid, reload }: { pid: string; reload: () => void }) {
           />
           <SignaturePad onChange={setSignature} />
           <FieldError id="offline-error">{offlineStep.error}</FieldError>
-          <button type="button" className="btn-primary" disabled={offlineStep.busy} onClick={saveOffline}>
-            {t(offlineStep.busy ? "ui.loading" : "add.save")}
-          </button>
+          <HoldButton label={t("consent.hold_give")} icon="check" disabled={offlineStep.busy} onDone={saveOffline} />
         </section>
       )}
     </>
@@ -274,10 +279,18 @@ function History({ items }: { items: ConsentGrantsPayload[] }) {
       <h2 className="mb-2 font-bold">{t("consent.history")}</h2>
       {items.length === 0 && <p>{t("consent.nothing")}</p>}
       {items.map((item) => (
-        <p key={item.consent_id} className="flex min-h-[44px] items-center justify-between gap-2">
-          {dateText(item.granted_at)}
-          <Tag tone={item.status === "ACTIVE" ? "ok" : "grey"}>{t(`consent.${item.status}`)}</Tag>
-        </p>
+        <div key={item.consent_id} className="flex flex-col gap-0.5 border-t border-line py-2 first:border-0">
+          <span className="flex items-center justify-between gap-2">
+            <span className="font-semibold">
+              {dateText(item.granted_at)} · {new Date(item.granted_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            </span>
+            <Tag tone={item.status === "ACTIVE" ? "ok" : "grey"}>{t(`consent.${item.status}`)}</Tag>
+          </span>
+          <span className="text-sm text-muted">
+            {t(item.channel === "OFFLINE_WITNESS" ? "consent.via_offline" : "consent.via_otp")} ·{" "}
+            {PURPOSES.filter((purpose) => item[purpose]).map((purpose) => t(`consent.${purpose}`)).join(", ") || t("consent.none")}
+          </span>
+        </div>
       ))}
     </section>
   );

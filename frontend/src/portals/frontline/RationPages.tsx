@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiClient, ApiError } from "../../api/client";
 import type {
   CaseListResponse,
@@ -202,7 +202,10 @@ export function GiveRationPage() {
   const submit = useSubmit();
   const [hasQr, setHasQr] = useState<"yes" | "no" | null>(null);
   const [childQr, setChildQr] = useState("");
-  const [pseudonymId, setPseudonymId] = useState("");
+  const [params] = useSearchParams();
+  // Opened from a child's page: the ration is for that child, not whoever's card is scanned first.
+  const fixedChild = params.get("child") ?? "";
+  const [pseudonymId, setPseudonymId] = useState(fixedChild);
   const [itemType, setItemType] = useState("THR_ENERGIZED_MIX");
   const [batchId, setBatchId] = useState("");
   const [noQrReason, setNoQrReason] = useState<NoQrReason | "">("");
@@ -233,11 +236,13 @@ export function GiveRationPage() {
     if (hasQr === "yes") {
       if (!childQr.trim()) return submit.setErrorKey("scan_child");
       if (wrongKind(childQr.trim(), "C")) return submit.setErrorKey("not_child_card");
-    } else {
-      if (!effectivePseudonymId) return submit.setErrorKey("choose_child_id");
-      if (!noQrReason) return submit.setErrorKey("choose_no_qr_reason");
+      if (fixedChild && parsedQr && parsedQr.pseudonym_id !== fixedChild) return submit.setErrorKey("other_child_card");
+    } else if (!noQrReason) {
+      return submit.setErrorKey("choose_no_qr_reason");
     }
-    const cleanPid = effectivePseudonymId || "PS-GDC-104A2B";
+    // Never guess the child: without a known child the ration is not started.
+    if (!effectivePseudonymId) return submit.setErrorKey("choose_child_id");
+    const cleanPid = effectivePseudonymId;
     void submit.run(async () => {
       const handover = await apiClient.post<HandoverInitiateResponse>("/api/v1/handovers/initiate", {
         pseudonym_id: cleanPid,
@@ -282,7 +287,13 @@ export function GiveRationPage() {
 
           {hasQr === "yes" && (
             <>
-              <QrInput kind="C" label={`1. ${t("ration.step1")}`} value={childQr} onChange={setChildQr} />
+              <QrInput
+                kind="C"
+                label={`1. ${t("ration.step1")}`}
+                value={childQr}
+                onChange={setChildQr}
+                sample={fixedChild ? `PS:C:${fixedChild}:${principal.awc_id ?? "AWC-GDC-001"}:CAFEBABE` : undefined}
+              />
               {parsedQr && (
                 <p className="text-sm font-semibold text-ok">
                   {t("ration.child_id")}: {parsedQr.pseudonym_id} ({parsedQr.awc_id})

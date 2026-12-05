@@ -6,6 +6,7 @@ import { saveCounterReferralNote, usePortalState } from "../../../api/mocks/port
 import type { CaseDetail } from "../../../api/types";
 import { newEventId } from "../../../core/outbox";
 import { AskBox, Notice, PersonCard, readNumber, TextField } from "../../../core/ui/forms";
+import { Icon } from "../../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
@@ -93,16 +94,17 @@ export default function DoctorDischargePage() {
                   {t("officer.visits")}
                 </Notice>
                 <section className="card flex flex-col gap-4 p-4">
-                  <TextField
-                    label={t("officer.admission_kg")}
-                    inputMode="decimal"
-                    value={admission}
-                    error={bad === "admission" ? t("weight_admission", { ns: "errors" }) : null}
-                    onChange={(e) => {
-                      setAdmission(e.target.value);
-                      setAsking(false);
-                    }}
-                  />
+                  {/* The admission weight was recorded when the child came in; at discharge it is shown, not changed. */}
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-canvas px-4 py-3">
+                    <span>
+                      <span className="block font-semibold">{t("officer.admission_kg")}</span>
+                      <span className="text-sm text-muted">{t("doctor.admission_locked")}</span>
+                    </span>
+                    <span className="flex items-center gap-1 text-xl font-bold">
+                      <Icon name="lock" size={18} />
+                      {admission}
+                    </span>
+                  </div>
                   <TextField
                     label={t("officer.discharge_kg")}
                     inputMode="decimal"
@@ -124,18 +126,26 @@ export default function DoctorDischargePage() {
                       setAsking(false);
                     }}
                   />
-                  <TextField
-                    label={t("doctor.feeding_instructions")}
-                    maxLength={400}
-                    value={feeding}
-                    onChange={(e) => setFeeding(e.target.value)}
-                  />
-                  <TextField
-                    label={t("asha.counter_referral_note")}
-                    maxLength={500}
-                    value={careNote}
-                    onChange={(e) => setCareNote(e.target.value)}
-                  />
+                  <label className="flex flex-col gap-1.5">
+                    <span className="font-semibold">{t("doctor.feeding_instructions")}</span>
+                    <textarea
+                      className="field min-h-[96px] py-3 leading-snug"
+                      rows={3}
+                      maxLength={400}
+                      value={feeding}
+                      onChange={(e) => setFeeding(e.target.value)}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1.5">
+                    <span className="font-semibold">{t("asha.counter_referral_note")}</span>
+                    <textarea
+                      className="field min-h-[96px] py-3 leading-snug"
+                      rows={3}
+                      maxLength={500}
+                      value={careNote}
+                      onChange={(e) => setCareNote(e.target.value)}
+                    />
+                  </label>
                   <TextField
                     label={t("doctor.signed_by")}
                     maxLength={100}

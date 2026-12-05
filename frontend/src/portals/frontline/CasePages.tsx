@@ -416,7 +416,14 @@ export function VisitPage() {
   const [done, setDone] = useState<PostDischargeFollowupResponse | null>(null);
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [needPhoto, setNeedPhoto] = useState(false);
-  const [result, reload] = useLoad(path, () => apiClient.get<CaseDetail>(api));
+  const [result, reload] = useLoad(path, async () => {
+    const item = await apiClient.get<CaseDetail>(api);
+    // The consent state is shown on the page, not just a button to it.
+    const consent = await apiClient
+      .get<ConsentHistoryResponse>(`/api/v1/consent/${encodeURIComponent(item.pseudonym_id)}`)
+      .catch(() => null);
+    return Object.assign(item, { consentGiven: consent ? consent.active_consent !== null : null });
+  });
 
   const save = () => {
     if (!photo) return setNeedPhoto(true);
@@ -475,6 +482,14 @@ export function VisitPage() {
                         error={needPhoto ? t("visit.photo_needed") : null}
                       />
                     </section>
+                    {/* Nothing else can be filled before the photo at the home is taken. */}
+                    <fieldset disabled={!photo} className={`flex flex-col gap-4 transition-opacity ${photo ? "" : "opacity-50"}`}>
+                    {!photo && (
+                      <p className="flex items-center gap-2 rounded-lg bg-line/60 px-3 py-2 text-sm font-semibold text-muted">
+                        <Icon name="lock" size={16} />
+                        {t("visit.photo_needed")}
+                      </p>
+                    )}
                     <section className="card p-4">
                       <Choices
                         label={t("case.which")}
@@ -500,11 +515,22 @@ export function VisitPage() {
                       <Checks label={t("measure.danger")} options={signs} values={danger} onChange={setDanger} />
                     </section>
                     <FieldError id="visit-error">{submit.error}</FieldError>
-                    <button type="button" className="btn-primary" disabled={submit.busy} onClick={save}>
+                    <button type="button" className="btn-primary" disabled={submit.busy || !photo} onClick={save}>
                       {t(submit.busy ? "ui.loading" : "case.save_visit")}
                     </button>
-                    <Link to={`/child/${encodeURIComponent(item.pseudonym_id)}/consent`} className="btn-outline">
-                      {t("consent.title")}
+                    </fieldset>
+                    <Link
+                      to={`/child/${encodeURIComponent(item.pseudonym_id)}/consent`}
+                      className="card flex min-h-[60px] items-center gap-3 px-4"
+                    >
+                      <Icon name="shield" size={20} />
+                      <span className="flex-1 font-bold">{t("consent.title")}</span>
+                      {item.consentGiven !== null && (
+                        <Tag tone={item.consentGiven ? "ok" : "grey"}>
+                          {t(item.consentGiven ? "consent.given" : "consent.not_given")}
+                        </Tag>
+                      )}
+                      <Icon name="right" size={20} />
                     </Link>
                   </>
                 )}

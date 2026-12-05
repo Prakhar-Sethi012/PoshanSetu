@@ -9,7 +9,6 @@ import {
 import type {
   AppetiteTestResponse,
   CaseDetail,
-  ConsentGrantsPayload,
   ConsentHistoryResponse,
   MeasurementListResponse,
 } from "../../../api/types";
@@ -22,7 +21,6 @@ import { useToast } from "../../../core/ui/Toast";
 import { toDateKey } from "../../frontline/aww/dates";
 import { GrowthTable } from "../../frontline/ChildPages";
 import { flagTone } from "../../frontline/people";
-import { isDemo } from "../../entry/DemoPage";
 
 const COMPLICATIONS: ComplicationKey[] = [
   "ACUTE_INFECTION",
@@ -160,26 +158,6 @@ export default function DoctorTriagePage() {
     });
   };
 
-  const toggleDemoConsent = (pseudonymId: string, activeConsent: ConsentGrantsPayload | null) =>
-    void submit.run(async () => {
-      if (activeConsent?.phc_referral_sharing) {
-        await apiClient.post(`/api/v1/consent/${encodeURIComponent(activeConsent.consent_id)}/revoke`, {
-          reason: "Demo DPDP consent withdrawal test",
-        });
-      } else {
-        await apiClient.post("/api/v1/consent/offline-witness", {
-          pseudonym_id: pseudonymId,
-          phc_referral_sharing: true,
-          abdm_record_sync: false,
-          sms_notifications: true,
-          locale: "en",
-          notice_version: "DPDP-2025-v1",
-          verbal_affirmation: true,
-        });
-      }
-      reload();
-    });
-
   return (
     <Screen nav>
       <Header title={t("doctor.triage_title")} backTo="/doctor/inbox" action={<LanguageSelect />} />
@@ -251,19 +229,7 @@ export default function DoctorTriagePage() {
                   </section>
                 )}
 
-                {isDemo() && apiClient.getMode() === "mock" && (
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs">
-                    <span className="font-semibold text-muted">{t("doctor.dpdp_demo_toggle")}</span>
-                    <button
-                      type="button"
-                      className="font-bold text-brand-dark underline"
-                      disabled={submit.busy}
-                      onClick={() => toggleDemoConsent(detail.pseudonym_id, consent.active_consent)}
-                    >
-                      {t(redacted ? "consent.given" : "consent.withdraw")}
-                    </button>
-                  </div>
-                )}
+                {/* A doctor sees consent but never changes it: only the family or the AWW (with proof) can. */}
 
                 <section className="card flex flex-col gap-4 p-4">
                   <h2 className="font-bold">{t("doctor.clinical_triage_form")}</h2>

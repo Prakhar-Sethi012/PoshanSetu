@@ -74,7 +74,7 @@
     "forgot": "Forgot password?",
     "submit": "Login",
     "mock_hint": "Prototype: any 10-digit number and any 4 digits work.",
-    "demo_button": "Demo login (no password)",
+    "demo_button": "Login without password",
     "need_help": "Need help?"
   },
   "reset": {
@@ -139,7 +139,10 @@
     "locked_photo": "Yes and No open after the photo.",
     "urgent_one": "{{count}} urgent case",
     "visits_sub_one": "{{count}} child needs follow-up",
-    "growth_sub_one": "{{count}} child measured this month"
+    "growth_sub_one": "{{count}} child measured this month",
+    "centre_opened": "Centre opened",
+    "centre_closed": "Centre closed",
+    "status_saved": "Saved for today with the centre photo."
   },
   "cat": {
     "pregnant": "Pregnant women",
@@ -490,7 +493,10 @@
     "nothing": "Nothing yet.",
     "ACTIVE": "Given",
     "REVOKED": "Taken back",
-    "EXPIRED": "Ended"
+    "EXPIRED": "Ended",
+    "hold_give": "Confirm consent",
+    "via_otp": "Phone OTP",
+    "via_offline": "No phone (witness)"
   },
   "case": {
     "title": "Case",
@@ -682,7 +688,7 @@
     "add": "Add baby"
   },
   "demo": {
-    "title": "Demo login",
+    "title": "Login without password",
     "only": "Choose who to log in as.",
     "role": "Open as",
     "mother_link": "Open mother's link",
@@ -853,7 +859,22 @@
     "visit": "Field supervision",
     "logs": "Sync & visit logs",
     "rewards": "Incentives, CAP & Safety",
-    "staff": "Credentials & AWC Mapping"
+    "staff": "Credentials & AWC Mapping",
+    "no_remarks": "Type a remark first.",
+    "visit_saved": "Visit report saved.",
+    "saved": "Saved",
+    "notice_sent": "Notice issued to the centre.",
+    "notice_done": "Notice issued",
+    "override_done": "Override approved.",
+    "approved": "Approved",
+    "incentives_done": "{{count}} incentives approved.",
+    "incentives_done_one": "{{count}} incentive approved.",
+    "reports_sent": "Saved reports sent.",
+    "reports_done": "Reports sent",
+    "visit_notes": "Sarita U.: 18 visits. Weighing done, registers up to date.\nMeena K.: 15 visits. Two home visits missed; asked to catch up this week.\nRekha P.: 12 visits. Scale broken; new scale requested.",
+    "downloaded": "Monthly summary downloaded.",
+    "pin_sent": "New one-time PIN {{pin}} sent by SMS.",
+    "awc_list": "AWC-GDC-001, AWC-GDC-002, AWC-GDC-003, AWC-GDC-004, AWC-GDC-005 and 20 more in this sector."
   },
   "helptopic": {
     "start": {
@@ -1066,7 +1087,46 @@
     "logout": "Log out",
     "login": "Log in",
     "account": "Family account",
-    "logged_out": "Logged out."
+    "logged_out": "Logged out.",
+    "request_sent": "Your request is sent to the local AWC worker for rapid validation.",
+    "one_of_three": "1 of 3 selected",
+    "mother_name": "Mother's Name",
+    "sex": "Child is",
+    "girl": "Girl",
+    "boy": "Boy",
+    "choose_sex": "Choose girl or boy.",
+    "confirm_by_sms": "To confirm you got it, tap the link in the SMS, or tell the worker the OTP from the SMS.",
+    "not_yet": "This service is coming soon. Until then, please visit your Anganwadi Centre.",
+    "mother_example": "e.g. Sunita Madavi",
+    "save": "Save",
+    "verify": "Verify",
+    "id_hint": "12-digit Aadhaar or 14-digit ABHA",
+    "id_wrong": "Enter a 12-digit Aadhaar or 14-digit ABHA number.",
+    "id_saved": "Number saved. Verify it with the mobile OTP.",
+    "kyc_done": "e-KYC done.",
+    "kyc_done_tag": "e-KYC Done",
+    "face_saved": "Face photo saved for ration pickup.",
+    "nominee_wrong": "Enter the nominee's name and 10-digit mobile number.",
+    "nominee_saved": "Nominee saved. Bring their Aadhaar to the Anganwadi Centre once.",
+    "ticket_saved": "Complaint #{{id}} sent to your supervisor.",
+    "ticket_new": "Sent",
+    "tickets_count": "{{count}} active",
+    "tickets_count_one": "{{count}} active",
+    "mic_none": "This phone cannot do this. Please type instead.",
+    "mic_on": "Speak now…",
+    "mobile_ok": "Mobile verified",
+    "meal_detail": "This month: present 22 of 24 days. Each day the child got a morning snack and a hot cooked meal.",
+    "vaccine_detail": "Given: BCG, OPV, Hepatitis B, Penta 1–3, Rota 1–3, IPV. Next: MR-1 + Vitamin A on 02 Dec 2024.",
+    "svc_title": "Nutrition & Health",
+    "svc_ration": "Take-home ration",
+    "svc_ration_sub": "2 packets · collect at Anganwadi",
+    "svc_ration_confirm": "Confirm with the SMS link or OTP",
+    "svc_meal": "Meals at Anganwadi",
+    "svc_meal_sub": "22 of 24 days this month",
+    "svc_vaccine": "Next vaccine",
+    "svc_vaccine_sub": "MR-1 + Vitamin A · 02 Dec 2024",
+    "svc_check": "Last health check",
+    "svc_check_sub": "14 Oct 2024 · by ASHA Shanti"
   },
   "risk": {
     "title": "Fraud risk warnings",
@@ -1239,7 +1299,9 @@
     "muac_red_alert": "MUAC < 11.5 cm! Urgent flag raised for AWW.",
     "muac_saved": "Community MUAC screening recorded.",
     "save_muac_screening": "Save Community MUAC",
-    "recent_muac": "Community MUAC Log"
+    "recent_muac": "Community MUAC Log",
+    "back_to_visits": "Back to today's visits",
+    "save_and_refer": "Save and refer to PHC"
   },
   "doctor": {
     "inbox_title": "PHC Express Inbox",
@@ -1265,7 +1327,7 @@
     "triage_title": "Clinical Triage & Appetite Test",
     "dpdp_revoked_banner": "DPDP Privacy Notice: Guardian consent is taken back/inactive. Historical Anganwadi growth records and PII are hidden; only current referral vitals are shown.",
     "current_referral_vitals": "Current Referral Vitals",
-    "dpdp_demo_toggle": "Demo DPDP Consent Enforcement",
+    "dpdp_demo_toggle": "DPDP Consent Enforcement",
     "clinical_triage_form": "Clinical Examination & Appetite Test",
     "current_weight_kg": "Arrival Weight (kg)",
     "complications": "Medical Complications",
@@ -1306,7 +1368,11 @@
     "anc_status_UNDER_STABILIZATION": "Under Stabilization",
     "anc_status_STABILIZED": "Stabilized",
     "anc_status_FRU_REFERRED": "FRU Referred",
-    "anc_updated": "Maternal ANC management updated."
+    "anc_updated": "Maternal ANC management updated.",
+    "admission_locked": "Recorded at admission; cannot be changed.",
+    "watch_done": "Done",
+    "watch_late": "Late",
+    "anc_choose_action": "Choose an action"
   },
   "creport": {
     "title": "Monthly centre report",

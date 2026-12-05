@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import workerArt from "../../assets/art/role-worker.jpg";
 import supervisorArt from "../../assets/art/role-supervisor.jpg";
 import beneficiaryArt from "../../assets/art/role-beneficiary.jpg";
+import ashaArt from "../../assets/art/role-asha.svg";
+import doctorArt from "../../assets/art/role-doctor.svg";
 import { Icon, type IconName } from "../../core/ui/Icon";
 import { isDemo } from "./DemoPage";
 import { Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
@@ -19,8 +21,8 @@ interface RoleCard {
 
 const CARDS: RoleCard[] = [
   { to: "/login/worker", art: workerArt, key: "roles.worker", tint: "role-teal" },
-  { to: "/login/asha", icon: "heart", key: "roles.ASHA", demoId: "demo-asha-01", tint: "role-teal" },
-  { to: "/login/doctor", icon: "shield", key: "roles.doctor", demoId: "demo-mo-01", tint: "role-peach" },
+  { to: "/login/asha", art: ashaArt, key: "roles.ASHA", demoId: "demo-asha-01", tint: "role-teal" },
+  { to: "/login/doctor", art: doctorArt, key: "roles.doctor", demoId: "demo-mo-01", tint: "role-peach" },
   { to: "/login/supervisor", art: supervisorArt, key: "roles.supervisor", tint: "role-peach" },
   { to: "/family/login", art: beneficiaryArt, key: "roles.beneficiary", tint: "role-lavender" },
 ];
@@ -47,11 +49,6 @@ export default function LandingPage() {
             )}
             <span className="min-w-0 flex-1">
               <span className="block text-xl font-bold leading-tight">{t(card.key)}</span>
-              {demo && card.demoId && (
-                <span className="mt-1 inline-block rounded-full bg-brand-soft px-2.5 py-0.5 text-xs font-bold text-brand-dark">
-                  {card.demoId}
-                </span>
-              )}
             </span>
             <Icon name="right" size={28} />
           </Link>

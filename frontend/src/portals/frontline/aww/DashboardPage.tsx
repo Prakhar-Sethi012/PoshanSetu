@@ -2,11 +2,6 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
-import lactatingArt from "../../../assets/art/cat-lactating.jpg";
-import preschoolArt from "../../../assets/art/cat-preschool.jpg";
-import toddlerArt from "../../../assets/art/cat-toddler.jpg";
-import beneficiaryArt from "../../../assets/art/role-beneficiary.jpg";
-import workerArt from "../../../assets/art/role-worker.jpg";
 import type {
   CaseListResponse,
   HandoverKpiResponse,
@@ -28,10 +23,7 @@ import {
 import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
 import { intlLocale } from "../../../i18n/languages";
-import { CATEGORIES } from "./categories";
-import { CategoryCard } from "./CategoryCard";
 import { readNotes, saveNotes } from "../../oversight/supervisor/supervisorStore";
-import { useCategoryCounts } from "./counts";
 import {
   DEMO_CHILDREN,
   EMPTY_DAY,
@@ -51,12 +43,12 @@ interface CentreDay {
 }
 
 /** The five main jobs of the worker, always on top of the home page. */
-const MAIN: Array<{ to: string; icon: IconName; key: string; art: string }> = [
-  { to: "/beneficiaries", icon: "people", key: "nav.beneficiaries", art: beneficiaryArt },
-  { to: "/daily-track", icon: "list", key: "nav.daily", art: preschoolArt },
-  { to: "/ration", icon: "box", key: "dash.ration_short", art: lactatingArt },
-  { to: "/visits", icon: "home", key: "dash.visits_short", art: workerArt },
-  { to: "/growth", icon: "scale", key: "dash.growth_short", art: toddlerArt },
+const MAIN: Array<{ to: string; icon: IconName; key: string; colour: string }> = [
+  { to: "/beneficiaries", icon: "people", key: "nav.beneficiaries", colour: "bg-[#E6F7F8] text-[#0B7F8A]" },
+  { to: "/daily-track", icon: "list", key: "nav.daily", colour: "bg-[#EFF6FF] text-[#1D4ED8]" },
+  { to: "/ration", icon: "box", key: "dash.ration_short", colour: "bg-[#FEF9E7] text-[#B45309]" },
+  { to: "/visits", icon: "home", key: "dash.visits_short", colour: "bg-[#F3E8FF] text-[#6D28D9]" },
+  { to: "/growth", icon: "scale", key: "dash.growth_short", colour: "bg-[#ECFDF5] text-[#047857]" },
 ];
 
 const KIND_ICON: Record<string, IconName> = { attendance: "check", snack: "cookie", meal: "bowl" };
@@ -64,7 +56,6 @@ const IDS = DEMO_CHILDREN.map((child) => child.id);
 
 export default function DashboardPage() {
   const { t } = useTranslation(["common", "errors"]);
-  const { counts, total } = useCategoryCounts();
   const { language } = useSettings();
   const principal = usePrincipal();
   const toast = useToast();
@@ -144,9 +135,8 @@ export default function DashboardPage() {
                 index < 3 ? "col-span-2" : "col-span-3"
               }`}
             >
-              <img src={item.art} alt="" className="h-16 w-16 rounded-full bg-white object-cover" />
-              <span className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-brand text-white">
-                <Icon name={item.icon} size={18} />
+              <span className={`flex h-16 w-16 items-center justify-center rounded-2xl ${item.colour}`}>
+                <Icon name={item.icon} size={34} />
               </span>
               <span className="break-words">{t(item.key)}</span>
             </Link>
@@ -154,52 +144,44 @@ export default function DashboardPage() {
         </nav>
 
         <section className="card flex flex-col gap-3 p-4">
-          <h2 className="flex items-center gap-2 font-bold">
+          <h2 className="flex flex-wrap items-center gap-2 font-bold">
             <Icon name="calendar" size={20} />
             {t("dash.status_title")} · {dateText}
+            {opened !== null && (
+              <span
+                className={`ml-auto rounded-full px-3 py-1 text-sm font-bold text-white ${opened.value ? "bg-green-700" : "bg-red-700"}`}
+              >
+                {t(opened.value ? "dash.centre_opened" : "dash.centre_closed")}
+              </span>
+            )}
           </h2>
-          <p className="font-semibold">1. {t("dash.photo_first")}</p>
-          <PhotoProof
-            label={t("dash.photo")}
-            value={photo}
-            onChange={(next) => {
-              setPhoto(next);
-              setNeedPhoto(false);
-            }}
-            error={needPhoto ? t("dash.photo_needed") : null}
-          />
-          <p className={`font-semibold ${photo ? "" : "text-muted"}`}>2. {t("dash.opened")}</p>
-          <div className="grid grid-cols-2 gap-3">
-            <HoldButton
-              label={t("dash.yes_open")}
-              icon="check"
-              chosen={opened?.value === true}
-              disabled={!photo}
-              onDone={() => chooseOpen(true)}
-            />
-            <HoldButton
-              label={t("dash.no_closed")}
-              icon="close"
-              tone="danger"
-              chosen={opened?.value === false}
-              disabled={!photo}
-              onDone={() => chooseOpen(false)}
-            />
-          </div>
-          {!photo && <p className="text-sm text-muted">{t("dash.locked_photo")}</p>}
-          {opened !== null && <p className="text-sm text-muted">{t("dash.saved_phone")}</p>}
+          {opened !== null ? (
+            /* Marked for today: the question is gone, only the result and its photo stay. */
+            <div className="flex items-center gap-3">
+              {opened.photo && <img src={opened.photo.dataUrl} alt="" className="h-14 w-14 rounded-lg object-cover" />}
+              <span className="text-sm text-muted">{t("dash.status_saved")}</span>
+            </div>
+          ) : (
+            <>
+              <p className="font-semibold">1. {t("dash.photo_first")}</p>
+              <PhotoProof
+                label={t("dash.photo")}
+                value={photo}
+                onChange={(next) => {
+                  setPhoto(next);
+                  setNeedPhoto(false);
+                }}
+                error={needPhoto ? t("dash.photo_needed") : null}
+              />
+              <p className={`font-semibold ${photo ? "" : "text-muted"}`}>2. {t("dash.opened")}</p>
+              <div className="grid grid-cols-2 gap-3">
+                <HoldButton label={t("dash.yes_open")} icon="check" disabled={!photo} onDone={() => chooseOpen(true)} />
+                <HoldButton label={t("dash.no_closed")} icon="close" tone="danger" disabled={!photo} onDone={() => chooseOpen(false)} />
+              </div>
+              {!photo && <p className="text-sm text-muted">{t("dash.locked_photo")}</p>}
+            </>
+          )}
         </section>
-
-        <SectionTitle icon="people">
-          {t("dash.registry")} · {(total === null ? t("ui.loading") : t("dash.total", { count: total }))}
-        </SectionTitle>
-        <div className="grid grid-cols-2 gap-3">
-          {CATEGORIES.map((item) => (
-            <Link key={item.id} to={`/beneficiaries/list/${item.id}`} className="block">
-              <CategoryCard category={item} count={counts[item.id]} />
-            </Link>
-          ))}
-        </div>
 
         <SectionTitle icon="list">{t("dash.tracking")}</SectionTitle>
         <div className="grid grid-cols-3 gap-3">

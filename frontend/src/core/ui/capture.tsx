@@ -90,11 +90,14 @@ export function QrInput({
   kind,
   value,
   onChange,
+  sample,
 }: {
   label: string;
   kind: "C" | "B" | "R";
   value: string;
   onChange: (value: string) => void;
+  /** The sample code to fill in (for the chosen child, say); defaults to a fixed sample. */
+  sample?: string;
 }) {
   const { t } = useTranslation("common");
   const regionId = `qr-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
@@ -241,7 +244,7 @@ export function QrInput({
         </button>
       </div>
       {apiClient.getMode() === "mock" && !value && (
-        <button type="button" className="tap font-semibold underline" onClick={() => onChange(SAMPLE[kind])}>
+        <button type="button" className="tap font-semibold underline" onClick={() => onChange(sample ?? SAMPLE[kind])}>
           {t("cap.sample")}
         </button>
       )}

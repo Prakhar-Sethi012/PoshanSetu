@@ -45,8 +45,8 @@ export default function DoctorInboxPage() {
   return (
     <Screen nav>
       <Header
-        title={t("doctor.inbox_title")}
-        subtitle={t("roles.doctor")}
+        title={t("app_name")}
+        subtitle={principal.phc_id ? `${t("roles.doctor")} · ${principal.phc_id}` : t("roles.doctor")}
         beside={<OnlinePill />}
         action={<LanguageSelect />}
       />

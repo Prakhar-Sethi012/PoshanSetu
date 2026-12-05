@@ -99,29 +99,26 @@ export function AncManagementList() {
             {row.hypertension && <Tag tone="danger">{t("asha.hypertension")}</Tag>}
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              className="btn-outline px-2 text-xs"
-              onClick={() => openEditor(row, "IV_IRON_SUCROSE")}
+          {/* One choice first (the action), then its details: no second row of buttons. */}
+          <label className="flex flex-col gap-1.5">
+            <span className="font-semibold">{t("doctor.anc_choose_action")}</span>
+            <select
+              className="field"
+              value={editingId === row.anc_id ? action : ""}
+              onChange={(event) => {
+                const chosen = event.target.value as AncActionType | "";
+                if (chosen) openEditor(row, chosen);
+                else setEditingId(null);
+              }}
             >
-              {t("doctor.anc_IV_IRON_SUCROSE")}
-            </button>
-            <button
-              type="button"
-              className="btn-outline px-2 text-xs"
-              onClick={() => openEditor(row, "BLOOD_TRANSFUSION")}
-            >
-              {t("doctor.anc_BLOOD_TRANSFUSION")}
-            </button>
-            <button
-              type="button"
-              className="btn-outline px-2 text-xs"
-              onClick={() => openEditor(row, "FRU_REFERRAL")}
-            >
-              {t("doctor.anc_FRU_REFERRAL")}
-            </button>
-          </div>
+              <option value="">{t("close.choose")}</option>
+              {(["IV_IRON_SUCROSE", "BLOOD_TRANSFUSION", "FRU_REFERRAL"] as const).map((item) => (
+                <option key={item} value={item}>
+                  {t(`doctor.anc_${item}`)}
+                </option>
+              ))}
+            </select>
+          </label>
 
           {row.actions_taken.length > 0 && (
             <div className="rounded-xl bg-canvas p-2.5 text-xs">

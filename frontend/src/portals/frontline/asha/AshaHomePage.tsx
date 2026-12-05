@@ -106,27 +106,14 @@ export default function AshaHomePage() {
 
             return (
               <>
+                {/* Only the cards that open other pages; the visit filters are the tab row below (no duplicates). */}
                 <div className="grid grid-cols-2 gap-2.5">
-                  <SummaryCard
-                    value={dueVisits.length}
-                    label={t("asha.card_due_today")}
-                    sub={t("asha.card_due_sub")}
-                    tone="text-warn"
-                    onClick={() => setTab("all")}
-                  />
                   <SummaryLink
                     to="/asha/referrals"
                     value={pendingEscorts}
                     label={t("asha.card_urgent_escorts")}
                     sub={t("asha.card_escorts_sub")}
                     tone="text-danger"
-                  />
-                  <SummaryCard
-                    value={openNrcTasks}
-                    label={t("asha.card_post_nrc")}
-                    sub={t("asha.card_post_nrc_sub")}
-                    tone="text-brand-dark"
-                    onClick={() => setTab("nrc")}
                   />
                   <SummaryLink
                     to="/asha/ration-cosign"
@@ -164,7 +151,7 @@ export default function AshaHomePage() {
                       }`}
                       onClick={() => setTab(key)}
                     >
-                      {t(labelKey)}
+                      {t(labelKey)} ({key === "all" ? dueVisits.length : key === "hbnc" ? hbncVisits.length : key === "anc" ? ancVisits.length : openNrcTasks})
                     </button>
                   ))}
                 </div>
@@ -316,32 +303,6 @@ export default function AshaHomePage() {
         </LoadView>
       </Main>
     </Screen>
-  );
-}
-
-function SummaryCard({
-  value,
-  label,
-  sub,
-  tone,
-  onClick,
-}: {
-  value: number;
-  label: string;
-  sub: string;
-  tone: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="card flex flex-col items-start gap-1 p-3 text-left active:bg-brand-soft"
-    >
-      <span className={`text-2xl font-bold ${tone}`}>{value}</span>
-      <span className="text-sm font-bold leading-tight">{label}</span>
-      <span className="text-xs text-muted">{sub}</span>
-    </button>
   );
 }
 
