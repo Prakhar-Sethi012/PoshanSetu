@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import type { CaseListResponse } from "../../../api/types";
-import { usePrincipal } from "../../../core/auth/AuthContext";
+import { useAuth, usePrincipal } from "../../../core/auth/AuthContext";
+import { familyPhone, setFamilyPhone } from "../../citizen/FamilyLogin";
 import { readJson, scopedKey, writeJson } from "../../../core/storage";
 import { Icon } from "../../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
@@ -188,10 +189,11 @@ export function ChildIdsPage() {
 /** Update Mobile Number: new number, then a 6-digit OTP sent to it. */
 export function UpdateMobilePage() {
   const { t } = useTranslation(["common", "errors"]);
-  const principal = usePrincipal();
+  // Staff use their profile; a family (no staff login) changes the number on its own sign-in.
+  const { principal } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
-  const current = String(readProfileRecord(principal).mobile ?? "9876543210");
+  const current = String((principal ? readProfileRecord(principal).mobile : familyPhone()?.replace(/^\+?91/, "")) ?? "9876543210");
   const [mobile, setMobile] = useState("");
   const [sent, setSent] = useState(false);
   const [wait, setWait] = useState(0);
@@ -223,7 +225,8 @@ export function UpdateMobilePage() {
   const verify = () => {
     if (!sent) return setProblem("send");
     if (otp.join("").length !== 6) return setProblem("otp");
-    if (!saveProfilePart(principal, { mobile: normalizeLoginId(mobile) })) return toast(t("storage", { ns: "errors" }));
+    const saved = principal ? saveProfilePart(principal, { mobile: normalizeLoginId(mobile) }) : setFamilyPhone(normalizeLoginId(mobile));
+    if (!saved) return toast(t("storage", { ns: "errors" }));
     toast(t("extra.mobile_saved"));
     goBack(navigate);
   };
@@ -239,8 +242,8 @@ export function UpdateMobilePage() {
           : null;
 
   return (
-    <Screen nav>
-      <Header title={t("extra.mobile_title")} backTo="/profile" action={<LanguageSelect />} />
+    <Screen nav={Boolean(principal)}>
+      <Header title={t("extra.mobile_title")} backTo={principal ? "/profile" : "/family/profile"} action={<LanguageSelect />} />
       <Main>
         <section className="card flex items-center justify-between gap-3 p-4">
           <span className="flex min-w-0 items-center gap-3">
@@ -311,7 +314,7 @@ export function UpdateMobilePage() {
 
         <FieldError id="mobile-error">{message}</FieldError>
         <div className="mt-auto flex flex-col gap-3 pt-2">
-          <button type="button" className="btn-primary" onClick={verify}>
+          <button type="button" className="btn-primary" disabled={!sent || otp.join("").length !== 6} onClick={verify}>
             {t("extra.verify_update")}
           </button>
           <button type="button" className="btn-outline" onClick={() => goBack(navigate)}>

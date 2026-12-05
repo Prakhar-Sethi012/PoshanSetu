@@ -18,20 +18,12 @@ import type {
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { downloadQrPdf, QrImage } from "../../../core/ui/capture";
 import { AskBox, Choices, Notice, Row, Tag, TextField, type Tone } from "../../../core/ui/forms";
-import infantArt from "../../../assets/art/cat-infant.jpg";
-import lactatingArt from "../../../assets/art/cat-lactating.jpg";
-import pregnantArt from "../../../assets/art/cat-pregnant.jpg";
-import preschoolArt from "../../../assets/art/cat-preschool.jpg";
-import toddlerArt from "../../../assets/art/cat-toddler.jpg";
-import beneficiaryArt from "../../../assets/art/role-beneficiary.jpg";
-import supervisorArt from "../../../assets/art/role-supervisor.jpg";
-import workerArt from "../../../assets/art/role-worker.jpg";
 import { Icon, type IconName } from "../../../core/ui/Icon";
 import { Empty, FieldError, Header, LanguageSelect, Main, OnlinePill, Screen, SectionTitle } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { useDateText } from "../../frontline/ChildPages";
-import { matchesTab } from "../../frontline/people";
+import { dueState, flagTone, matchesTab, personName } from "../../frontline/people";
 import { visitIn } from "./supervisorStore";
 import { RecordBadges } from "../../frontline/RationPages";
 import { expiryCode, OfficerScreen, Tile } from "../shared";
@@ -39,7 +31,7 @@ import { expiryCode, OfficerScreen, Tile } from "../shared";
 const WEAK_SCORE = 70;
 
 /** The supervisor's main jobs as big picture tiles, laid out like the worker's home page. */
-type Tile = { to: string; icon: IconName; key: string; art: string; count?: "urgent" | "weak" | "same" };
+type Tile = { to: string; icon: IconName; key: string; colour: string; count?: "urgent" | "weak" | "same" };
 
 /** The supervisor's tools, grouped by what they are about. */
 const SUP_GROUPS: Array<{ key: string; icon: IconName; tiles: Tile[] }> = [
@@ -47,26 +39,26 @@ const SUP_GROUPS: Array<{ key: string; icon: IconName; tiles: Tile[] }> = [
     key: "supgroup.children",
     icon: "people",
     tiles: [
-      { to: "/inbox", icon: "warning", key: "inbox.title", art: infantArt, count: "urgent" },
-      { to: "/same-child", icon: "people", key: "same.title", art: preschoolArt, count: "same" },
-      { to: "/quality", icon: "scale", key: "quality.title", art: toddlerArt, count: "weak" },
+      { to: "/emergency", icon: "warning", key: "glance.emergency", colour: "bg-[#FDECEC] text-[#B42318]", count: "urgent" },
+      { to: "/same-child", icon: "people", key: "same.title", colour: "bg-[#F3E8FF] text-[#6D28D9]", count: "same" },
+      { to: "/quality", icon: "scale", key: "quality.title", colour: "bg-[#ECFDF5] text-[#047857]", count: "weak" },
     ],
   },
   {
     key: "supgroup.centres",
     icon: "home",
     tiles: [
-      { to: "/centre-report", icon: "calendar", key: "creport.title", art: workerArt },
-      { to: "/centre-compare", icon: "list", key: "compare.title", art: beneficiaryArt },
-      { to: "/stock", icon: "box", key: "stock.title", art: pregnantArt },
+      { to: "/centre-report", icon: "calendar", key: "creport.title", colour: "bg-[#EFF6FF] text-[#1D4ED8]" },
+      { to: "/centre-compare", icon: "list", key: "compare.title", colour: "bg-[#E6F7F8] text-[#0B7F8A]" },
+      { to: "/stock", icon: "box", key: "stock.title", colour: "bg-[#FEF9E7] text-[#B45309]" },
     ],
   },
   {
     key: "supgroup.records",
     icon: "cloud",
     tiles: [
-      { to: "/ration-report", icon: "box", key: "report.title", art: lactatingArt },
-      { to: "/upload", icon: "cloud", key: "upload.title", art: supervisorArt },
+      { to: "/ration-report", icon: "box", key: "report.title", colour: "bg-[#FEF9E7] text-[#B45309]" },
+      { to: "/upload", icon: "cloud", key: "upload.title", colour: "bg-[#ECFDF5] text-[#047857]" },
     ],
   },
 ];
@@ -85,7 +77,7 @@ export function SupervisorHome() {
     return { inbox, scores, same, cases, kpi };
   });
   return (
-    <Screen nav>
+    <Screen nav art>
       <Header
         title={t("app_name")}
         subtitle={principal.sector_id ? t("sup.sector", { id: principal.sector_id }) : t("roles.SUPERVISOR")}
@@ -109,18 +101,16 @@ export function SupervisorHome() {
               <>
                 <SectionTitle icon="calendar">{t("sup.today")}</SectionTitle>
                 <div className="grid grid-cols-2 gap-2">
-                  <Glance to="/inbox" icon="warning" value={counts.urgent} label={t("glance.emergency")} tone="danger" />
-                  <Glance to="/inbox" icon="calendar" value={overdue} label={t("glance.overdue")} tone={overdue ? "danger" : "ok"} />
-                  <Glance to="/ration-report" icon="box" value={kpi.pending_ack} label={t("glance.waiting")} tone="warn" />
-                  <Glance to="/ration-report" icon="close" value={kpi.disputed} label={t("glance.not_received")} tone={kpi.disputed ? "danger" : "ok"} />
-                  <Glance to="/centre-report" icon="home" value={notVisited} label={t("glance.not_visited")} tone={notVisited ? "warn" : "ok"} />
-                  <Glance to="/quality" icon="scale" value={counts.weak} label={t("sup.weak")} tone={counts.weak ? "warn" : "ok"} />
+                  <Glance to="/emergency" icon="warning" value={counts.urgent} label={t("glance.s_emergency")} tone={counts.urgent ? "danger" : "ok"} />
+                  <Glance to="/emergency" icon="calendar" value={overdue} label={t("glance.s_overdue")} tone={overdue ? "danger" : "ok"} />
+                  <Glance to="/ration-report" icon="close" value={kpi.disputed} label={t("glance.s_not_received")} tone={kpi.disputed ? "danger" : "ok"} />
+                  <Glance to="/centre-report" icon="home" value={notVisited} label={t("glance.s_not_visited")} tone={notVisited ? "warn" : "ok"} />
                 </div>
 
                 {SUP_GROUPS.map((group) => (
                   <section key={group.key} className="flex flex-col gap-3">
                     <SectionTitle icon={group.icon}>{t(group.key)}</SectionTitle>
-                    <nav aria-label={t(group.key)} className="grid grid-cols-3 gap-3">
+                    <nav aria-label={t(group.key)} className={`grid gap-3 ${group.tiles.length === 4 ? "grid-cols-2" : "grid-cols-3"}`}>
                       {group.tiles.map((item) => {
                         const badge = item.count ? counts[item.count] : 0;
                         return (
@@ -129,9 +119,8 @@ export function SupervisorHome() {
                             to={item.to}
                             className="card relative flex min-h-[124px] flex-col items-center justify-center gap-2 p-2 text-center font-bold leading-tight transition-transform active:scale-95"
                           >
-                            <img src={item.art} alt="" className="h-14 w-14 rounded-full bg-white object-cover" />
-                            <span className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-brand text-white">
-                              <Icon name={item.icon} size={16} />
+                            <span className={`flex h-14 w-14 items-center justify-center rounded-2xl ${item.colour}`}>
+                              <Icon name={item.icon} size={30} />
                             </span>
                             {badge > 0 && (
                               <span className="absolute left-2 top-2 min-w-[26px] rounded-full bg-coral px-2 py-0.5 text-sm font-bold text-white">
@@ -155,6 +144,61 @@ export function SupervisorHome() {
 }
 
 /** One "today" number that opens the page behind it. */
+/** Every open emergency case in the sector, grouped by centre, most overdue first. */
+export function EmergencyCasesPage() {
+  const { t } = useTranslation("common");
+  const { user_id } = usePrincipal();
+  const [result, reload] = useLoad(`emergency:${user_id}`, () => apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"));
+  return (
+    <OfficerScreen title={t("glance.emergency")} backTo="/home">
+      <LoadView result={result} reload={reload}>
+        {(data) => {
+          const now = new Date();
+          const open = data.items
+            .filter((item) => item.is_express_lane && matchesTab(item, "all"))
+            .sort((a, b) => (a.sla_due_at ?? "9").localeCompare(b.sla_due_at ?? "9"));
+          const centres = [...new Set(open.map((item) => item.awc_id))].sort();
+          if (open.length === 0) return <Empty>{t("emerg.none")}</Empty>;
+          return (
+            <>
+              <Notice tone="danger" icon="warning">
+                {t("emerg.summary", { count: open.length, centres: centres.length })}
+              </Notice>
+              {centres.map((awc) => {
+                const items = open.filter((item) => item.awc_id === awc);
+                return (
+                  <section key={awc} className="flex flex-col gap-2">
+                    <SectionTitle icon="home">{`${awc} (${items.length})`}</SectionTitle>
+                    {items.map((item) => {
+                      const due = dueState(item.sla_due_at, now);
+                      return (
+                        <Link
+                          key={item.case_id}
+                          to={`/cases/${encodeURIComponent(item.case_id)}`}
+                          className="card flex min-h-[64px] items-center gap-3 border-l-4 border-l-red-700 p-3"
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block break-words font-bold">{personName(item)}</span>
+                            <span className="mt-1 flex flex-wrap gap-1.5">
+                              <Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>
+                              {due !== "none" && due !== "later" && <Tag tone="danger">{t(`work.due_${due}`)}</Tag>}
+                            </span>
+                          </span>
+                          <Icon name="right" size={20} />
+                        </Link>
+                      );
+                    })}
+                  </section>
+                );
+              })}
+            </>
+          );
+        }}
+      </LoadView>
+    </OfficerScreen>
+  );
+}
+
 function Glance({
   to,
   icon,
@@ -186,12 +230,13 @@ function isWeak(row: QualityScoreRow): boolean {
   return row.quality_score < WEAK_SCORE || row.scale_drift_alert || row.digit_heaping_alert;
 }
 
+/** Copied numbers above this share mean the worker may be repeating old readings. */
+const COPY_LIMIT = 5;
+
 export function QualityPage() {
   const { t } = useTranslation("common");
   const { user_id } = usePrincipal();
-  const dateText = useDateText();
   const [only, setOnly] = useState<"all" | "weak">("all");
-  const [open, setOpen] = useState<string | null>(null);
   const [result, reload] = useLoad(user_id, () =>
     apiClient.get<QualityScoreRow[]>("/api/v1/quality/awc-scores"),
   );
@@ -199,61 +244,100 @@ export function QualityPage() {
     <OfficerScreen title={t("quality.title")} backTo="/home">
       <LoadView result={result} reload={reload}>
         {(rows) => {
-          const shown = rows
-            .filter((row) => only === "all" || isWeak(row))
-            .sort((a, b) => a.quality_score - b.quality_score);
+          const weak = rows.filter(isWeak);
+          const average = rows.length ? Math.round(rows.reduce((sum, row) => sum + row.quality_score, 0) / rows.length) : 0;
+          const shown = (only === "all" ? rows : weak).slice().sort((a, b) => a.quality_score - b.quality_score);
           return (
             <>
-              <SectionTitle icon="scale">{t("quality.sub")}</SectionTitle>
+              <div className="grid grid-cols-3 gap-2">
+                <Stat value={rows.length} label={t("quality.centres")} tone="grey" />
+                <Stat value={weak.length} label={t("quality.attention")} tone={weak.length ? "danger" : "ok"} />
+                <Stat value={average} label={t("quality.average")} tone={average < WEAK_SCORE ? "danger" : "ok"} />
+              </div>
               <Choices
                 label={t("quality.show")}
                 value={only}
                 options={[
-                  { value: "all", label: t("work.tab_all") },
-                  { value: "weak", label: t("sup.weak") },
+                  { value: "all", label: `${t("work.tab_all")} (${rows.length})` },
+                  { value: "weak", label: `${t("sup.weak")} (${weak.length})` },
                 ]}
                 onChange={setOnly}
               />
-              {shown.length === 0 && <Empty>{t("consent.nothing")}</Empty>}
-              {shown.map((row) => (
-                <article key={row.awc_id} className="card p-4">
-                  <button
-                    type="button"
-                    className="flex min-h-[52px] w-full items-center gap-3 text-left"
-                    aria-expanded={open === row.awc_id}
-                    onClick={() => setOpen(open === row.awc_id ? null : row.awc_id)}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block break-words font-bold">{row.awc_id}</span>
-                      <span className="mt-1 flex flex-wrap gap-2">
-                        {row.scale_drift_alert && <Tag tone="danger">{t("quality.scale")}</Tag>}
-                        {row.digit_heaping_alert && <Tag tone="warn">{t("quality.round")}</Tag>}
-                        {!isWeak(row) && <Tag tone="ok">{t("quality.good")}</Tag>}
+              {shown.length === 0 && <Empty>{t("quality.all_good")}</Empty>}
+              {shown.map((row) => {
+                const score = Math.round(row.quality_score);
+                const bad = isWeak(row);
+                const problems = [
+                  row.scale_drift_alert && "quality.fix_scale",
+                  row.digit_heaping_alert && "quality.fix_round",
+                  row.copy_paste_rate_pct > COPY_LIMIT && "quality.fix_copy",
+                ].filter(Boolean) as string[];
+                return (
+                  <article key={row.awc_id} className={`card flex flex-col gap-3 border-l-4 p-4 ${bad ? "border-l-red-700" : "border-l-green-700"}`}>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="min-w-0">
+                        <span className="block break-words text-lg font-bold">{row.awc_id}</span>
+                        <Tag tone={bad ? "danger" : "ok"}>{t(bad ? "quality.attention_one" : "quality.good")}</Tag>
                       </span>
-                    </span>
-                    <span
-                      className={`text-2xl font-bold ${row.quality_score < WEAK_SCORE ? "text-danger" : "text-ok"}`}
-                    >
-                      {Math.round(row.quality_score)}
-                    </span>
-                    <Icon name="down" size={20} />
-                  </button>
-                  {open === row.awc_id && (
-                    <div className="mt-2 border-t border-line">
-                      <Row label={t("quality.measured30")} value={row.trailing_30d_count} />
-                      <Row label={t("quality.right")} value={`${row.valid_rate_pct}%`} />
-                      <Row label={t("quality.rounded")} value={`${row.digit_heaping_pct}%`} />
-                      <Row label={t("quality.copied")} value={`${row.copy_paste_rate_pct}%`} />
-                      <Row label={t("person.date")} value={dateText(row.computed_date)} />
+                      <span className={`text-3xl font-bold ${score < WEAK_SCORE ? "text-danger" : "text-ok"}`}>{score}</span>
                     </div>
-                  )}
-                </article>
-              ))}
+                    <div className="h-2 overflow-hidden rounded-full bg-line" aria-hidden="true">
+                      <div className={`h-full rounded-full ${score < WEAK_SCORE ? "bg-red-700" : "bg-green-700"}`} style={{ width: `${score}%` }} />
+                    </div>
+                    {problems.length > 0 && (
+                      <ul className="flex flex-col gap-2">
+                        {problems.map((key) => (
+                          <li key={key} className="flex items-start gap-2 rounded-xl bg-red-50 p-3 text-sm font-semibold text-danger dark:bg-red-950">
+                            <Icon name="warning" size={18} />
+                            <span>{t(key)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <Mini value={row.trailing_30d_count} label={t("quality.measured30")} />
+                      <Mini value={`${Math.round(row.valid_rate_pct)}%`} label={t("quality.right")} />
+                      <Mini value={`${Math.round(row.digit_heaping_pct)}%`} label={t("quality.rounded")} />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Link to={`/centre-visit/${encodeURIComponent(row.awc_id)}`} className={bad ? "btn-primary" : "btn-outline"}>
+                        <Icon name="home" />
+                        {t("quality.visit")}
+                      </Link>
+                      <Link to={`/centre-report/${encodeURIComponent(row.awc_id)}`} className="btn-outline">
+                        <Icon name="calendar" />
+                        {t("quality.report")}
+                      </Link>
+                    </div>
+                  </article>
+                );
+              })}
             </>
           );
         }}
       </LoadView>
     </OfficerScreen>
+  );
+}
+
+/** One summary number at the top of the quality page. */
+function Stat({ value, label, tone }: { value: number; label: string; tone: "grey" | "ok" | "danger" }) {
+  const colour = tone === "danger" ? "text-danger" : tone === "ok" ? "text-ok" : "text-ink";
+  return (
+    <div className="card flex flex-col items-center justify-center gap-0.5 p-3 text-center">
+      <span className={`text-2xl font-bold ${colour}`}>{value}</span>
+      <span className="text-xs font-semibold leading-tight text-muted">{label}</span>
+    </div>
+  );
+}
+
+/** A small number with its name, inside a centre card. */
+function Mini({ value, label }: { value: ReactNode; label: string }) {
+  return (
+    <div className="rounded-xl bg-canvas p-2">
+      <span className="block text-lg font-bold">{value}</span>
+      <span className="block text-xs leading-tight text-muted">{label}</span>
+    </div>
   );
 }
 
@@ -471,7 +555,7 @@ export function UploadPage() {
   return (
     <OfficerScreen title={t("upload.title")} backTo="/home">
       <section className="card flex flex-col gap-3 p-4">
-        <p>{t("upload.sub")}</p>
+        <p className="font-semibold">{t("upload.sub")}</p>
         <label className="flex min-h-[96px] cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-muted p-3 text-center font-semibold focus-within:border-brand-dark">
           <Icon name="cloud" size={32} />
           <span className="max-w-full break-words">{file?.name ?? t("upload.choose")}</span>
@@ -515,12 +599,19 @@ export function UploadPage() {
           <>
             {rows.length === 0 && <Empty>{t("consent.nothing")}</Empty>}
             {rows.slice(0, 10).map((row) => (
-              <div key={row.batch_id} className="card flex min-h-[64px] items-center gap-3 px-4">
-                <span className="min-w-0 flex-1">
-                  <span className="block break-words font-bold">{row.batch_id}</span>
-                  <span className="text-sm text-muted">{dateText(row.created_at)}</span>
+              <div key={row.batch_id} className="card flex flex-col gap-2 p-4">
+                <span className="flex items-center justify-between gap-2">
+                  <span className="min-w-0">
+                    <span className="block font-bold">{dateText(row.created_at)}</span>
+                    <span className="break-words text-xs text-muted">{row.batch_id}</span>
+                  </span>
+                  <span className="font-semibold">{t("upload.count", { count: row.total_rows })}</span>
                 </span>
-                <span className="font-semibold">{t("upload.count", { count: row.total_rows })}</span>
+                <span className="flex flex-wrap gap-1.5">
+                  <Tag tone="ok">{`${t("upload.new")}: ${row.new_rows}`}</Tag>
+                  <Tag tone="grey">{`${t("upload.old")}: ${row.skipped_duplicates}`}</Tag>
+                  {row.row_errors.length > 0 && <Tag tone="danger">{`${t("upload.wrong")}: ${row.row_errors.length}`}</Tag>}
+                </span>
               </div>
             ))}
           </>
@@ -646,53 +737,53 @@ export function RationReportPage() {
     apiClient.get<HandoverListResponse>(`/api/v1/handovers?limit=50${status ? `&status=${status}` : ""}`),
   );
 
-  const tile = (content: ReactNode, value: HandoverStatus) => (
-    <button
-      type="button"
-      aria-pressed={status === value}
-      className={`rounded-2xl ${status === value ? "ring-2 ring-[var(--brand-dark)]" : ""}`}
-      onClick={() => setStatus(status === value ? "" : value)}
-    >
-      {content}
-    </button>
-  );
-
   return (
     <OfficerScreen title={t("report.title")} backTo="/home">
       <LoadView result={kpi} reload={reloadKpi}>
-        {(data) => (
+        {(data) => {
+          const total = data.verified_deliveries + data.pending_ack + data.disputed + data.expired_unconfirmed;
+          const pct = total ? Math.round((data.verified_deliveries / total) * 100) : 0;
+          const filters: Array<{ value: HandoverStatus | ""; label: string; count?: number; tone?: string }> = [
+            { value: "", label: t("work.tab_all") },
+            { value: "PENDING_BENEFICIARY_ACK", label: t("work.waiting"), count: data.pending_ack, tone: "text-warn" },
+            { value: "DISPUTED", label: t("ration.DISPUTED"), count: data.disputed, tone: "text-danger" },
+            { value: "EXPIRED_UNCONFIRMED", label: t("ration.EXPIRED_UNCONFIRMED"), count: data.expired_unconfirmed },
+            { value: "FLAGGED_FOR_REVIEW", label: t("ration.FLAGGED_FOR_REVIEW"), count: data.flagged_for_review_count ?? 0, tone: "text-danger" },
+          ];
+          return (
           <>
             {data.no_qr_anomaly_alert && (
               <Notice tone="danger" icon="warning">
                 {t("ration.no_qr_anomaly")}
               </Notice>
             )}
-            <div className="grid grid-cols-2 gap-2">
-              <Tile value={data.verified_deliveries} label={t("work.verified")} tone="ok" />
-              {tile(
-                <Tile value={data.pending_ack} label={t("work.waiting")} tone="warn" />,
-                "PENDING_BENEFICIARY_ACK",
-              )}
-              {tile(<Tile value={data.disputed} label={t("ration.DISPUTED")} tone="danger" />, "DISPUTED")}
-              {tile(
-                <Tile value={data.expired_unconfirmed} label={t("ration.EXPIRED_UNCONFIRMED")} />,
-                "EXPIRED_UNCONFIRMED",
-              )}
+            <section className="card flex flex-col gap-2 p-4">
+              <span className="flex items-baseline justify-between gap-2">
+                <span className="font-semibold">{t("report.confirmed_of", { done: data.verified_deliveries, total })}</span>
+                <span className="text-2xl font-bold text-ok">{pct}%</span>
+              </span>
+              <span className="h-3 overflow-hidden rounded-full bg-line">
+                <span className="block h-full rounded-full bg-green-700" style={{ width: `${pct}%` }} />
+              </span>
+            </section>
+            <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label={t("quality.show")}>
+              {filters.map((item) => (
+                <button
+                  key={item.value || "all"}
+                  type="button"
+                  aria-pressed={status === item.value}
+                  className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border-2 px-4 font-semibold ${
+                    status === item.value ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
+                  }`}
+                  onClick={() => setStatus(item.value)}
+                >
+                  {item.label}
+                  {item.count !== undefined && (
+                    <span className={`font-bold ${status === item.value ? "" : item.count ? item.tone ?? "" : "text-muted"}`}>{item.count}</span>
+                  )}
+                </button>
+              ))}
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              {tile(
-                <Tile value={data.flagged_for_review_count ?? 0} label={t("ration.FLAGGED_FOR_REVIEW")} tone="danger" />,
-                "FLAGGED_FOR_REVIEW",
-              )}
-              {tile(
-                <Tile value={data.fallback_completed_count ?? 0} label={t("ration.FALLBACK_COMPLETED")} tone="ok" />,
-                "FALLBACK_COMPLETED",
-              )}
-              <Tile value={data.low_assurance_canvas_count ?? 0} label={t("ration.low_assurance_short")} tone="warn" />
-            </div>
-            <p className="text-sm text-muted">
-              {t("ration.no_qr_rate")}: {data.no_qr_rate_pct}%
-            </p>
             <SectionTitle icon="warning">{t("risk.title")}</SectionTitle>
             {(data.anti_collusion_indicators ?? []).length === 0 ? (
               <Notice tone="ok" icon="check">
@@ -714,7 +805,8 @@ export function RationReportPage() {
               ))
             )}
           </>
-        )}
+          );
+        }}
       </LoadView>
       <SectionTitle>{t(status ? `ration.${status}` : "ration.list")}</SectionTitle>
       <LoadView result={list} reload={reloadList}>

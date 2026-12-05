@@ -1,14 +1,18 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import infantArt from "../../assets/art/cat-infant.jpg";
 import pregnantArt from "../../assets/art/cat-pregnant.jpg";
+import lactatingArt from "../../assets/art/cat-lactating.jpg";
+import adolescentArt from "../../assets/art/cat-adolescent.jpg";
 import toddlerArt from "../../assets/art/cat-toddler.jpg";
 import preschoolArt from "../../assets/art/cat-preschool.jpg";
 import { familyChildren, familyPhone, familySignOut } from "./FamilyLogin";
 import { addTicket, ASHA_PHONE, callPhone, readTickets, SAMPLE_OTP, SUPERVISOR_PHONE, useFamilyKyc, type Ticket } from "./familyStore";
 import { useDateText } from "../frontline/ChildPages";
-import { Header, LanguageSelect, OnlinePill } from "../../core/ui/layout";
+import { Header, LanguageSelect, Main, OnlinePill, SectionTitle } from "../../core/ui/layout";
+import { Icon, type IconName } from "../../core/ui/Icon";
+import beneficiaryArt from "../../assets/art/role-beneficiary.jpg";
 import { PhotoButton, useStitch, useWords } from "../../core/ui/stitch";
 
 /** The browser's speech-to-text, where the phone has it. */
@@ -24,14 +28,64 @@ const CENTRES = [
   { id: "AWC-GDC-007", name: "Mulchera AWC" },
 ];
 
-const DATE_LABELS = [
-  "Expected Delivery Date (EDD)",
-  "Child Date of Birth",
-  "Child Date of Birth",
-  "Child Date of Birth",
-  "Child Date of Birth",
-  "Date of Birth",
+/** Registration categories in the order shown; 2–4 are children. */
+const CATEGORIES = [
+  { label: "Pregnant Woman", art: pregnantArt },
+  { label: "Lactating Mother", art: lactatingArt },
+  { label: "Children (0–6 M)", art: infantArt },
+  { label: "Children (6M–3Y)", art: toddlerArt },
+  { label: "Children (3–6 Y)", art: preschoolArt },
+  { label: "Adolescent Girls", art: adolescentArt },
 ];
+const isChild = (category: number) => category >= 2 && category <= 4;
+
+/** Expected delivery date from the current week of pregnancy (40 weeks in all). */
+function eddFromWeek(week: number): string {
+  return new Date(Date.now() + (40 - week) * 7 * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** A Girl / Boy pair of buttons. */
+function SexChoice({ label, value, onChange }: { label: string; value: "F" | "M" | null; onChange: (value: "F" | "M") => void }) {
+  const { t } = useTranslation("common");
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="font-noto text-a-label-md text-on-surface">{label} <span className="font-bold text-error">*</span></span>
+      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={label}>
+        {(["F", "M"] as const).map((one) => (
+          <button
+            key={one}
+            type="button"
+            role="radio"
+            aria-checked={value === one}
+            className={`min-h-[52px] rounded-lg border font-noto text-a-label-lg font-semibold transition-all ${
+              value === one ? "border-[#00666f] bg-[#00666f] text-on-primary" : "border-[#E5E7EB] bg-surface-container-lowest text-on-surface"
+            }`}
+            onClick={() => onChange(one)}
+          >
+            {t(one === "F" ? "family.girl" : "family.boy")}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** One labelled input in the registration form's style. */
+function RegField({ label, icon, required = true, children }: { label: string; icon: string; required?: boolean; children: ReactNode }) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="font-noto text-a-label-md text-on-surface">
+        {label} {required && <span className="font-bold text-error">*</span>}
+      </span>
+      <span className="h-13 min-h-[52px] px-3.5 bg-surface-container-lowest rounded-lg shadow-sm flex items-center gap-2.5 focus-within:bg-white focus-within:ring-2 focus-within:ring-primary transition-all border border-[#E5E7EB]">
+        <span className="material-symbols-outlined text-on-surface-variant text-[20px]" aria-hidden="true">{icon}</span>
+        {children}
+      </span>
+    </label>
+  );
+}
+
+const REG_INPUT = "w-full bg-transparent font-noto text-a-body-md text-on-surface outline-none placeholder:text-outline";
 
 /** The same heading bar as the worker's home: app name, online dot, centre, language and help. */
 function FamilyHeader() {
@@ -82,53 +136,74 @@ function FamilyNav({ active }: { active: (typeof FAMILY_TABS)[number]["key"] | n
   );
 }
 
-/** The family's profile: their mobile number and children, consent, and log out. */
+/** The family's profile, laid out like the staff profile page: who they are, details, and account. */
 export function FamilyProfilePage() {
   const { t } = useTranslation("common");
   const { navigate, toast } = useStitch();
-  const phone = familyPhone();
+  const phone = familyPhone()?.replace(/^\+?91/, "") ?? "";
   const children = familyChildren();
+  const details: Array<{ key: string; icon: IconName; label: string; value: string; update?: string }> = [
+    { key: "mobile", icon: "phone", label: t("profile.mobile"), value: phone ? `+91 ${phone.slice(0, 5)} ${phone.slice(5)}` : "—", update: "/family/mobile" },
+    { key: "centre", icon: "home", label: t("profile.centre"), value: FAMILY_AWC },
+    { key: "children", icon: "people", label: t("fprofile.children"), value: children.map((child) => child.name).join(", ") || "—" },
+  ];
+  const row = "flex min-h-[64px] items-center gap-3 px-4 font-semibold";
   return (
-    <div className="mx-auto w-full max-w-[480px] bg-[#F7F5F2] font-noto text-on-surface flex flex-col min-h-screen">
+    <div className="mx-auto w-full max-w-[480px] bg-canvas flex flex-col min-h-screen">
       <FamilyHeader />
-      <main className="flex-1 flex flex-col gap-4 w-full px-4 py-4 bg-[#F7F5F2]">
-        <section className="bg-surface-container-lowest rounded-xl p-4 shadow-sm border border-[#E5E7EB] flex items-center gap-3">
-          <div className="w-12 h-12 rounded-full bg-[#D5F0F1] text-primary flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-[26px]" aria-hidden="true">person</span>
-          </div>
-          <div className="min-w-0">
-            <p className="font-noto text-a-label-md text-on-surface-variant">{t("family.mobile")}</p>
-            <p className="font-outfit text-a-headline-sm text-on-surface tracking-wider">{phone ? `+91 ${phone.replace(/^\+?91/, "")}` : "—"}</p>
-          </div>
+      <Main>
+        <section className="card flex flex-col items-center gap-2 p-5 text-center">
+          <img src={beneficiaryArt} alt="" className="h-24 w-24 rounded-full border-4 border-brand-soft bg-white object-cover" />
+          <p className="break-words text-xl font-bold">{children[0] ? t("fprofile.family_of", { name: children[0].name }) : t("roles.beneficiary")}</p>
+          <p className="font-semibold text-muted">{t("roles.beneficiary")}</p>
         </section>
-        <section className="bg-surface-container-lowest rounded-xl shadow-sm border border-[#E5E7EB] divide-y divide-[#E5E7EB]">
-          {children.map((child) => (
-            <div key={child.pid} className="flex min-h-[56px] items-center gap-3 px-4">
-              <span className="material-symbols-outlined text-primary text-[22px]" aria-hidden="true">child_care</span>
-              <span className="font-noto text-a-label-lg font-semibold text-on-surface">{child.name}</span>
+
+        <SectionTitle icon="user">{t("profile.details")}</SectionTitle>
+        <div className="card divide-y divide-line">
+          {details.map((item) => (
+            <div key={item.key} className="flex min-h-[64px] items-center gap-3 px-4 py-2">
+              <span className="rounded-xl bg-brand-soft p-2.5">
+                <Icon name={item.icon} size={22} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm text-muted">{item.label}</span>
+                <span className="block break-words font-bold">{item.value}</span>
+              </span>
+              {item.update && (
+                <Link to={item.update} className="tap shrink-0 font-semibold underline" aria-label={`${t("profile.update")}: ${item.label}`}>
+                  {t("profile.update")}
+                </Link>
+              )}
             </div>
           ))}
-        </section>
-        <Link to="/family/consent" className="bg-surface-container-lowest rounded-xl shadow-sm border border-[#E5E7EB] flex min-h-[56px] items-center justify-between gap-3 px-4">
-          <span className="flex items-center gap-3">
-            <span className="material-symbols-outlined text-primary text-[22px]" aria-hidden="true">verified_user</span>
-            <span className="font-noto text-a-label-lg font-semibold text-on-surface">{t("fconsent.title")}</span>
-          </span>
-          <span className="material-symbols-outlined text-outline text-[20px]" aria-hidden="true">chevron_right</span>
-        </Link>
-        <button
-          type="button"
-          className="min-h-[52px] rounded-xl border-2 border-danger bg-surface-container-lowest font-noto text-a-label-lg font-semibold text-danger flex items-center justify-center gap-2"
-          onClick={() => {
-            familySignOut();
-            toast(t("family.logged_out"));
-            navigate("/", { replace: true });
-          }}
-        >
-          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">logout</span>
-          {t("family.logout")}
-        </button>
-      </main>
+        </div>
+
+        <SectionTitle icon="settings">{t("profile.account")}</SectionTitle>
+        <div className="card divide-y divide-line">
+          <Link to="/family/consent" className={row}>
+            <Icon name="shield" />
+            <span className="flex-1">{t("fconsent.title")}</span>
+            <Icon name="right" size={20} />
+          </Link>
+          <Link to={`/help?topic=family&from=${encodeURIComponent("/family/profile")}`} className={row}>
+            <Icon name="help" />
+            <span className="flex-1">{t("help.title")}</span>
+            <Icon name="right" size={20} />
+          </Link>
+          <button
+            type="button"
+            className="flex min-h-[64px] w-full items-center gap-3 px-4 text-left font-bold text-danger"
+            onClick={() => {
+              familySignOut();
+              toast(t("family.logged_out"));
+              navigate("/", { replace: true });
+            }}
+          >
+            <Icon name="logout" />
+            {t("profile.logout")}
+          </button>
+        </div>
+      </Main>
       <FamilyNav active="profile" />
     </div>
   );
@@ -138,7 +213,13 @@ export function FamilyRegisterPage() {
   const { t } = useTranslation("common");
   const x = useWords();
   const { toast } = useStitch();
-  const [category, setCategory] = useState(2);
+  const [category, setCategory] = useState(0);
+  const [week, setWeek] = useState("");
+  const [edd, setEdd] = useState("");
+  const [delivered, setDelivered] = useState("");
+  const [babyName, setBabyName] = useState("");
+  const [babySex, setBabySex] = useState<"F" | "M" | null>(null);
+  const [dob, setDob] = useState("");
   const [mobile, setMobile] = useState("");
   const [otpOpen, setOtpOpen] = useState(false);
   const [otp, setOtp] = useState("");
@@ -170,45 +251,27 @@ export function FamilyRegisterPage() {
                 </h2>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <button type="button" className={category === 2 ? "relative bg-[#F7F5F2] rounded-xl p-3 shadow-sm flex flex-col items-center text-center transition-all ring-2 ring-[#00666f]" : "relative bg-surface-container-lowest rounded-xl p-3 shadow-sm flex flex-col items-center text-center transition-all"} aria-pressed={category === 2} onClick={() => setCategory(2)}>
-                  <div className="w-14 h-14 rounded-full bg-[#FCE7E3] flex items-center justify-center overflow-hidden mb-2 relative">
-                    <img className="w-full h-full object-cover" alt="" src={infantArt} />
-                  </div>
-                  <span className="font-noto text-a-label-lg text-on-surface font-semibold leading-tight">
-                    {x("Children (0–6 M)")}
-                  </span>
-                  {category === 2 && (
-                  <div className="badge-check absolute top-2 right-2 w-5 h-5 rounded-full bg-primary text-on-primary flex items-center justify-center">
-                    <span className="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
-                  </div>
-                  )}
-                </button>
-                <button type="button" className={category === 3 ? "relative bg-[#F7F5F2] rounded-xl p-3 shadow-sm flex flex-col items-center text-center transition-all ring-2 ring-[#00666f]" : "relative bg-surface-container-lowest rounded-xl p-3 shadow-sm flex flex-col items-center text-center transition-all"} aria-pressed={category === 3} onClick={() => setCategory(3)}>
-                  <div className="w-14 h-14 rounded-full bg-[#FCE7E3] flex items-center justify-center overflow-hidden mb-2 relative">
-                    <img className="w-full h-full object-cover" alt="" src={toddlerArt} />
-                  </div>
-                  <span className="font-noto text-a-label-lg text-on-surface font-semibold leading-tight">
-                    {x("Children (6M–3Y)")}
-                  </span>
-                  {category === 3 && (
-                  <div className="badge-check absolute top-2 right-2 w-5 h-5 rounded-full bg-primary text-on-primary flex items-center justify-center">
-                    <span className="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
-                  </div>
-                  )}
-                </button>
-                <button type="button" className={category === 4 ? "relative bg-[#F7F5F2] rounded-xl p-3 shadow-sm flex flex-col items-center text-center transition-all ring-2 ring-[#00666f]" : "relative bg-surface-container-lowest rounded-xl p-3 shadow-sm flex flex-col items-center text-center transition-all"} aria-pressed={category === 4} onClick={() => setCategory(4)}>
-                  <div className="w-14 h-14 rounded-full bg-[#FCE7E3] flex items-center justify-center overflow-hidden mb-2 relative">
-                    <img className="w-full h-full object-cover" alt="" src={preschoolArt} />
-                  </div>
-                  <span className="font-noto text-a-label-lg text-on-surface font-semibold leading-tight">
-                    {x("Children (3–6 Y)")}
-                  </span>
-                  {category === 4 && (
-                  <div className="badge-check absolute top-2 right-2 w-5 h-5 rounded-full bg-primary text-on-primary flex items-center justify-center">
-                    <span className="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
-                  </div>
-                  )}
-                </button>
+                {CATEGORIES.map((item, index) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    className={`relative rounded-xl p-3 shadow-sm flex flex-col items-center text-center transition-all ${
+                      category === index ? "bg-[#F7F5F2] ring-2 ring-[#00666f]" : "bg-surface-container-lowest"
+                    }`}
+                    aria-pressed={category === index}
+                    onClick={() => setCategory(index)}
+                  >
+                    <div className="w-14 h-14 rounded-full bg-[#FCE7E3] flex items-center justify-center overflow-hidden mb-2 relative">
+                      <img className="w-full h-full object-cover" alt="" src={item.art} />
+                    </div>
+                    <span className="font-noto text-a-label-lg text-on-surface font-semibold leading-tight">{x(item.label)}</span>
+                    {category === index && (
+                      <div className="badge-check absolute top-2 right-2 w-5 h-5 rounded-full bg-primary text-on-primary flex items-center justify-center">
+                        <span className="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
+                      </div>
+                    )}
+                  </button>
+                ))}
               </div>
             </section>
             <section className="flex flex-col gap-3">
@@ -230,37 +293,49 @@ export function FamilyRegisterPage() {
                     <input className="w-full bg-transparent font-noto text-a-body-md text-on-surface outline-none placeholder:text-outline" placeholder={x("e.g. Savita Ramesh Madavi")} type="text" value={name} onChange={(event) => setName(event.target.value)} />
                   </div>
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <span className="font-noto text-a-label-md text-on-surface">{t("family.sex")} <span className="font-bold text-error">*</span></span>
-                  <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("family.sex")}>
-                    {(["F", "M"] as const).map((value) => (
-                      <button
-                        key={value}
-                        type="button"
-                        role="radio"
-                        aria-checked={sex === value}
-                        className={`min-h-[52px] rounded-lg border font-noto text-a-label-lg font-semibold transition-all ${
-                          sex === value ? "border-[#00666f] bg-[#00666f] text-on-primary" : "border-[#E5E7EB] bg-surface-container-lowest text-on-surface"
-                        }`}
-                        onClick={() => setSex(value)}
-                      >
-                        {t(value === "F" ? "family.girl" : "family.boy")}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <span className="font-noto text-a-label-md text-on-surface">{x(DATE_LABELS[category])} <span className="font-bold text-error">*</span></span>
-                  <div className="h-13 min-h-[52px] px-3.5 bg-surface-container-lowest rounded-lg shadow-sm flex items-center justify-between focus-within:bg-white focus-within:ring-2 focus-within:ring-primary transition-all border border-[#E5E7EB]">
-                    <div className="flex items-center gap-2.5 flex-1">
-                      <span className="material-symbols-outlined text-on-surface-variant text-[20px]" aria-hidden="true">calendar_today</span>
-                      <input className="w-full bg-transparent font-noto text-a-body-md text-on-surface outline-none" type="date" aria-label={x(DATE_LABELS[category])} defaultValue="2025-05-18" />
-                    </div>
-                  </div>
-                </div>
+                {category === 0 && (
+                  <>
+                    <RegField label={t("reg.week")} icon="pregnant_woman">
+                      <input
+                        className={REG_INPUT}
+                        inputMode="numeric"
+                        maxLength={2}
+                        placeholder={t("reg.week_example")}
+                        value={week}
+                        onChange={(event) => {
+                          const value = event.target.value.replace(/\D/g, "");
+                          setWeek(value);
+                          const number = Number(value);
+                          if (number >= 4 && number <= 42) setEdd(eddFromWeek(number));
+                        }}
+                      />
+                    </RegField>
+                    <RegField label={x("Expected Delivery Date (EDD)")} icon="calendar_today">
+                      <input className={REG_INPUT} type="date" value={edd} onChange={(event) => setEdd(event.target.value)} />
+                    </RegField>
+                  </>
+                )}
+                {category === 1 && (
+                  <>
+                    <RegField label={t("reg.delivery_date")} icon="calendar_today">
+                      <input className={REG_INPUT} type="date" max={new Date().toISOString().slice(0, 10)} value={delivered} onChange={(event) => setDelivered(event.target.value)} />
+                    </RegField>
+                    <h3 className="font-outfit text-a-section-indicator uppercase tracking-wider text-on-surface-variant pt-1">{t("reg.baby")}</h3>
+                    <RegField label={t("reg.baby_name")} icon="child_care" required={false}>
+                      <input className={REG_INPUT} placeholder={t("reg.baby_example")} value={babyName} onChange={(event) => setBabyName(event.target.value)} />
+                    </RegField>
+                    <SexChoice label={t("reg.baby_sex")} value={babySex} onChange={setBabySex} />
+                  </>
+                )}
+                {isChild(category) && <SexChoice label={t("family.sex")} value={sex} onChange={setSex} />}
+                {(isChild(category) || category === 5) && (
+                  <RegField label={x(category === 5 ? "Date of Birth" : "Child Date of Birth")} icon="calendar_today">
+                    <input className={REG_INPUT} type="date" max={new Date().toISOString().slice(0, 10)} value={dob} onChange={(event) => setDob(event.target.value)} />
+                  </RegField>
+                )}
                 <div className="flex flex-col gap-1.5">
                   <label className="font-noto text-a-label-md text-on-surface">
-                    {t("family.mother_name")}{" "}
+                    {t(category <= 1 ? "reg.husband_name" : category === 5 ? "reg.parent_name" : "family.mother_name")}{" "}
                     <span className="text-error font-bold">
                       *
                     </span>
@@ -356,7 +431,24 @@ export function FamilyRegisterPage() {
               )}
             </section>
             <div className="pt-2">
-              <button type="button" className="w-full min-h-[54px] bg-[#00666f] text-on-primary rounded-xl font-noto text-a-label-lg flex items-center justify-center gap-2 active:bg-[#004f56] shadow-md transition-all" onClick={() => toast(!name.trim() ? x("Enter the beneficiary name.") : !sex ? t("family.choose_sex") : t("family.request_sent"))}>
+              <button type="button" className="w-full min-h-[54px] bg-[#00666f] text-on-primary rounded-xl font-noto text-a-label-lg flex items-center justify-center gap-2 active:bg-[#004f56] shadow-md transition-all" onClick={() => {
+                const missing = !name.trim()
+                  ? x("Enter the beneficiary name.")
+                  : category === 0 && !(Number(week) >= 4 && Number(week) <= 42)
+                    ? t("reg.week_wrong")
+                    : category === 0 && !edd
+                      ? t("reg.edd_missing")
+                      : category === 1 && !delivered
+                        ? t("reg.delivery_missing")
+                        : category === 1 && !babySex
+                          ? t("reg.baby_sex_missing")
+                          : isChild(category) && !sex
+                            ? t("family.choose_sex")
+                            : (isChild(category) || category === 5) && !dob
+                              ? t("reg.dob_missing")
+                              : null;
+                toast(missing ?? t("family.request_sent"));
+              }}>
                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">how_to_reg</span>
                 <span>
                   {x("Submit Registration Request")}

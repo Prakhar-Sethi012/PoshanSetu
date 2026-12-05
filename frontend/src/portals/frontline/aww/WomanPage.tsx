@@ -101,7 +101,6 @@ export default function WomanPage() {
           </section>
         )}
         <Link to={`${addTo}?edit=${encodeURIComponent(woman.id)}`} className="btn-outline">
-          <Icon name="text" size={20} />
           {t("person.edit")}
         </Link>
       </Main>

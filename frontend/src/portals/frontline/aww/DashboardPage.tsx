@@ -298,7 +298,7 @@ function SupervisorNotes({ awc }: { awc: string }) {
   return (
     <section className="card flex flex-col gap-2 border-l-4 border-l-brand-dark p-4">
       <h2 className="flex items-center gap-2 font-bold">
-        <Icon name="text" size={20} />
+        <Icon name="list" size={20} />
         {t("note.from_supervisor")}
       </h2>
       {notes.map((item) => (

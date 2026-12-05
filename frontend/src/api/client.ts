@@ -1,4 +1,33 @@
 import { getMockFixture } from "./mocks";
+
+/** The sample data was written as if today were this day. */
+const SAMPLE_TODAY = Date.UTC(2026, 10, 28);
+const SAMPLE_CUTOFF = "2026-12-01";
+const DAY_MS = 86_400_000;
+const ISO_DATE = /^(\d{4}-\d{2}-\d{2})(.*)$/;
+
+/**
+ * Moves the sample data's dates forward by the days since the sample "today", so this month's
+ * reports always have records. Dates from December 2026 on (things saved in the app) are left alone.
+ */
+function shiftSampleDates<T>(value: T): T {
+  const days = Math.floor((Date.now() - SAMPLE_TODAY) / DAY_MS);
+  if (days <= 0) return value;
+  const shift = (item: unknown): unknown => {
+    if (typeof item === "string") {
+      const match = ISO_DATE.exec(item);
+      if (!match || match[1] >= SAMPLE_CUTOFF) return item;
+      const moved = new Date(Date.parse(`${match[1]}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+      return moved + match[2];
+    }
+    if (Array.isArray(item)) return item.map(shift);
+    if (item && typeof item === "object") {
+      return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, shift(inner)]));
+    }
+    return item;
+  };
+  return shift(value) as T;
+}
 import type { ApiErrorBody, LocaleCode, Principal, Role, TokenResponse } from "./types";
 
 export type ApiMode = "mock" | "live";
@@ -317,7 +346,7 @@ export class PoshanApiClient {
         throw err;
       }
       if (fixture !== null) {
-        return fixture;
+        return shiftSampleDates(fixture);
       }
       throw new ApiError(404, `No mock fixture registered for ${method} ${path}`, path, {
         code: "NOT_FOUND",

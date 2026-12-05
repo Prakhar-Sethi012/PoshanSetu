@@ -84,7 +84,7 @@
     "step_password": "New password",
     "mobile": "Mobile number",
     "send_otp": "Send OTP",
-    "enter_otp": "Enter the 6-digit OTP",
+    "enter_otp": "Enter OTP",
     "sent_to": "For {{phone}}",
     "demo_otp": "Your OTP: {{otp}}",
     "resend": "Resend OTP",
@@ -332,7 +332,20 @@
     "how_many": "How many times?",
     "hb_report": "Blood (Hb) report",
     "photo": "Photo of report",
-    "baby": "Baby's name (if any)"
+    "baby": "Baby's details",
+    "week": "Current week of pregnancy",
+    "week_example": "For example 24",
+    "week_wrong": "Enter the week of pregnancy (4 to 42).",
+    "edd_missing": "Enter the expected delivery date.",
+    "delivery_date": "Delivery date",
+    "delivery_missing": "Enter the delivery date.",
+    "baby_name": "Baby's name",
+    "baby_example": "If named",
+    "baby_sex": "Baby is",
+    "baby_sex_missing": "Choose whether the baby is a girl or boy.",
+    "dob_missing": "Enter the date of birth.",
+    "husband_name": "Husband's Name",
+    "parent_name": "Father's / Mother's Name"
   },
   "measure": {
     "title": "Take measurement",
@@ -729,7 +742,10 @@
     "admission_kg": "Weight when admitted (kg)",
     "discharge_kg": "Weight when sent home (kg)",
     "target_kg": "Target weight (kg)",
-    "if_any": "If any"
+    "if_any": "If any",
+    "admit_why": "Use this when the child is admitted to the NRC. Weigh the child on arrival.",
+    "weight_hint": "In kg, for example 7.4",
+    "weight_range": "Enter a weight between 0.3 and 50 kg."
   },
   "arrival": {
     "title": "Check arrival",
@@ -749,7 +765,18 @@
     "measured30": "Measured in 30 days",
     "right": "Correct",
     "rounded": "Rounded",
-    "copied": "Copied"
+    "copied": "Copied",
+    "centres": "Centres",
+    "attention": "Need attention",
+    "attention_one": "Needs attention",
+    "average": "Average quality score",
+    "all_good": "All centres are measuring well.",
+    "fix_scale": "Weights look off. Check or replace the weighing scale.",
+    "fix_round": "Many weights end in .0 or .5. Ask the worker to read the exact number.",
+    "fix_copy": "Same numbers repeated. Weigh some children again.",
+    "visit": "Visit centre",
+    "report": "Report",
+    "updated": "Updated {{date}}"
   },
   "same": {
     "title": "Same child?",
@@ -772,7 +799,7 @@
     "done_separate": "Kept as two children."
   },
   "upload": {
-    "title": "Upload list",
+    "title": "Upload Poshan Tracker file",
     "sub": "Choose the Poshan Tracker file (CSV or Excel).",
     "choose": "Choose file",
     "send": "Upload",
@@ -782,7 +809,10 @@
     "wrong": "With mistakes",
     "row": "Row {{row}}",
     "past": "Old uploads",
-    "count": "{{count}} rows"
+    "count": "{{count}} rows",
+    "how_new": "New children and measurements are added.",
+    "how_old": "Rows already in the app are skipped.",
+    "how_urgent": "Very ill children go straight to the emergency list."
   },
   "packet": {
     "title": "Packet QR",
@@ -793,7 +823,8 @@
     "another": "Make another"
   },
   "report": {
-    "title": "Ration report"
+    "title": "Ration report",
+    "confirmed_of": "{{done}} of {{total}} rations confirmed"
   },
   "alerts": {
     "title": "Alert settings",
@@ -822,7 +853,23 @@
     "summary_ok": "Stock is enough for this month.",
     "lasts": "Lasts {{days}} days",
     "of_need": "{{pct}}% of this month's need",
-    "order": "Order {{count}} more"
+    "order": "Order {{count}} more",
+    "step_count": "Count",
+    "step_order": "Order",
+    "step_receive": "Receive",
+    "counted": "Count in the store today",
+    "confirm_count": "Confirm count",
+    "count_saved": "Count saved.",
+    "counted_on": "Counted {{count}} on {{date}}.",
+    "mismatch": "Records say {{count}}. Check the stock register.",
+    "order_sent": "Order request sent.",
+    "no_order": "Enough stock. No order needed.",
+    "ordered_on": "Ordered {{count}} on {{date}}.",
+    "received_qty": "How many arrived?",
+    "confirm_received": "Confirm received",
+    "received_saved": "Delivery saved.",
+    "received_on": "Received {{count}} on {{date}}.",
+    "short_delivery": "{{count}} short. Follow up with the block office."
   },
   "district": {
     "children": "Children",
@@ -1010,8 +1057,8 @@
     },
     "mobile": {
       "title": "Update mobile number",
-      "s1": "Type the new 10-digit mobile number.",
-      "s2": "Tap Send 6-Digit OTP. The OTP comes by SMS to the new number.",
+      "s1": "Type the new mobile number.",
+      "s2": "Tap Send OTP. The OTP comes by SMS to the new number.",
       "s3": "Type the 6 digits in the boxes. No SMS? Wait for the timer, then tap Resend OTP.",
       "s4": "Tap Verify & Update Number. The new number shows on your profile."
     },
@@ -1126,7 +1173,8 @@
     "svc_vaccine": "Next vaccine",
     "svc_vaccine_sub": "MR-1 + Vitamin A · 02 Dec 2024",
     "svc_check": "Last health check",
-    "svc_check_sub": "14 Oct 2024 · by ASHA Shanti"
+    "svc_check_sub": "14 Oct 2024 · by ASHA Shanti",
+    "update": "Update"
   },
   "risk": {
     "title": "Fraud risk warnings",
@@ -1161,9 +1209,9 @@
     "mobile_title": "Update Mobile Number",
     "registered_number": "Registered number",
     "current": "Current",
-    "new_mobile": "New 10-Digit Mobile Number",
-    "send_otp": "Send 6-Digit OTP",
-    "enter_otp": "Enter 6-Digit OTP",
+    "new_mobile": "New Mobile Number",
+    "send_otp": "Send OTP",
+    "enter_otp": "Enter OTP",
     "otp_digit": "OTP digit",
     "no_code": "Did not receive the code?",
     "resend_in": "Resend OTP in {{time}}",
@@ -1200,7 +1248,7 @@
     "why_sms_notifications": "You get SMS about check-ups and ration.",
     "send_otp": "Send OTP to my phone",
     "otp_sent": "OTP sent to +91 {{phone}}",
-    "otp": "6-digit OTP",
+    "otp": "OTP",
     "confirm": "Confirm my consent",
     "choose_one": "Turn on at least one to give consent. To stop all, use Take back.",
     "core": "Food, weighing and check-ups continue even if you say no."
@@ -1388,7 +1436,7 @@
     "flag_sam_one": "{{count}} SAM child",
     "flag_ration": "{{count}} rations not received",
     "flag_ration_one": "{{count}} ration not received",
-    "flag_quality": "measuring quality is low",
+    "flag_quality": "Measuring quality is low",
     "growth": "Growth monitoring",
     "measured_long": "Children measured this month",
     "cases": "Cases",
@@ -1425,7 +1473,7 @@
     "save": "Save visit",
     "saved": "Visit saved. Score {{score}}%.",
     "finish_first": "Take the photo and answer every line first.",
-    "start": "Do centre visit",
+    "start": "Take centre visit",
     "none_month": "No visit this month yet.",
     "done_score": "Visited · {{score}}%",
     "not_done": "Not visited"
@@ -1459,18 +1507,54 @@
     "from_supervisor": "From your supervisor",
     "by_date": "By {{date}}",
     "mark_done": "Done",
-    "marked_done": "Marked as done."
+    "marked_done": "Marked as done.",
+    "to": "Send to",
+    "pick_worker": "Choose the worker.",
+    "sent_to": "Note sent to {{name}}."
   },
   "glance": {
     "emergency": "Emergency cases",
     "overdue": "Past deadline",
     "waiting": "Rations waiting",
     "not_received": "Rations not received",
-    "not_visited": "Centres not visited this month"
+    "not_visited": "Centres not visited this month",
+    "s_emergency": "Emergency cases",
+    "s_overdue": "Past due date",
+    "s_not_received": "Ration not received",
+    "s_not_visited": "Centres not visited"
   },
   "supgroup": {
     "children": "Children & cases",
     "centres": "Centres",
     "records": "Ration & records"
+  },
+  "remeasure": {
+    "title": "Children to weigh again",
+    "why": "Picked at random. Weigh and measure them again to check the centre's records.",
+    "none": "No children picked for this centre.",
+    "last": "Last measured {{date}}"
+  },
+  "emerg": {
+    "none": "No emergency cases right now.",
+    "summary": "{{count}} emergency cases in {{centres}} centres.",
+    "summary_one": "{{count}} emergency case in {{centres}} centres."
+  },
+  "check": {
+    "title": "Before marking as seen",
+    "verify": "I checked the child",
+    "assign": "Give to a worker",
+    "choose": "Check the child yourself, or give the case to the centre's worker.",
+    "verify_hint": "Confirm only after you have seen the child and the weight or arm size yourself.",
+    "verify_done": "I checked — mark as seen",
+    "assign_done": "Give to worker — mark as seen",
+    "verified": "Checked and marked as seen.",
+    "assigned": "Given to {{name}} and marked as seen.",
+    "assign_note": "Please visit {{name}} today and check the child.",
+    "photo": "Take a photo of the child",
+    "photo_first": "Take the child's photo first."
+  },
+  "fprofile": {
+    "children": "Children",
+    "family_of": "{{name}}'s family"
   }
 }

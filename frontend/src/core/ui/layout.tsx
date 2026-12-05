@@ -11,9 +11,20 @@ import { Icon, type IconName } from "./Icon";
 import { useToast } from "./Toast";
 
 /** One phone-width column; on wide screens it sits centred. */
-export function Screen({ children, nav = false, entry = false }: { children: ReactNode; nav?: boolean; entry?: boolean }) {
+export function Screen({
+  children,
+  nav = false,
+  entry = false,
+  art = false,
+}: {
+  children: ReactNode;
+  nav?: boolean;
+  entry?: boolean;
+  /** A faint doodle pattern behind a home page. */
+  art?: boolean;
+}) {
   return (
-    <div className={`mx-auto flex min-h-screen w-full max-w-[480px] flex-col ${entry ? "bg-entry" : "bg-canvas"}`}>
+    <div className={`mx-auto flex min-h-screen w-full max-w-[480px] flex-col ${entry ? "bg-entry" : "bg-canvas"} ${art ? "bg-art" : ""}`}>
       {children}
       {nav && <BottomNav />}
     </div>

@@ -9,7 +9,7 @@ import { Icon, type IconName } from "../../core/ui/Icon";
 import { isDemo } from "./DemoPage";
 import { Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 
-/** Teal (brand), warm peach (its opposite on the colour wheel) and lavender: three soft, distinct tints. */
+/** Each role has its own soft colour: teal, rose, blue, peach and lavender. */
 interface RoleCard {
   to: string;
   key: string;
@@ -21,8 +21,8 @@ interface RoleCard {
 
 const CARDS: RoleCard[] = [
   { to: "/login/worker", art: workerArt, key: "roles.worker", tint: "role-teal" },
-  { to: "/login/asha", art: ashaArt, key: "roles.ASHA", demoId: "demo-asha-01", tint: "role-teal" },
-  { to: "/login/doctor", art: doctorArt, key: "roles.doctor", demoId: "demo-mo-01", tint: "role-peach" },
+  { to: "/login/asha", art: ashaArt, key: "roles.ASHA", demoId: "demo-asha-01", tint: "role-rose" },
+  { to: "/login/doctor", art: doctorArt, key: "roles.doctor", demoId: "demo-mo-01", tint: "role-blue" },
   { to: "/login/supervisor", art: supervisorArt, key: "roles.supervisor", tint: "role-peach" },
   { to: "/family/login", art: beneficiaryArt, key: "roles.beneficiary", tint: "role-lavender" },
 ];

@@ -1,7 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate } from "react-router-dom";
-import { apiClient } from "../../api/client";
 import { readJson, removeKey, writeJson } from "../../core/storage";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { Icon } from "../../core/ui/Icon";
@@ -30,6 +29,12 @@ export function familyPhone(): string | null {
   return readJson<FamilySession | null>(KEY, null)?.phone ?? null;
 }
 
+/** Changes the family's registered number, keeping the rest of the sign-in. */
+export function setFamilyPhone(phone: string): boolean {
+  const session = readJson<FamilySession | null>(KEY, null);
+  return session ? writeJson(KEY, { ...session, phone }) : false;
+}
+
 export function familyChildren(): Array<{ pid: string; name: string }> {
   return readJson<FamilySession | null>(KEY, null)?.children ?? SAMPLE_CHILDREN;
 }
@@ -43,8 +48,6 @@ export function FamilyOnly({ children }: { children: ReactNode }) {
   return familySignedIn() ? <>{children}</> : <Navigate to="/family/login" replace />;
 }
 
-const DEMO_PHONE = "9876543210";
-
 /** The family logs in like every other user: registered mobile number and a 4-digit password. */
 export function FamilyLoginPage() {
   const { t } = useTranslation(["common", "errors"]);
@@ -54,7 +57,6 @@ export function FamilyLoginPage() {
   const [visible, setVisible] = useState(false);
   const [error, setError] = useState<{ field: "phone" | "mpin"; key: string } | null>(null);
   if (familySignedIn()) return <Navigate to="/family/services" replace />;
-  const showDemoLogin = apiClient.getMode() === "mock" || import.meta.env.VITE_ENV === "demo";
 
   const enter = (number: string) => {
     if (!familySignIn(number)) return setError({ field: "mpin", key: "storage" });
@@ -138,19 +140,10 @@ export function FamilyLoginPage() {
             {t("login.submit")}
             <Icon name="right" />
           </button>
-          {showDemoLogin && (
-            <button type="button" className="btn-outline" onClick={() => enter(DEMO_PHONE)}>
-              {t("login.demo_button")}
-            </button>
-          )}
         </form>
         <Link to="/family/register" className="btn-outline">
           <Icon name="plus" />
           {t("family.new")}
-        </Link>
-        <Link to={`/help?topic=family&from=${encodeURIComponent("/family/login")}`} className="btn-outline">
-          <Icon name="help" />
-          {t("login.need_help")}
         </Link>
       </Main>
     </Screen>

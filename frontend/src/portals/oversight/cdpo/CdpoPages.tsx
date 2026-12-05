@@ -15,6 +15,9 @@ import { FieldError, SectionTitle, Empty } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { Icon, type IconName } from "../../../core/ui/Icon";
 import { useDateText } from "../../frontline/ChildPages";
+import { readJson, writeJson } from "../../../core/storage";
+import { HoldButton } from "../../../core/ui/proof";
+import { useToast } from "../../../core/ui/Toast";
 import { MenuRow, OfficerScreen, Tile } from "../shared";
 
 export function CdpoHome() {
@@ -184,6 +187,7 @@ export function StockPage() {
                     days={row.rutf_days_of_stock}
                     low={row.rutf_stockout_alert}
                   />
+                  <StockFlow id={`${row.block_id}:rutf`} need={row.rutf_sachets_30d} system={row.current_rutf_stock} />
                   <Item
                     icon="heart"
                     name={t("stock.ifa")}
@@ -192,6 +196,7 @@ export function StockPage() {
                     days={row.ifa_days_of_stock}
                     low={row.ifa_stockout_alert}
                   />
+                  <StockFlow id={`${row.block_id}:ifa`} need={row.ifa_tablets_30d} system={row.current_ifa_stock} />
                   <div className="flex items-center gap-3 rounded-xl bg-brand-soft p-3">
                     <Icon name="bowl" />
                     <span className="min-w-0 flex-1 font-semibold">{t("stock.milk")}</span>
@@ -204,6 +209,114 @@ export function StockPage() {
         }}
       </LoadView>
     </OfficerScreen>
+  );
+}
+
+interface StockStep {
+  counted?: number;
+  countedAt?: string;
+  ordered?: number;
+  orderedAt?: string;
+  received?: number;
+  receivedAt?: string;
+}
+
+const STOCK_KEY = "ps:shared:stock-flow";
+
+/**
+ * The monthly stock check for one item: count what is really in the store, order what is short,
+ * then confirm what arrived. Kept on this phone; each step needs a hold to confirm.
+ */
+function StockFlow({ id, need, system }: { id: string; need: SuppressedCount; system: SuppressedCount }) {
+  const { t } = useTranslation("common");
+  const dateText = useDateText();
+  const toast = useToast();
+  const key = `${new Date().toISOString().slice(0, 7)}:${id}`;
+  const [step, setStep] = useState<StockStep>(() => readJson<Record<string, StockStep>>(STOCK_KEY, {})[key] ?? {});
+  const [count, setCount] = useState("");
+  const [got, setGot] = useState("");
+  if (typeof need !== "number") return null;
+  const save = (next: StockStep, message: string) => {
+    const all = readJson<Record<string, StockStep>>(STOCK_KEY, {});
+    if (!writeJson(STOCK_KEY, { ...all, [key]: next })) return;
+    setStep(next);
+    toast(message);
+  };
+  const short = step.counted === undefined ? 0 : Math.max(0, need - step.counted);
+  const stage = step.receivedAt ? 3 : step.orderedAt ? 2 : step.countedAt ? 1 : 0;
+  const steps = ["stock.step_count", "stock.step_order", "stock.step_receive"];
+  return (
+    <div className="flex flex-col gap-3 rounded-xl bg-canvas p-3">
+      <ol className="grid grid-cols-3 gap-1 text-center text-xs font-semibold">
+        {steps.map((label, index) => (
+          <li key={label} className="flex flex-col items-center gap-1">
+            <span
+              className={`flex h-7 w-7 items-center justify-center rounded-full text-sm font-bold ${
+                stage > index ? "bg-green-700 text-white" : stage === index ? "bg-brand-dark text-white" : "bg-line text-muted"
+              }`}
+            >
+              {stage > index ? <Icon name="check" size={16} /> : index + 1}
+            </span>
+            {t(label)}
+          </li>
+        ))}
+      </ol>
+      {stage === 0 && (
+        <>
+          <label className="flex flex-col gap-1.5">
+            <span className="font-semibold">{t("stock.counted")}</span>
+            <input className="field" inputMode="numeric" maxLength={6} value={count} onChange={(event) => setCount(event.target.value.replace(/\D/g, ""))} />
+          </label>
+          <HoldButton
+            label={t("stock.confirm_count")}
+            icon="check"
+            disabled={count === ""}
+            onDone={() => save({ counted: Number(count), countedAt: new Date().toISOString() }, t("stock.count_saved"))}
+          />
+        </>
+      )}
+      {stage >= 1 && (
+        <p className="text-sm">
+          {t("stock.counted_on", { count: step.counted, date: dateText(step.countedAt ?? "") })}
+          {typeof system === "number" && step.counted !== system && (
+            <span className="mt-1 block font-semibold text-danger">{t("stock.mismatch", { count: system })}</span>
+          )}
+        </p>
+      )}
+      {stage === 1 &&
+        (short > 0 ? (
+          <HoldButton
+            label={t("stock.order", { count: short })}
+            icon="box"
+            onDone={() => save({ ...step, ordered: short, orderedAt: new Date().toISOString() }, t("stock.order_sent"))}
+          />
+        ) : (
+          <p className="font-semibold text-ok">{t("stock.no_order")}</p>
+        ))}
+      {stage >= 2 && <p className="text-sm">{t("stock.ordered_on", { count: step.ordered, date: dateText(step.orderedAt ?? "") })}</p>}
+      {stage === 2 && (
+        <>
+          <label className="flex flex-col gap-1.5">
+            <span className="font-semibold">{t("stock.received_qty")}</span>
+            <input className="field" inputMode="numeric" maxLength={6} value={got} onChange={(event) => setGot(event.target.value.replace(/\D/g, ""))} />
+          </label>
+          <HoldButton
+            label={t("stock.confirm_received")}
+            icon="check"
+            disabled={got === ""}
+            onDone={() => save({ ...step, received: Number(got), receivedAt: new Date().toISOString() }, t("stock.received_saved"))}
+          />
+        </>
+      )}
+      {stage === 3 && (
+        <p className="text-sm font-semibold text-ok">
+          {t("stock.received_on", { count: step.received, date: dateText(step.receivedAt ?? "") })}
+          {step.received !== undefined && step.ordered !== undefined && step.received < step.ordered && (
+            <span className="mt-1 block text-danger">{t("stock.short_delivery", { count: step.ordered - step.received })}</span>
+          )}
+        </p>
+      )}
+    </div>
   );
 }
 

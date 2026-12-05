@@ -27,6 +27,29 @@ export interface WorkerNote {
   at: string;
   from: string;
   done: boolean;
+  /** The worker the note is for; missing on notes sent before workers could be chosen. */
+  to?: string;
+  toName?: string;
+}
+
+export interface CentreWorker {
+  id: string;
+  name: string;
+  role: "AWW" | "ASHA";
+}
+
+const AWW_NAMES = ["Sunita Madavi", "Meena Kumre", "Rekha Pendam", "Lata Atram", "Kavita Usendi"];
+const ASHA_NAMES = ["Shanti Gawande", "Pooja Naitam", "Asha Korami", "Sarita Uikey", "Vandana Tekam"];
+
+/** The Anganwadi worker and ASHA of a centre (sample staff list, one of each per centre). */
+export function centreWorkers(awc: string): CentreWorker[] {
+  const number = Number(awc.match(/(\d+)$/)?.[1] ?? 1);
+  const pick = (names: string[]) => names[(number - 1) % names.length];
+  const code = awc.replace(/^AWC-/, "");
+  return [
+    { id: `AWW-${code}`, name: pick(AWW_NAMES), role: "AWW" },
+    { id: `ASHA-${code}`, name: pick(ASHA_NAMES), role: "ASHA" },
+  ];
 }
 
 const VISITS = "ps:shared:centre-visits";
