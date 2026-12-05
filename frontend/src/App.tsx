@@ -195,6 +195,10 @@ export default function App() {
           <Route path="/upload" element={<UploadPage />} />
           <Route path="/packet-qr" element={<PacketQrPage />} />
           <Route path="/ration-report" element={<RationReportPage />} />
+          <Route path="/centre-report" element={<CentreReportListPage />} />
+          <Route path="/centre-report/:awc" element={<CentreReportPage />} />
+          <Route path="/centre-visit/:awc" element={<CentreVisitPage />} />
+          <Route path="/centre-compare" element={<CompareCentresPage />} />
         </Route>
         <Route element={<RoleOnly roles={["SUPERVISOR", "CDPO", "DPO"]} />}>
           <Route path="/quality" element={<QualityPage />} />

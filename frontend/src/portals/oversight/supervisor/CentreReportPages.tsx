@@ -1,0 +1,661 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { apiClient } from "../../../api/client";
+import type {
+  CaseListResponse,
+  HandoverListResponse,
+  MeasurementHistoryItem,
+  MeasurementListResponse,
+  QualityScoreRow,
+} from "../../../api/types";
+import { usePrincipal } from "../../../core/auth/AuthContext";
+import { useSettings } from "../../../core/settings/SettingsContext";
+import { Notice, Tag } from "../../../core/ui/forms";
+import { Icon, type IconName } from "../../../core/ui/Icon";
+import { Empty, FieldError, SectionTitle } from "../../../core/ui/layout";
+import { LoadView, useLoad } from "../../../core/ui/request";
+import { intlLocale } from "../../../i18n/languages";
+import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
+import { useToast } from "../../../core/ui/Toast";
+import { useDateText } from "../../frontline/ChildPages";
+import { growthStatus } from "../../frontline/GrowthPages";
+import {
+  addVisit,
+  newId,
+  readNotes,
+  saveNotes,
+  VISIT_ITEMS,
+  visitIn,
+  type CentreVisit,
+  type VisitItem,
+} from "./supervisorStore";
+import { matchesTab } from "../../frontline/people";
+import { OfficerScreen } from "../shared";
+
+/** The last three calendar months, newest first, as "YYYY-MM". */
+export function recentMonths(): string[] {
+  const now = new Date();
+  return [0, 1, 2].map((back) => {
+    const day = new Date(now.getFullYear(), now.getMonth() - back, 1);
+    return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}`;
+  });
+}
+
+export function useMonthName() {
+  const { language } = useSettings();
+  return (month: string) => {
+    const [year, number] = month.split("-").map(Number);
+    return new Intl.DateTimeFormat(intlLocale(language), { month: "long", year: "numeric" }).format(new Date(year, number - 1, 1));
+  };
+}
+
+interface CentreMonth {
+  awc: string;
+  children: number;
+  measured: number;
+  sam: number;
+  mam: number;
+  normal: number;
+  openCases: number;
+  urgent: number;
+  newCases: number;
+  given: number;
+  confirmed: number;
+  waiting: number;
+  notReceived: number;
+  noQr: number;
+  quality: QualityScoreRow | null;
+  visit: CentreVisit | null;
+}
+
+/** Everything one centre did in one month, worked out from the sector's records. */
+export function summarise(
+  awc: string,
+  month: string,
+  cases: CaseListResponse,
+  measured: MeasurementHistoryItem[],
+  handovers: HandoverListResponse,
+  scores: QualityScoreRow[],
+): CentreMonth {
+  const atCentre = cases.items.filter((item) => item.awc_id === awc);
+  const open = atCentre.filter((item) => matchesTab(item, "all"));
+  const rows = measured.filter((item) => item.awc_id === awc);
+  const kids = new Set([...atCentre.map((item) => item.pseudonym_id), ...rows.map((item) => item.pseudonym_id)]);
+  const inMonth = rows.filter((item) => item.measurement_date.startsWith(month));
+  // Each child's last measurement in the month decides SAM / MAM / normal.
+  const latest = new Map<string, MeasurementHistoryItem>();
+  for (const item of [...inMonth].sort((a, b) => a.measurement_date.localeCompare(b.measurement_date))) latest.set(item.pseudonym_id, item);
+  const statuses = [...latest.values()].map(growthStatus);
+  const rations = handovers.items.filter((item) => item.awc_id === awc && item.initiated_at.slice(0, 7) === month);
+  const done = ["VERIFIED_COMPLETED", "FALLBACK_COMPLETED", "VERIFIED_BY_ASHA_COSIGN", "FLAGGED_FOR_REVIEW"];
+  const quality = scores.filter((item) => item.awc_id === awc).sort((a, b) => b.computed_date.localeCompare(a.computed_date))[0] ?? null;
+  return {
+    awc,
+    children: kids.size,
+    measured: latest.size,
+    sam: statuses.filter((item) => item === "sam").length,
+    mam: statuses.filter((item) => item === "mam").length,
+    normal: statuses.filter((item) => item === "normal").length,
+    openCases: open.length,
+    urgent: open.filter((item) => item.is_express_lane).length,
+    newCases: atCentre.filter((item) => item.created_at.startsWith(month)).length,
+    given: rations.length,
+    confirmed: rations.filter((item) => done.includes(item.status)).length,
+    waiting: rations.filter((item) => item.status === "PENDING_BENEFICIARY_ACK").length,
+    notReceived: rations.filter((item) => item.status === "DISPUTED").length,
+    noQr: rations.filter((item) => !item.child_qr_present).length,
+    quality,
+    visit: visitIn(awc, month),
+  };
+}
+
+/** One load for the whole sector; each page then picks its centre and month. */
+export function useSectorRecords() {
+  const { user_id } = usePrincipal();
+  return useLoad(`${user_id}:centre-report`, async () => {
+    const [cases, measured, handovers, scores] = await Promise.all([
+      apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
+      apiClient.get<MeasurementListResponse>("/api/v1/measurements?limit=200"),
+      apiClient.get<HandoverListResponse>("/api/v1/handovers?limit=200"),
+      apiClient.get<QualityScoreRow[]>("/api/v1/quality/awc-scores"),
+    ]);
+    const centres = new Set<string>([
+      ...scores.map((item) => item.awc_id),
+      ...cases.items.map((item) => item.awc_id),
+      ...measured.items.map((item) => item.awc_id),
+      ...handovers.items.map((item) => item.awc_id),
+    ]);
+    return { cases, measured: measured.items, handovers, scores, centres: [...centres].sort() };
+  });
+}
+
+export function MonthPicker({ value, onChange }: { value: string; onChange: (month: string) => void }) {
+  const { t } = useTranslation("common");
+  const monthName = useMonthName();
+  return (
+    <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t("creport.month")}>
+      {recentMonths().map((month) => (
+        <button
+          key={month}
+          type="button"
+          role="radio"
+          aria-checked={value === month}
+          className={`min-h-[48px] rounded-xl border-2 px-1 text-sm font-bold leading-tight ${
+            value === month ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
+          }`}
+          onClick={() => onChange(month)}
+        >
+          {monthName(month)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Supervisor: pick a month, see every centre's headline numbers, open one for its full report. */
+export function CentreReportListPage() {
+  const { t } = useTranslation("common");
+  const [params, setParams] = useSearchParams();
+  const month = params.get("month") ?? recentMonths()[0];
+  const [result, reload] = useSectorRecords();
+
+  return (
+    <OfficerScreen title={t("creport.title")} backTo="/home">
+      <MonthPicker value={month} onChange={(next) => setParams({ month: next }, { replace: true })} />
+      <Link to={`/centre-compare?month=${month}`} className="btn-outline">
+        <Icon name="list" size={20} />
+        {t("compare.title")}
+      </Link>
+      <LoadView result={result} reload={reload}>
+        {({ cases, measured, handovers, scores, centres }) =>
+          centres.length === 0 ? (
+            <Empty>{t("creport.no_centres")}</Empty>
+          ) : (
+            centres.map((awc) => {
+              const row = summarise(awc, month, cases, measured, handovers, scores);
+              return (
+                <Link
+                  key={awc}
+                  to={`/centre-report/${encodeURIComponent(awc)}?month=${month}`}
+                  className="card flex flex-col gap-2 p-4"
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 font-bold">
+                      <Icon name="home" size={20} />
+                      {awc}
+                    </span>
+                    {row.quality && (
+                      <Tag tone={row.quality.quality_score >= 70 ? "ok" : "danger"}>
+                        {t("creport.score", { score: Math.round(row.quality.quality_score) })}
+                      </Tag>
+                    )}
+                  </span>
+                  <span className="grid grid-cols-3 gap-2 text-center text-sm">
+                    <Mini value={`${row.measured}/${row.children}`} label={t("creport.measured")} />
+                    <Mini value={row.sam} label="SAM" tone={row.sam > 0 ? "text-danger" : ""} />
+                    <Mini value={`${row.confirmed}/${row.given}`} label={t("creport.ration_ok")} />
+                  </span>
+                  <span className="flex items-center justify-between gap-1 text-sm font-semibold text-brand-dark">
+                    <span className={row.visit ? "text-ok" : "text-warn"}>
+                      {row.visit ? t("visit2.done_score", { score: row.visit.score }) : t("visit2.not_done")}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      {t("creport.open")}
+                      <Icon name="right" size={16} />
+                    </span>
+                  </span>
+                </Link>
+              );
+            })
+          )
+        }
+      </LoadView>
+    </OfficerScreen>
+  );
+}
+
+function Mini({ value, label, tone = "" }: { value: number | string; label: string; tone?: string }) {
+  return (
+    <span className="flex flex-col rounded-xl bg-canvas p-2">
+      <span className={`text-lg font-bold ${tone}`}>{value}</span>
+      <span className="leading-tight text-muted">{label}</span>
+    </span>
+  );
+}
+
+function Line({ icon, label, value, tone }: { icon?: IconName; label: string; value: number | string; tone?: "ok" | "warn" | "danger" }) {
+  const colour = tone === "danger" ? "text-danger" : tone === "warn" ? "text-warn" : tone === "ok" ? "text-ok" : "";
+  return (
+    <div className="flex min-h-[44px] items-center justify-between gap-3 border-b border-line last:border-0">
+      <span className="flex items-center gap-2">
+        {icon && <Icon name={icon} size={18} />}
+        {label}
+      </span>
+      <span className={`text-lg font-bold ${colour}`}>{value}</span>
+    </div>
+  );
+}
+
+/** One centre's monthly progress report, ready to print or save as PDF. */
+export function CentreReportPage() {
+  const { t } = useTranslation("common");
+  const { awc = "" } = useParams();
+  const [params, setParams] = useSearchParams();
+  const month = params.get("month") ?? recentMonths()[0];
+  const monthName = useMonthName();
+  const dateText = useDateText();
+  const [result, reload] = useSectorRecords();
+  const [printing, setPrinting] = useState(false);
+
+  const print = () => {
+    setPrinting(true);
+    window.setTimeout(() => {
+      window.print();
+      setPrinting(false);
+    }, 50);
+  };
+
+  return (
+    <OfficerScreen title={t("creport.one_title")} backTo="/centre-report">
+      <MonthPicker value={month} onChange={(next) => setParams({ month: next }, { replace: true })} />
+      <LoadView result={result} reload={reload}>
+        {({ cases, measured, handovers, scores }) => {
+          const r = summarise(awc, month, cases, measured, handovers, scores);
+          const pct = r.children ? Math.round((r.measured / r.children) * 100) : 0;
+          const rationPct = r.given ? Math.round((r.confirmed / r.given) * 100) : 0;
+          return (
+            <>
+              <section className="card flex flex-col gap-1 p-4">
+                <span className="flex items-center gap-2 text-xl font-bold">
+                  <Icon name="home" />
+                  {awc}
+                </span>
+                <span className="text-muted">{t("creport.for_month", { month: monthName(month) })}</span>
+              </section>
+
+              {(r.sam > 0 || r.notReceived > 0 || (r.quality && r.quality.quality_score < 70)) && (
+                <Notice tone="danger" icon="warning">
+                  {[
+                    r.sam > 0 && t("creport.flag_sam", { count: r.sam }),
+                    r.notReceived > 0 && t("creport.flag_ration", { count: r.notReceived }),
+                    r.quality && r.quality.quality_score < 70 && t("creport.flag_quality"),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Notice>
+              )}
+
+              <SectionTitle icon="scale">{t("creport.growth")}</SectionTitle>
+              <section className="card flex flex-col gap-2 p-4">
+                <div className="flex items-center justify-between font-semibold">
+                  <span>{t("creport.measured_long")}</span>
+                  <span>
+                    {r.measured}/{r.children} ({pct}%)
+                  </span>
+                </div>
+                <span className="h-3 overflow-hidden rounded-full bg-line">
+                  <span className="block h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
+                </span>
+                <Line label="SAM" value={r.sam} tone={r.sam ? "danger" : undefined} />
+                <Line label="MAM" value={r.mam} tone={r.mam ? "warn" : undefined} />
+                <Line label={t("growth.normal")} value={r.normal} tone="ok" />
+              </section>
+
+              <SectionTitle icon="warning">{t("creport.cases")}</SectionTitle>
+              <section className="card px-4 py-1">
+                <Line label={t("creport.open_cases")} value={r.openCases} />
+                <Line label={t("creport.urgent")} value={r.urgent} tone={r.urgent ? "danger" : undefined} />
+                <Line label={t("creport.new_cases")} value={r.newCases} />
+              </section>
+
+              <SectionTitle icon="box">{t("creport.ration")}</SectionTitle>
+              <section className="card flex flex-col gap-2 p-4">
+                <div className="flex items-center justify-between font-semibold">
+                  <span>{t("creport.ration_confirmed")}</span>
+                  <span>
+                    {r.confirmed}/{r.given} ({rationPct}%)
+                  </span>
+                </div>
+                <span className="h-3 overflow-hidden rounded-full bg-line">
+                  <span className="block h-full rounded-full bg-green-700" style={{ width: `${rationPct}%` }} />
+                </span>
+                <Line label={t("ration.PENDING_BENEFICIARY_ACK")} value={r.waiting} tone={r.waiting ? "warn" : undefined} />
+                <Line label={t("ration.DISPUTED")} value={r.notReceived} tone={r.notReceived ? "danger" : undefined} />
+                <Line label={t("creport.no_qr")} value={r.noQr} />
+              </section>
+
+              <SectionTitle icon="check">{t("creport.quality")}</SectionTitle>
+              <section className="card px-4 py-1">
+                {r.quality ? (
+                  <>
+                    <Line
+                      label={t("creport.quality_score")}
+                      value={Math.round(r.quality.quality_score)}
+                      tone={r.quality.quality_score >= 70 ? "ok" : "danger"}
+                    />
+                    <Line label={t("creport.valid_rate")} value={`${r.quality.valid_rate_pct}%`} />
+                    <Line
+                      label={t("creport.scale")}
+                      value={t(r.quality.scale_drift_alert ? "creport.check_needed" : "creport.fine")}
+                      tone={r.quality.scale_drift_alert ? "danger" : "ok"}
+                    />
+                    <Line
+                      label={t("creport.rounding")}
+                      value={t(r.quality.digit_heaping_alert ? "creport.check_needed" : "creport.fine")}
+                      tone={r.quality.digit_heaping_alert ? "danger" : "ok"}
+                    />
+                  </>
+                ) : (
+                  <p className="py-3 text-muted">{t("creport.no_quality")}</p>
+                )}
+              </section>
+
+              <SectionTitle icon="calendar">{t("trend.title")}</SectionTitle>
+              <Trends awc={awc} cases={cases} measured={measured} handovers={handovers} scores={scores} />
+
+              <SectionTitle icon="home">{t("visit2.title")}</SectionTitle>
+              <section className="card flex flex-col gap-3 p-4">
+                {r.visit ? (
+                  <>
+                    <Line label={t("visit2.score")} value={`${r.visit.score}%`} tone={r.visit.score >= 75 ? "ok" : r.visit.score >= 50 ? "warn" : "danger"} />
+                    <span className="flex items-center gap-3">
+                      <img src={r.visit.photo} alt="" className="h-16 w-16 rounded-lg object-cover" />
+                      <span className="text-sm text-muted">
+                        {dateText(r.visit.at)}
+                        {r.visit.notes && ` · ${r.visit.notes}`}
+                      </span>
+                    </span>
+                  </>
+                ) : (
+                  <p className="text-muted">{t("visit2.none_month")}</p>
+                )}
+                <Link to={`/centre-visit/${encodeURIComponent(awc)}`} className="btn-outline print:hidden">
+                  <Icon name="check" size={20} />
+                  {t("visit2.start")}
+                </Link>
+              </section>
+
+              <SectionTitle icon="text">{t("note.title")}</SectionTitle>
+              <SendNote awc={awc} />
+
+              <button type="button" className="btn-primary print:hidden" disabled={printing} onClick={print}>
+                <Icon name="download" />
+                {t("creport.print")}
+              </button>
+            </>
+          );
+        }}
+      </LoadView>
+    </OfficerScreen>
+  );
+}
+
+type Records = Pick<ReturnType<typeof summarise>, never> & {
+  cases: CaseListResponse;
+  measured: MeasurementHistoryItem[];
+  handovers: HandoverListResponse;
+  scores: QualityScoreRow[];
+};
+
+/** Three small bar charts (oldest to newest month) so it shows whether the centre is getting better or worse. */
+function Trends({ awc, cases, measured, handovers, scores }: Records & { awc: string }) {
+  const { t } = useTranslation("common");
+  const monthName = useMonthName();
+  const months = [...recentMonths()].reverse();
+  const rows = months.map((month) => summarise(awc, month, cases, measured, handovers, scores));
+  const charts: Array<{ key: string; values: number[]; unit: string; good: "up" | "down"; colour: string }> = [
+    {
+      key: "trend.measured",
+      values: rows.map((row) => (row.children ? Math.round((row.measured / row.children) * 100) : 0)),
+      unit: "%",
+      good: "up",
+      colour: "bg-brand",
+    },
+    {
+      key: "trend.ration",
+      values: rows.map((row) => (row.given ? Math.round((row.confirmed / row.given) * 100) : 0)),
+      unit: "%",
+      good: "up",
+      colour: "bg-green-700",
+    },
+    { key: "trend.sam", values: rows.map((row) => row.sam), unit: "", good: "down", colour: "bg-red-700" },
+  ];
+  return (
+    <section className="card grid grid-cols-3 gap-3 p-4">
+      {charts.map((chart) => {
+        const max = Math.max(1, ...chart.values);
+        const [first, , last] = chart.values;
+        const better = chart.good === "up" ? last > first : last < first;
+        const worse = chart.good === "up" ? last < first : last > first;
+        return (
+          <figure key={chart.key} className="flex flex-col gap-1">
+            <figcaption className="text-sm font-semibold leading-tight">{t(chart.key)}</figcaption>
+            <div className="flex h-20 items-end gap-1.5" role="img" aria-label={`${t(chart.key)}: ${chart.values.join(", ")}`}>
+              {chart.values.map((value, index) => (
+                <span key={months[index]} className="flex flex-1 flex-col items-center justify-end gap-0.5">
+                  <span className="text-[13px] font-bold">
+                    {value}
+                    {chart.unit}
+                  </span>
+                  <span
+                    className={`w-full rounded-t ${chart.colour} ${index === 2 ? "" : "opacity-50"}`}
+                    style={{ height: `${Math.max(4, (value / max) * 48)}px` }}
+                  />
+                </span>
+              ))}
+            </div>
+            <span className="flex justify-between text-[12px] text-muted">
+              {months.map((month) => (
+                <span key={month}>{monthName(month).slice(0, 3)}</span>
+              ))}
+            </span>
+            <span className={`text-sm font-bold ${better ? "text-ok" : worse ? "text-danger" : "text-muted"}`}>
+              {t(better ? "trend.better" : worse ? "trend.worse" : "trend.same")}
+            </span>
+          </figure>
+        );
+      })}
+    </section>
+  );
+}
+
+/** A short note or task for the centre's worker; she sees it on her home page. */
+function SendNote({ awc }: { awc: string }) {
+  const { t } = useTranslation("common");
+  const principal = usePrincipal();
+  const toast = useToast();
+  const [text, setText] = useState("");
+  const [due, setDue] = useState("");
+  const [bad, setBad] = useState(false);
+  const [notes, setNotes] = useState(() => readNotes().filter((item) => item.awc === awc));
+
+  const send = () => {
+    if (text.trim().length < 3) return setBad(true);
+    const note = { id: newId("NOTE"), awc, text: text.trim(), due: due || null, at: new Date().toISOString(), from: principal.user_id, done: false };
+    if (!saveNotes([note, ...readNotes()])) return;
+    setNotes([note, ...notes]);
+    setText("");
+    setDue("");
+    setBad(false);
+    toast(t("note.sent"));
+  };
+
+  return (
+    <section className="card flex flex-col gap-3 p-4 print:hidden">
+      <label className="flex flex-col gap-1.5">
+        <span className="font-semibold">{t("note.text")}</span>
+        <textarea
+          className="field min-h-[96px] py-3"
+          maxLength={300}
+          value={text}
+          placeholder={t("note.placeholder")}
+          onChange={(event) => setText(event.target.value)}
+        />
+      </label>
+      <label className="flex flex-col gap-1.5">
+        <span className="font-semibold">{t("note.due")}</span>
+        <input type="date" className="field" value={due} onChange={(event) => setDue(event.target.value)} />
+      </label>
+      <FieldError id="note-error">{bad ? t("note.too_short") : null}</FieldError>
+      <button type="button" className="btn-primary" onClick={send}>
+        <Icon name="right" />
+        {t("note.send")}
+      </button>
+      {notes.length > 0 && (
+        <ul className="flex flex-col divide-y divide-line">
+          {notes.slice(0, 5).map((item) => (
+            <li key={item.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+              <span className="min-w-0 break-words">{item.text}</span>
+              <Tag tone={item.done ? "ok" : "warn"}>{t(item.done ? "note.done" : "note.open")}</Tag>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** Supervisor's centre visit: a checklist, a photo at the centre, and a score for the monthly report. */
+export function CentreVisitPage() {
+  const { t } = useTranslation("common");
+  const { awc = "" } = useParams();
+  const principal = usePrincipal();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const [answers, setAnswers] = useState<Partial<Record<VisitItem, boolean>>>({});
+  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [notes, setNotes] = useState("");
+  const answered = VISIT_ITEMS.filter((item) => answers[item] !== undefined).length;
+  const yes = VISIT_ITEMS.filter((item) => answers[item]).length;
+  const score = Math.round((yes / VISIT_ITEMS.length) * 100);
+  const ready = photo !== null && answered === VISIT_ITEMS.length;
+
+  const save = () => {
+    if (!photo || answered < VISIT_ITEMS.length) return;
+    const visit: CentreVisit = {
+      id: newId("VISIT"),
+      awc,
+      at: new Date().toISOString(),
+      answers: answers as Record<VisitItem, boolean>,
+      score,
+      photo: photo.dataUrl,
+      notes: notes.trim(),
+      by: principal.user_id,
+    };
+    if (!addVisit(visit)) return;
+    toast(t("visit2.saved", { score }));
+    navigate(-1);
+  };
+
+  return (
+    <OfficerScreen title={t("visit2.title")} backTo={`/centre-report/${encodeURIComponent(awc)}`}>
+      <section className="card flex items-center gap-2 p-4 text-lg font-bold">
+        <Icon name="home" />
+        {awc}
+      </section>
+      <section className="card flex flex-col gap-3 p-4">
+        <h2 className="font-bold">1. {t("visit2.photo")}</h2>
+        <PhotoProof label={t("visit2.photo_button")} value={photo} onChange={setPhoto} />
+      </section>
+      <section className={`card flex flex-col gap-2 p-4 transition-opacity ${photo ? "" : "opacity-50"}`}>
+        <h2 className="font-bold">2. {t("visit2.checklist")}</h2>
+        <fieldset disabled={!photo} className="flex flex-col divide-y divide-line">
+          {VISIT_ITEMS.map((item) => (
+            <div key={item} className="flex min-h-[60px] items-center justify-between gap-3 py-2">
+              <span className="font-semibold">{t(`visit2.i_${item}`)}</span>
+              <span className="grid shrink-0 grid-cols-2 gap-1.5">
+                {[true, false].map((value) => (
+                  <button
+                    key={String(value)}
+                    type="button"
+                    aria-pressed={answers[item] === value}
+                    aria-label={`${t(`visit2.i_${item}`)}: ${t(value ? "ui.yes" : "ui.no")}`}
+                    className={`flex h-11 w-14 items-center justify-center rounded-lg border-2 font-bold ${
+                      answers[item] === value
+                        ? value
+                          ? "border-transparent bg-green-700 text-white"
+                          : "border-transparent bg-red-700 text-white"
+                        : "border-line bg-card"
+                    }`}
+                    onClick={() => setAnswers({ ...answers, [item]: value })}
+                  >
+                    <Icon name={value ? "check" : "close"} size={20} />
+                  </button>
+                ))}
+              </span>
+            </div>
+          ))}
+        </fieldset>
+        <label className="flex flex-col gap-1.5 pt-2">
+          <span className="font-semibold">{t("close.notes")}</span>
+          <input className="field" maxLength={200} value={notes} disabled={!photo} onChange={(event) => setNotes(event.target.value)} />
+        </label>
+      </section>
+      <section className="card flex items-center justify-between p-4">
+        <span className="font-bold">{t("visit2.score")}</span>
+        <span className={`text-2xl font-bold ${score >= 75 ? "text-ok" : score >= 50 ? "text-warn" : "text-danger"}`}>
+          {answered ? `${score}%` : "—"}
+        </span>
+      </section>
+      <HoldButton label={t("visit2.save")} icon="check" disabled={!ready} onDone={save} />
+      {!ready && <p className="text-center text-sm text-muted">{t("visit2.finish_first")}</p>}
+    </OfficerScreen>
+  );
+}
+
+/** All centres side by side for one month, weakest first, so the supervisor knows where to go. */
+export function CompareCentresPage() {
+  const { t } = useTranslation("common");
+  const [params, setParams] = useSearchParams();
+  const month = params.get("month") ?? recentMonths()[0];
+  const [result, reload] = useSectorRecords();
+
+  return (
+    <OfficerScreen title={t("compare.title")} backTo="/centre-report">
+      <MonthPicker value={month} onChange={(next) => setParams({ month: next }, { replace: true })} />
+      <p className="text-sm text-muted">{t("compare.how")}</p>
+      <LoadView result={result} reload={reload}>
+        {({ cases, measured, handovers, scores, centres }) => {
+          const rows = centres
+            .map((awc) => {
+              const row = summarise(awc, month, cases, measured, handovers, scores);
+              const parts = [
+                row.children ? (row.measured / row.children) * 100 : 0,
+                row.given ? (row.confirmed / row.given) * 100 : 100,
+                row.quality?.quality_score ?? 50,
+                row.visit?.score ?? 50,
+              ];
+              // Each SAM child takes 5 points off, so centres with very ill children rise to the top.
+              const total = Math.max(0, Math.round(parts.reduce((sum, value) => sum + value, 0) / parts.length - row.sam * 5));
+              return { row, total, measuredPct: Math.round(parts[0]), rationPct: Math.round(parts[1]) };
+            })
+            .sort((a, b) => a.total - b.total);
+          return rows.map(({ row, total, measuredPct, rationPct }, index) => (
+            <Link
+              key={row.awc}
+              to={`/centre-report/${encodeURIComponent(row.awc)}?month=${month}`}
+              className={`card flex flex-col gap-2 border-l-4 p-4 ${total < 60 ? "border-l-red-700" : total < 75 ? "border-l-amber-500" : "border-l-green-700"}`}
+            >
+              <span className="flex items-center justify-between gap-2">
+                <span className="font-bold">
+                  {index + 1}. {row.awc}
+                </span>
+                <span className="flex items-center gap-2">
+                  {index === 0 && rows.length > 1 && <Tag tone="danger">{t("compare.weakest")}</Tag>}
+                  <span className={`text-xl font-bold ${total < 60 ? "text-danger" : total < 75 ? "text-warn" : "text-ok"}`}>{total}</span>
+                </span>
+              </span>
+              <span className="grid grid-cols-4 gap-1 text-center text-[13px]">
+                <Mini value={`${measuredPct}%`} label={t("creport.measured")} />
+                <Mini value={row.sam} label="SAM" tone={row.sam ? "text-danger" : ""} />
+                <Mini value={`${rationPct}%`} label={t("compare.ration")} />
+                <Mini value={row.quality ? Math.round(row.quality.quality_score) : "—"} label={t("compare.quality")} />
+              </span>
+            </Link>
+          ));
+        }}
+      </LoadView>
+    </OfficerScreen>
+  );
+}

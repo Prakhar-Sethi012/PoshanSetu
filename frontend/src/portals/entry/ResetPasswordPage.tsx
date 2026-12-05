@@ -93,7 +93,7 @@ export default function ResetPasswordPage() {
   );
 
   return (
-    <Screen>
+    <Screen entry>
       <Header title={t("reset.title")} backTo={loginPath} action={<LanguageSelect />}>
         <ol className="mt-3 grid grid-cols-3 gap-2 text-center text-sm">
           {STEPS.map((key, index) => (

@@ -74,7 +74,7 @@
     "forgot": "Forgot password?",
     "submit": "Login",
     "mock_hint": "Prototype: any 10-digit number and any 4 digits work.",
-    "demo_button": "Quick login (no password)",
+    "demo_button": "Demo login (no password)",
     "need_help": "Need help?"
   },
   "reset": {
@@ -252,7 +252,11 @@
     "saved": "Profile saved.",
     "photo": "Your photo",
     "take_photo": "Take a photo",
-    "aadhaar_locked": "Aadhaar cannot be changed here. Ask your supervisor."
+    "aadhaar_locked": "Aadhaar cannot be changed here. Ask your supervisor.",
+    "sector": "Sector",
+    "phc": "Health centre",
+    "block": "Block",
+    "district": "District"
   },
   "settings": {
     "title": "Settings",
@@ -678,7 +682,7 @@
     "add": "Add baby"
   },
   "demo": {
-    "title": "Quick login",
+    "title": "Demo login",
     "only": "Choose who to log in as.",
     "role": "Open as",
     "mother_link": "Open mother's link",

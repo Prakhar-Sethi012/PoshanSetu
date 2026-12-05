@@ -125,7 +125,7 @@ export function FamilyLoginPage() {
   const message = (field: "phone" | "otp") => (error?.field === field ? t(error.key, { ns: "errors" }) : null);
 
   return (
-    <Screen>
+    <Screen entry>
       <Header title={t("family.login_title")} backTo="/" action={<LanguageSelect />} />
       <Main>
         <div className="flex min-h-[72px] items-center gap-3 rounded-2xl bg-brand-soft px-4">

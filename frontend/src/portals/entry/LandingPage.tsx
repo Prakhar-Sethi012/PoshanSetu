@@ -7,27 +7,30 @@ import { Icon, type IconName } from "../../core/ui/Icon";
 import { isDemo } from "./DemoPage";
 import { Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 
+/** Teal (brand), warm peach (its opposite on the colour wheel) and lavender: three soft, distinct tints. */
 interface RoleCard {
   to: string;
   key: string;
   art?: string;
   icon?: IconName;
   demoId?: string;
+  tint?: string;
 }
 
 const CARDS: RoleCard[] = [
-  { to: "/login/worker", art: workerArt, key: "roles.worker" },
+  { to: "/login/worker", art: workerArt, key: "roles.worker", tint: "role-teal" },
   { to: "/login/asha", icon: "heart", key: "roles.ASHA", demoId: "demo-asha-01" },
   { to: "/login/doctor", icon: "shield", key: "roles.doctor", demoId: "demo-mo-01" },
-  { to: "/login/supervisor", art: supervisorArt, key: "roles.supervisor" },
-  { to: "/family/login", art: beneficiaryArt, key: "roles.beneficiary" },
+  { to: "/login/supervisor", art: supervisorArt, key: "roles.supervisor", tint: "role-peach" },
+  { to: "/family/login", art: beneficiaryArt, key: "roles.beneficiary", tint: "role-lavender" },
+];
 ];
 
 export default function LandingPage() {
   const { t } = useTranslation("common");
   const demo = isDemo();
   return (
-    <Screen>
+    <Screen entry>
       <Header title={t("app_name")} action={<LanguageSelect />} />
       <Main>
         {CARDS.map((card) => (
