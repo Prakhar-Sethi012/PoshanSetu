@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import avatar from "../../../assets/art/avatar-worker.jpg";
-import { useAuth, usePrincipal } from "../../../core/auth/AuthContext";
+import { homePathForRole, useAuth, usePrincipal } from "../../../core/auth/AuthContext";
 import { readJson, scopedKey, writeJson } from "../../../core/storage";
 import { TextField } from "../../../core/ui/forms";
 import { Icon, type IconName } from "../../../core/ui/Icon";
@@ -96,7 +96,7 @@ export default function ProfilePage() {
 
   return (
     <Screen nav>
-      <Header title={t("profile.title")} backTo="/home" action={<LanguageSelect />} />
+      <Header title={t("profile.title")} backTo={homePathForRole(principal.role)} action={<LanguageSelect />} />
       <Main>
         <section className="card flex flex-col items-center gap-2 p-5 text-center">
           <img
@@ -138,7 +138,7 @@ export default function ProfilePage() {
 
         <SectionTitle icon="settings">{t("profile.account")}</SectionTitle>
         <div className="card divide-y divide-line">
-          {(principal.role === "AWW" || principal.role === "ASHA") && (
+          {principal.role === "AWW" && (
             <Link to="/child-ids" className={row}>
               <Icon name="id" />
               <span className="flex-1">{t("extra.child_ids_title")}</span>

@@ -208,6 +208,7 @@ function WeightChart({ items }: { items: MeasurementHistoryItem[] }) {
 /** One child's growth: status now, how the weight moved, the chart and every measurement. */
 export function GrowthChildPage() {
   const { t } = useTranslation("common");
+  const principal = usePrincipal();
   const { pid = "" } = useParams();
   const path = encodeURIComponent(pid);
   const dateText = useDateText();
@@ -267,10 +268,12 @@ export function GrowthChildPage() {
                   <GrowthTable items={items} />
                 </section>
                 <div className="grid grid-cols-2 gap-2">
-                  <Link to={`/child/${path}/measure`} className="btn-primary">
-                    <Icon name="scale" />
-                    {t("measure.title")}
-                  </Link>
+                  {principal.role === "AWW" && (
+                    <Link to={`/child/${path}/measure`} className="btn-primary">
+                      <Icon name="scale" />
+                      {t("measure.title")}
+                    </Link>
+                  )}
                   <Link to={`/child/${path}`} state={{ from: `/growth/${path}` }} className="btn-outline">
                     <Icon name="user" />
                     {t("person.open")}

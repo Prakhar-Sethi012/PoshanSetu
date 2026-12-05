@@ -108,7 +108,7 @@ export function ChildProfilePage() {
     <Screen nav>
       <Header
         title={t("person.child")}
-        backTo={state?.from ?? (role === "ASHA" ? "/home" : "/beneficiaries")}
+        backTo={state?.from ?? (role === "ASHA" ? "/asha/home" : "/beneficiaries")}
         action={
           <button
             type="button"
@@ -202,10 +202,12 @@ export function ChildProfilePage() {
                   <Icon name="right" size={20} />
                 </Link>
                 <div className="grid grid-cols-2 gap-2">
-                  <Link to={`${base}/measure`} className="btn-primary">
-                    <Icon name="scale" />
-                    {t("measure.title")}
-                  </Link>
+                  {role === "AWW" && (
+                    <Link to={`${base}/measure`} className="btn-primary">
+                      <Icon name="scale" />
+                      {t("measure.title")}
+                    </Link>
+                  )}
                   {role === "AWW" && <Go to="/ration" icon="box" label={t("ration.title")} />}
                   <Go to={`${base}/consent`} icon="shield" label={t("consent.title")} />
                   {open[0]?.status === "REFERRED" && (

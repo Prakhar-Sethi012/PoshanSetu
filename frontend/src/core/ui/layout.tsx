@@ -129,9 +129,9 @@ const CENTRES: Tab = { to: "/quality", key: "nav.centres", icon: "scale" };
 const STOCK: Tab = { to: "/stock", key: "nav.stock", icon: "box" };
 
 const ASHA_TABS: Tab[] = [
-  { to: "/home", key: "nav.home", icon: "home" },
-  { to: "/pregnant", key: "work.mother_baby", icon: "heart" },
-  { to: "/ration-check", key: "nav.ration", icon: "box" },
+  { to: "/asha/home", key: "nav.home", icon: "home" },
+  { to: "/asha/referrals", key: "nav.referrals", icon: "warning" },
+  { to: "/asha/ration-cosign", key: "nav.ration_cosign", icon: "box" },
   { to: "/profile", key: "nav.profile", icon: "user" },
 ];
 
@@ -146,7 +146,12 @@ const ROLE_TABS: Record<Role, Tab[]> = {
   AWW: TABS,
   ASHA: ASHA_TABS,
   SUPERVISOR: [HOME, CASES, CENTRES, PROFILE],
-  PHC_MO: [HOME, { to: "/arrival", key: "arrival.title", icon: "qr" }, { to: "/help", key: "help.title", icon: "help" }, PROFILE],
+  PHC_MO: [
+    { to: "/doctor/inbox", key: "nav.express_inbox", icon: "warning" },
+    { to: "/doctor/scan", key: "nav.scan_slip", icon: "qr" },
+    { to: "/doctor/nrc", key: "nav.nrc_care", icon: "heart" },
+    PROFILE,
+  ],
   CDPO: [HOME, { ...CASES, to: "/watch" }, STOCK, PROFILE],
   DPO: [HOME, CENTRES, STOCK, PROFILE],
 };

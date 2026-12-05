@@ -26,7 +26,20 @@ const DEMO_SCOPE: Partial<Record<Role, string>> = {
   ASHA: "538401",
   SUPERVISOR: "GDC-SEC-01",
   CDPO: "GDC-BLK-01",
+  PHC_MO: "PHC-GDC-01",
+  DPO: "GDC",
 };
+
+export function homePathForRole(role?: Role | null): string {
+  switch (role) {
+    case "ASHA":
+      return "/asha/home";
+    case "PHC_MO":
+      return "/doctor/inbox";
+    default:
+      return "/home";
+  }
+}
 
 const KEY = "ps:session";
 

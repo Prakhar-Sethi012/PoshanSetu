@@ -3,13 +3,18 @@ import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { ApiError, apiClient } from "../../api/client";
 import type { Principal, Role } from "../../api/types";
-import { useAuth } from "../../core/auth/AuthContext";
+import { homePathForRole, useAuth } from "../../core/auth/AuthContext";
 import { errorKey } from "../../core/errors";
 import { Icon } from "../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { isMpin, normalizeLoginId } from "./loginRules";
 
-const PERSONA_ROLE: Record<string, Role> = { worker: "AWW", supervisor: "SUPERVISOR" };
+const PERSONA_ROLE: Record<string, Role> = {
+  worker: "AWW",
+  asha: "ASHA",
+  doctor: "PHC_MO",
+  supervisor: "SUPERVISOR",
+};
 
 export default function LoginPage() {
   const { t } = useTranslation(["common", "errors"]);
@@ -26,14 +31,14 @@ export default function LoginPage() {
   if (!role) return <Navigate to="/" replace />;
 
   const isMock = apiClient.getMode() === "mock";
-  const showDemoLogin = !isMock && import.meta.env.VITE_ENV === "demo";
+  const showDemoLogin = isMock || import.meta.env.VITE_ENV === "demo";
 
   const run = async (signIn: () => Promise<Principal>) => {
     setBusy(true);
     setError(null);
     try {
-      await signIn();
-      navigate("/home", { replace: true });
+      const signedPrincipal = await signIn();
+      navigate(homePathForRole(signedPrincipal.role), { replace: true });
     } catch (err) {
       const wrong = err instanceof ApiError && [401, 404, 422].includes(err.status);
       setError({ field: "form", key: wrong ? "bad_login" : errorKey(err) });

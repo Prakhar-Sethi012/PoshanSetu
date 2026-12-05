@@ -77,7 +77,7 @@ export function RecordBadges({ item }: { item: HandoverEvent }) {
 const NO_QR_REASONS: NoQrReason[] = ["CARD_FORGOTTEN", "CARD_LOST", "NOT_ISSUED_YET"];
 
 /** A code of the wrong kind (a packet scanned as a child card, for example) is stopped before the server. */
-function wrongKind(code: string, kind: "C"): boolean {
+export function wrongKind(code: string, kind: "C"): boolean {
   return /^PS:[A-Z]:/.test(code) && !code.startsWith(`PS:${kind}:`);
 }
 
@@ -113,7 +113,7 @@ function Steps({ step }: { step: 1 | 2 | 3 }) {
   );
 }
 
-function ChildQrReissueBox({ pseudonymId, awcId }: { pseudonymId: string; awcId: string }) {
+export function ChildQrReissueBox({ pseudonymId, awcId }: { pseudonymId: string; awcId: string }) {
   const { t } = useTranslation("common");
   const toast = useToast();
   const issue = useSubmit();
