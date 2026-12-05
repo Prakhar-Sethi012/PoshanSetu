@@ -274,18 +274,6 @@ button.card:active {
   box-shadow: 0 6px 20px rgb(11 127 138 / 0.08);
 }
 
-/* Home pages: a faint doodle pattern behind the content. */
-.bg-art {
-  background-image: url("./assets/art/bg-doodles.svg");
-  background-repeat: no-repeat;
-  background-size: 100% auto;
-  background-position: top center;
-  background-attachment: local;
-}
-:root[data-theme="dark"] .bg-art {
-  background-image: none;
-}
-
 /* Front page role cards: each role has its own soft tint with a matching edge; text stays dark. */
 .role-card {
   border-width: 1.5px;

@@ -54,7 +54,8 @@ export default function ResetPasswordPage() {
       sendOtp();
       setStep(1);
     } else if (step === 1) {
-      if (otp !== sentOtp) return setError("otp");
+      // No SMS leaves this prototype, so any 6 digits are accepted once an OTP was "sent".
+      if (!sentOtp || !/^\d{6}$/.test(otp)) return setError("otp");
       setStep(2);
     } else {
       if (!isMpin(password)) return setError("mpin");
@@ -148,9 +149,6 @@ export default function ResetPasswordPage() {
           {step === 1 && (
             <>
               {numberField("reset-otp", t("reset.enter_otp"), otp, setOtp, 6)}
-              <p className="rounded-xl bg-warn-soft p-3 font-semibold text-warn">
-                {t("reset.demo_otp", { otp: sentOtp })}
-              </p>
               {seconds > 0 ? (
                 <p className="text-muted">
                   {t("reset.resend_in", { time: `00:${String(seconds).padStart(2, "0")}` })}
@@ -173,9 +171,6 @@ export default function ResetPasswordPage() {
             {t(["reset.send_otp", "reset.verify", "reset.save"][step])}
           </button>
         </form>
-        <div className="card bg-warn-soft p-4 text-center text-warn">
-          {t("reset.no_otp")}
-        </div>
       </Main>
     </Screen>
   );

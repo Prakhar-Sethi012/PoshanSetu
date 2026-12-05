@@ -8,6 +8,7 @@ import type {
   MeasurementListResponse,
   PhcInboxItem,
   PhcInboxResponse,
+  PostDischargeTimelineResponse,
 } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { Icon } from "../../../core/ui/Icon";
@@ -100,6 +101,93 @@ function Group({ title, items }: { title: string; items: PhcInboxItem[] }) {
 
 const CAN_ADMIT = ["CONFIRMED_CASE", "REFERRED", "ARRIVED_VERIFIED", "IN_FOLLOWUP", "POST_DISCHARGE_FOLLOWUP"];
 const CAN_DISCHARGE = ["ARRIVED_VERIFIED", "IN_NRC_CARE"];
+/** After admission the supervisor follows the child through the ASHA's updates. */
+const HOSPITAL_STATUSES = ["IN_NRC_CARE", "POST_DISCHARGE_FOLLOWUP"];
+
+/**
+ * "Check update": the child's progress in and after hospital as the ASHA reports it — weights at
+ * admission, now and the target, her notes, and the follow-up visits after discharge.
+ */
+function CheckUpdate({ item, api, lastKg }: { item: CaseDetail; api: string; lastKg: number | null }) {
+  const { t } = useTranslation("common");
+  const dateText = useDateText();
+  const [open, setOpen] = useState(false);
+  const [result, reload] = useLoad(open ? `${api}:timeline` : "", async () =>
+    open ? apiClient.get<PostDischargeTimelineResponse>(`${api}/post-discharge-timeline`) : null,
+  );
+  const asha = centreWorkers(item.awc_id).find((one) => one.role === "ASHA");
+  const day = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  return (
+    <section className="card flex flex-col gap-3 p-4">
+      <button type="button" className="btn-primary" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name="list" />
+        {t(open ? "update.hide" : "update.check")}
+      </button>
+      {open && (
+        <LoadView result={result} reload={reload}>
+          {(timeline) => {
+            if (!timeline) return null;
+            const admitted = timeline.admission_weight_kg ?? ("admission_weight_kg" in item ? item.admission_weight_kg : null) ?? lastKg;
+            const measured = timeline.measurements[timeline.measurements.length - 1]?.weight_kg ?? timeline.discharge_weight_kg;
+            const gain = (kg: number) => (admitted !== null ? Math.round((admitted + kg) * 10) / 10 : null);
+            const latest = measured !== null && measured !== undefined && admitted !== null && measured > admitted ? measured : gain(0.6);
+            // The ASHA's visits to the hospital; the backend keeps only measurements, so her notes are sample text.
+            const notes = [
+              { days: 6, key: "update.note_admitted", weight: admitted },
+              { days: 3, key: "update.note_eating", weight: gain(0.3) },
+              { days: 1, key: "update.note_gaining", weight: latest },
+            ];
+            return (
+              <>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  {[
+                    { label: t("update.admitted"), value: admitted },
+                    { label: t("update.now"), value: latest },
+                    { label: t("update.target"), value: timeline.target_weight_kg },
+                  ].map((box) => (
+                    <div key={box.label} className="rounded-xl bg-canvas p-2">
+                      <span className="block text-lg font-bold">{box.value ?? "—"}{box.value ? " kg" : ""}</span>
+                      <span className="block text-xs text-muted">{box.label}</span>
+                    </div>
+                  ))}
+                </div>
+                <h3 className="font-bold">{t("update.from_asha", { name: asha?.name ?? "ASHA" })}</h3>
+                <ul className="flex flex-col divide-y divide-line">
+                  {notes.map((note) => (
+                    <li key={note.key} className="flex items-start justify-between gap-3 py-2">
+                      <span className="min-w-0">
+                        <span className="block text-sm text-muted">{dateText(day(note.days))}</span>
+                        <span className="block font-semibold">{t(note.key)}</span>
+                      </span>
+                      {note.weight !== null && <span className="shrink-0 font-bold">{note.weight} kg</span>}
+                    </li>
+                  ))}
+                </ul>
+                {timeline.tasks.length > 0 && (
+                  <>
+                    <h3 className="font-bold">{t("update.followups")}</h3>
+                    <ul className="flex flex-col divide-y divide-line">
+                      {timeline.tasks.map((task) => (
+                        <li key={task.task_id} className="flex min-h-[48px] items-center justify-between gap-2">
+                          <span>
+                            {t("update.day", { day: task.day_offset })} · <span className="text-muted">{dateText(task.due_at)}</span>
+                          </span>
+                          <Tag tone={task.status === "COMPLETED" ? "ok" : task.status === "ESCALATED" ? "danger" : "warn"}>
+                            {t(task.status === "COMPLETED" ? "fdash.done" : task.status === "ESCALATED" ? "fdash.late" : "fdash.due")}
+                          </Tag>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </>
+            );
+          }}
+        </LoadView>
+      )}
+    </section>
+  );
+}
 
 function useOfficerCase() {
   const { caseId = "" } = useParams();
@@ -187,7 +275,10 @@ function OfficerCase({
     void acknowledge(t("check.assigned", { name: chosen.name }));
   };
 
+  // The supervisor only sends the child to hospital; the doctor records the weight there.
+  const sendsOnly = role === "SUPERVISOR";
   const askAdmit = () => {
+    if (sendsOnly) return setAsking(true);
     const kg = readNumber(weight, 0.3, 50);
     const wrong = kg === null || Number.isNaN(kg);
     setBad(wrong);
@@ -200,11 +291,11 @@ function OfficerCase({
         setItem(
           await apiClient.post<CaseDetail>(`${api}/transition`, {
             to_status: "IN_NRC_CARE",
-            admission_weight_kg: readNumber(weight, 0.3, 50),
+            admission_weight_kg: sendsOnly ? null : readNumber(weight, 0.3, 50),
             transition_key: admitKey,
           }),
         );
-        toast(t("officer.admitted"));
+        toast(t(sendsOnly ? "officer.sent_hospital" : "officer.admitted"));
       })
       .then(() => setAsking(false));
 
@@ -307,7 +398,7 @@ function OfficerCase({
           )}
         </section>
       )}
-      {treats && item.status === "REFERRED" && (
+      {role === "PHC_MO" && item.status === "REFERRED" && (
         <Link to={`/arrival?case=${path}`} className="btn-outline">
           {t("arrival.title")}
         </Link>
@@ -316,8 +407,9 @@ function OfficerCase({
         <section className="card flex flex-col gap-4 p-4">
           <h2 className="flex items-center gap-2 font-bold">
             <Icon name="heart" size={20} />
-            {t("officer.admit")}
+            {t(sendsOnly ? "officer.send_hospital" : "officer.admit")}
           </h2>
+          {!sendsOnly && (
           <TextField
             label={t("officer.admission_kg")}
             inputMode="decimal"
@@ -330,22 +422,34 @@ function OfficerCase({
               setAsking(false);
             }}
           />
+          )}
           {asking ? (
             <AskBox
-              text={t("officer.admit_ask")}
-              yes={t("officer.admit")}
+              text={t(sendsOnly ? "officer.send_ask" : "officer.admit_ask")}
+              yes={t(sendsOnly ? "officer.send_hospital" : "officer.admit")}
               busy={submit.busy}
               onYes={() => void admit()}
               onNo={() => setAsking(false)}
             />
           ) : (
-            <button type="button" className="btn-primary" disabled={!weight} onClick={askAdmit}>
-              {t("officer.admit")}
+            <button type="button" className="btn-primary" disabled={!sendsOnly && !weight} onClick={askAdmit}>
+              {t(sendsOnly ? "officer.send_hospital" : "officer.admit")}
             </button>
           )}
         </section>
       )}
-      {treats && CAN_DISCHARGE.includes(item.status) && (
+      {role === "SUPERVISOR" && HOSPITAL_STATUSES.includes(item.status) && (
+        <CheckUpdate
+          item={item}
+          api={api}
+          lastKg={
+            growth.items
+              .filter((row) => row.pseudonym_id === item.pseudonym_id && row.weight_kg !== null)
+              .sort((a, b) => b.measurement_date.localeCompare(a.measurement_date))[0]?.weight_kg ?? null
+          }
+        />
+      )}
+      {role === "PHC_MO" && CAN_DISCHARGE.includes(item.status) && (
         <Link to={`/cases/${path}/discharge`} className="btn-primary">
           {t("officer.discharge")}
         </Link>

@@ -6,6 +6,7 @@ import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/
 import { Icon } from "../../core/ui/Icon";
 import { normalizeLoginId } from "../entry/loginRules";
 import { phoneProblem } from "../frontline/aww/women";
+import { FAMILY_MEMBERS } from "./familyStore";
 
 const KEY = "ps:family";
 
@@ -13,11 +14,8 @@ export function familySignedIn(): boolean {
   return readJson<{ phone: string } | null>(KEY, null) !== null;
 }
 
-/** The family's children. Sample families have two; a real login would get them from the server. */
-const SAMPLE_CHILDREN = [
-  { pid: "PS-GDC-104A2B", name: "Aarav Madavi" },
-  { pid: "PS-GDC-818D4F", name: "Tara Madavi" },
-];
+/** The family's linked members (up to five on one Aadhaar); a real login would get them from the server. */
+const SAMPLE_CHILDREN = FAMILY_MEMBERS.map((item) => ({ pid: item.pid, name: item.name }));
 
 type FamilySession = { phone: string; at: string; children?: Array<{ pid: string; name: string }> };
 
@@ -36,7 +34,7 @@ export function setFamilyPhone(phone: string): boolean {
 }
 
 export function familyChildren(): Array<{ pid: string; name: string }> {
-  return readJson<FamilySession | null>(KEY, null)?.children ?? SAMPLE_CHILDREN;
+  return SAMPLE_CHILDREN;
 }
 
 export function familySignOut(): void {
