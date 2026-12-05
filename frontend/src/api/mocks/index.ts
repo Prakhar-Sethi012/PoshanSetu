@@ -2415,6 +2415,18 @@ export function getMockFixture<T>(
               };
             }
           }
+          if (et === "CONSENT_OFFLINE_WITNESS") {
+            // The "No phone" consent is a real consent too: it becomes the active one and joins the history.
+            const pid = String(payload.pseudonym_id ?? "PS-GDC-104A2B");
+            savePendingConsent(pid, {
+              phc_referral_sharing: Boolean(payload.phc_referral_sharing),
+              abdm_record_sync: Boolean(payload.abdm_record_sync),
+              sms_notifications: Boolean(payload.sms_notifications),
+              locale: String(payload.locale ?? "mr"),
+              notice_version: String(payload.notice_version ?? "DPDP-2025-v1"),
+            });
+            grantMockConsent(pid, "OFFLINE_WITNESS");
+          }
           return {
             client_event_id: cid,
             status: "APPLIED",

@@ -152,20 +152,44 @@ export default function AshaVisitPage() {
           }
         />
 
-        {savedNotice && (
-          <Notice
-            tone={savedNotice === "referred" ? "danger" : "ok"}
-            icon={savedNotice === "referred" ? "warning" : "check"}
-          >
-            <p className="font-bold">
-              {t(savedNotice === "referred" ? "asha.urgent_referral_sent" : "case.visit_saved")}
-            </p>
-            {evaluation && evaluation.tier1_flags.length > 0 && (
-              <p className="mt-1 text-sm">{evaluation.tier1_flags.join(", ")}</p>
+        {savedNotice ? (
+          /* After saving, the form gives way to a clear confirmation. */
+          <>
+            <section className="card flex flex-col items-center gap-3 p-6 text-center" role="status">
+              <span
+                className={`flex h-16 w-16 items-center justify-center rounded-full ${
+                  savedNotice === "referred" ? "bg-red-100 text-danger" : "bg-ok-soft text-ok"
+                }`}
+              >
+                <Icon name={savedNotice === "referred" ? "warning" : "check"} size={36} />
+              </span>
+              <p className="text-lg font-bold">
+                {t(savedNotice === "referred" ? "asha.urgent_referral_sent" : "case.visit_saved")}
+              </p>
+              <p className="text-sm text-muted">{visit.beneficiary_name}</p>
+              {evaluation && evaluation.tier1_flags.filter((flag) => flag !== "NORMAL").length > 0 && (
+                <p className="flex flex-wrap justify-center gap-1">
+                  {evaluation.tier1_flags
+                    .filter((flag) => flag !== "NORMAL")
+                    .map((flag) => (
+                      <Tag key={flag} tone="danger">
+                        {t(`flag.${flag}`, { defaultValue: flag })}
+                      </Tag>
+                    ))}
+                </p>
+              )}
+            </section>
+            {savedNotice === "referred" && (
+              <Link to="/asha/referrals" className="btn-primary">
+                {t("asha.referrals_title")}
+              </Link>
             )}
-          </Notice>
-        )}
-
+            <Link to="/asha/home" className={savedNotice === "referred" ? "btn-outline" : "btn-primary"}>
+              {t("asha.back_to_visits")}
+            </Link>
+          </>
+        ) : (
+          <>
         <section className="card flex flex-col gap-4 p-4">
           <h2 className="font-bold">{t("asha.visit_measurements")}</h2>
           <TextField
@@ -247,8 +271,10 @@ export default function AshaVisitPage() {
           onClick={() => persist(true)}
         >
           <Icon name="warning" size={20} />
-          {t("asha.urgent_phc_referral")}
+          {t("asha.save_and_refer")}
         </button>
+          </>
+        )}
       </Main>
     </Screen>
   );

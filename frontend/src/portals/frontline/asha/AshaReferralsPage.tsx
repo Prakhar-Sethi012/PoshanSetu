@@ -175,29 +175,44 @@ export default function AshaReferralsPage() {
                     )}
                   </div>
 
-                  {escort?.status !== "ACCOMPANIED" && (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <button
-                        type="button"
-                        className="btn-primary text-sm"
-                        disabled={submit.busy}
-                        onClick={() => markAccompanied(item.case_id)}
-                      >
-                        <Icon name="check" size={18} />
-                        {t("asha.accompanied_btn")}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-outline text-sm"
-                        disabled={submit.busy}
-                        onClick={() =>
-                          setDelayCaseId((cur) => (cur === item.case_id ? null : item.case_id))
-                        }
-                      >
-                        {t("asha.escort_delayed_btn")}
-                      </button>
-                    </div>
-                  )}
+                  {/* The chosen answer stays filled in (green or red), so the ASHA sees what she picked. */}
+                  <div className="grid grid-cols-2 gap-2">
+                    {(() => {
+                      const accompanied = escort?.status === "ACCOMPANIED";
+                      const delayed = escort?.status === "DELAYED" || delayCaseId === item.case_id;
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            aria-pressed={accompanied}
+                            className={`flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border-2 px-2 text-sm font-bold leading-tight transition-colors ${
+                              accompanied ? "border-green-700 bg-green-700 text-white" : "border-brand-dark bg-card text-ink"
+                            }`}
+                            disabled={submit.busy || accompanied}
+                            onClick={() => {
+                              setDelayCaseId(null);
+                              markAccompanied(item.case_id);
+                            }}
+                          >
+                            {accompanied && <Icon name="check" size={18} />}
+                            {t("asha.accompanied_btn")}
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={delayed}
+                            className={`flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border-2 px-2 text-sm font-bold leading-tight transition-colors ${
+                              delayed && !accompanied ? "border-red-700 bg-red-700 text-white" : "border-brand-dark bg-card text-ink"
+                            }`}
+                            disabled={submit.busy}
+                            onClick={() => setDelayCaseId((cur) => (cur === item.case_id ? null : item.case_id))}
+                          >
+                            {delayed && !accompanied && <Icon name="check" size={18} />}
+                            {t("asha.escort_delayed_btn")}
+                          </button>
+                        </>
+                      );
+                    })()}
+                  </div>
 
                   {delayCaseId === item.case_id && (
                     <div className="flex flex-col gap-3 rounded-xl border border-line bg-canvas p-3">

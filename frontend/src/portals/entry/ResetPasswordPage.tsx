@@ -31,7 +31,7 @@ export default function ResetPasswordPage() {
   const [again, setAgain] = useState("");
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const loginPath = `/login/${persona}`;
+  const loginPath = persona === "family" ? "/family/login" : `/login/${persona}`;
 
   useEffect(() => {
     if (seconds <= 0) return;

@@ -12,6 +12,7 @@ import type {
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { newEventId } from "../../../core/outbox";
 import { readNumber, Tag, TextField } from "../../../core/ui/forms";
+import { Icon } from "../../../core/ui/Icon";
 import { Empty, FieldError, Header, LanguageSelect, Main, Screen, SectionTitle } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
@@ -250,46 +251,61 @@ export default function DoctorNrcPage() {
                     const { name, mother } = namesOf(caseItem);
                     const careNote = portal.counterReferrals[caseItem.case_id];
                     return (
-                      <article key={caseItem.case_id} className="card flex flex-col gap-2.5 p-4">
+                      <article key={caseItem.case_id} className="card flex flex-col gap-3 p-4">
                         <div className="flex items-start justify-between gap-2">
-                          <div>
+                          <div className="min-w-0">
                             <p className="text-lg font-bold">{name}</p>
                             {mother && (
                               <p className="text-sm text-muted">{t("person.mother", { name: mother })}</p>
                             )}
-                            {timeline?.discharge_weight_kg && (
-                              <p className="text-xs text-muted">
-                                {t("officer.discharge_kg")}: {timeline.discharge_weight_kg} kg
-                                {timeline.target_weight_kg
-                                  ? ` -> ${timeline.target_weight_kg} kg`
-                                  : ""}
-                              </p>
-                            )}
                           </div>
-                          <Tag tone="ok">{t("doctor.discharged_watch")}</Tag>
+                          <Tag tone="ok">{t("doctor.tab_watch")}</Tag>
                         </div>
 
-                        {timeline && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {timeline.tasks.map((task) => (
-                              <Tag
-                                key={task.task_id}
-                                tone={task.status === "COMPLETED" ? "ok" : "warn"}
-                              >
-                                {t("case.day", { day: task.day_offset })}{" "}
-                                {task.status === "COMPLETED" ? "✓" : dateText(task.due_at)}
-                              </Tag>
-                            ))}
+                        {timeline?.discharge_weight_kg && (
+                          <div className="grid grid-cols-2 gap-2 text-center">
+                            <span className="rounded-xl bg-canvas p-2">
+                              <span className="block text-sm text-muted">{t("officer.discharge_kg")}</span>
+                              <span className="block text-lg font-bold">{timeline.discharge_weight_kg} kg</span>
+                            </span>
+                            <span className="rounded-xl bg-canvas p-2">
+                              <span className="block text-sm text-muted">{t("officer.target_kg")}</span>
+                              <span className="block text-lg font-bold">
+                                {timeline.target_weight_kg ? `${timeline.target_weight_kg} kg` : "—"}
+                              </span>
+                            </span>
                           </div>
                         )}
 
+                        {timeline && (
+                          /* Day 15 / 30 / 45 / 60 as one line: done (green), late (red), next (bold), later (grey). */
+                          <ol className="grid grid-cols-4 gap-1">
+                            {timeline.tasks.map((task, index) => {
+                              const done = task.status === "COMPLETED";
+                              const late = !done && new Date(task.due_at).getTime() < Date.now();
+                              const next = !done && !late && timeline.tasks.slice(0, index).every((before) => before.status === "COMPLETED" || new Date(before.due_at).getTime() < Date.now());
+                              const colour = done ? "bg-green-700 text-white" : late ? "bg-red-700 text-white" : next ? "bg-brand-dark text-white" : "bg-line text-muted";
+                              return (
+                                <li key={task.task_id} className="flex flex-col items-center gap-1 text-center">
+                                  <span className={`flex h-9 w-9 items-center justify-center rounded-full text-sm font-bold ${colour}`}>
+                                    {done ? <Icon name="check" size={18} /> : task.day_offset}
+                                  </span>
+                                  <span className="text-[13px] font-semibold leading-tight">{t("case.day", { day: task.day_offset })}</span>
+                                  <span className={`text-[12px] leading-tight ${late ? "font-bold text-danger" : "text-muted"}`}>
+                                    {done ? t("doctor.watch_done") : late ? t("doctor.watch_late") : dateText(task.due_at)}
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ol>
+                        )}
+
                         {careNote && (
-                          <div className="rounded-xl bg-brand-soft p-3 text-xs">
+                          <div className="rounded-xl border-l-4 border-l-brand-dark bg-brand-soft p-3 text-sm">
                             <p className="font-bold text-brand-dark">{t("asha.counter_referral_note")}</p>
-                            <p className="mt-0.5 text-ink">{careNote.care_note}</p>
-                            <p className="mt-0.5 text-muted">
-                              {careNote.feeding_instructions} · {careNote.signed_by}
-                            </p>
+                            <p className="mt-1 text-ink">{careNote.care_note}</p>
+                            <p className="mt-1 text-muted">{careNote.feeding_instructions}</p>
+                            <p className="mt-1 text-right text-[13px] font-semibold text-muted">— {careNote.signed_by}</p>
                           </div>
                         )}
                       </article>

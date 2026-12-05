@@ -67,15 +67,6 @@ function Demo() {
                   }}
                 >
                   <span>{t(user.key)}</span>
-                  {user.demoId && (
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                        active ? "bg-white/20 text-white" : "bg-brand-soft text-brand-dark"
-                      }`}
-                    >
-                      {user.demoId}
-                    </span>
-                  )}
                 </button>
               );
             })}

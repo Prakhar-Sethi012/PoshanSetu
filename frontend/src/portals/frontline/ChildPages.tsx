@@ -208,8 +208,7 @@ export function ChildProfilePage() {
                       {t("measure.title")}
                     </Link>
                   )}
-                  {role === "AWW" && <Go to="/ration" icon="box" label={t("ration.title")} />}
-                  <Go to={`${base}/consent`} icon="shield" label={t("consent.title")} />
+                  {role === "AWW" && <Go to={`/ration?child=${path}`} icon="box" label={t("ration.title")} />}
                   {open[0]?.status === "REFERRED" && (
                     <Go
                       to={`/cases/${encodeURIComponent(open[0].case_id)}/referral`}

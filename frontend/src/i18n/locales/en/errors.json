@@ -61,5 +61,10 @@
   "scan_packet": "Scan the packet QR.",
   "not_packet": "This is not a packet QR.",
   "asha_only": "Only an ASHA, logged in on her own phone, can co-sign.",
-  "same_device": "ASHA must co-sign from her own phone, not the AWW's phone."
+  "same_device": "ASHA must co-sign from her own phone, not the AWW's phone.",
+  "other_child_card": "This card belongs to another child. Scan this child's card.",
+  "weight_age": "For this age, weight must be {{min}}–{{max}} kg. Weigh again.",
+  "height_age": "For this age, height must be {{min}}–{{max}} cm. Measure again.",
+  "weight_height": "Weight and height do not match. Check both and measure again.",
+  "arm_range": "Arm size must be {{min}}–{{max}} cm."
 }

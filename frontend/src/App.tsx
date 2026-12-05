@@ -7,6 +7,7 @@ import { rememberPath } from "./core/help";
 import { Main, Screen } from "./core/ui/layout";
 import {
   FamilyHelpPage,
+  FamilyProfilePage,
   FamilyRegisterPage,
   FamilyServicesPage,
   FamilyVerifyPage,
@@ -168,6 +169,7 @@ export default function App() {
         <Route path="/family/services" element={<FamilyOnly><FamilyServicesPage /></FamilyOnly>} />
         <Route path="/family/verify" element={<FamilyOnly><FamilyVerifyPage /></FamilyOnly>} />
         <Route path="/family/consent" element={<FamilyOnly><FamilyConsentPage /></FamilyOnly>} />
+        <Route path="/family/profile" element={<FamilyOnly><FamilyProfilePage /></FamilyOnly>} />
         <Route path="/family/help" element={<FamilyHelpPage />} />
         <Route path="/ack/:token" element={<AckPage />} />
         <Route path="/help" element={<HelpPage />} />
