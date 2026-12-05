@@ -58,6 +58,12 @@ import {
   WatchPage,
 } from "./portals/oversight/cdpo/CdpoMorePages";
 import { CdpoHome, StockPage } from "./portals/oversight/cdpo/CdpoPages";
+import {
+  CentreReportListPage,
+  CentreReportPage,
+  CentreVisitPage,
+  CompareCentresPage,
+} from "./portals/oversight/supervisor/CentreReportPages";
 import DoctorDischargePage from "./portals/oversight/doctor/DoctorDischargePage";
 import DoctorInboxPage from "./portals/oversight/doctor/DoctorInboxPage";
 import DoctorNrcPage from "./portals/oversight/doctor/DoctorNrcPage";
