@@ -1,0 +1,168 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate, useParams } from "react-router-dom";
+import { apiClient } from "../../../api/client";
+import { saveCounterReferralNote, usePortalState } from "../../../api/mocks/portalState";
+import type { CaseDetail } from "../../../api/types";
+import { newEventId } from "../../../core/outbox";
+import { AskBox, Notice, PersonCard, readNumber, TextField } from "../../../core/ui/forms";
+import { FieldError, Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
+import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
+import { useToast } from "../../../core/ui/Toast";
+import { dischargeProblem } from "../shared";
+
+export default function DoctorDischargePage() {
+  const { t } = useTranslation(["common", "errors"]);
+  const { caseId = "" } = useParams();
+  const portal = usePortalState();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const submit = useSubmit();
+
+  const [admission, setAdmission] = useState("");
+  const [discharge, setDischarge] = useState("");
+  const [target, setTarget] = useState("");
+  const [feeding, setFeeding] = useState("Energy-dense local meals 5x/day + RUTF continuation");
+  const [careNote, setCareNote] = useState(
+    "Weigh on Day 15/30/45/60; return immediately to PHC if fever, poor feeding or swelling.",
+  );
+  const [signedBy, setSignedBy] = useState("Dr. Anil Kumre (PHC MO)");
+  const [bad, setBad] = useState<"admission" | "discharge" | "target" | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [key] = useState(newEventId);
+
+  const [result, reload] = useLoad(`doctor-discharge:${caseId}`, async () => {
+    const item = await apiClient.get<CaseDetail>(`/api/v1/cases/${encodeURIComponent(caseId)}`);
+    const triage = portal.triages[caseId];
+    const admitKg =
+      ("admission_weight_kg" in item && item.admission_weight_kg) ||
+      triage?.current_weight_kg ||
+      6.1;
+    setAdmission(String(admitKg));
+    return item;
+  });
+
+  const read = (val: string) => readNumber(val, 0.3, 50);
+
+  const check = () => {
+    const prob = dischargeProblem(read(admission), read(discharge), read(target));
+    setBad(prob);
+    setAsking(prob === null);
+  };
+
+  const confirmDischarge = (item: CaseDetail) =>
+    void submit
+      .run(async () => {
+        const adm = read(admission) as number;
+        const dis = read(discharge) as number;
+        const tgt = read(target);
+        await apiClient.post<CaseDetail>(`/api/v1/cases/${encodeURIComponent(item.case_id)}/discharge`, {
+          admission_weight_kg: adm,
+          discharge_weight_kg: dis,
+          target_weight_kg: tgt,
+          notes: `${feeding.trim()} | ${careNote.trim()} | Signed: ${signedBy.trim()}`,
+          transition_key: key,
+        });
+        saveCounterReferralNote({
+          case_id: item.case_id,
+          pseudonym_id: item.pseudonym_id,
+          discharge_weight_kg: dis,
+          target_weight_kg: tgt,
+          feeding_instructions: feeding.trim(),
+          care_note: careNote.trim(),
+          signed_by: signedBy.trim(),
+          signed_at: new Date().toISOString(),
+        });
+        toast(t("doctor.discharged_watch_toast"));
+        navigate("/doctor/nrc?tab=watch", { replace: true });
+      })
+      .then(() => setAsking(false));
+
+  return (
+    <Screen nav>
+      <Header title={t("doctor.discharge_from_nrc")} backTo="/doctor/nrc" action={<LanguageSelect />} />
+      <Main>
+        <LoadView result={result} reload={reload}>
+          {(item) => {
+            const name =
+              "child_name" in item && item.child_name ? item.child_name : item.pseudonym_id;
+            return (
+              <>
+                <PersonCard name={name} sub={item.pseudonym_id} />
+                <Notice tone="grey" icon="calendar">
+                  {t("officer.visits")}
+                </Notice>
+                <section className="card flex flex-col gap-4 p-4">
+                  <TextField
+                    label={t("officer.admission_kg")}
+                    inputMode="decimal"
+                    value={admission}
+                    error={bad === "admission" ? t("weight_admission", { ns: "errors" }) : null}
+                    onChange={(e) => {
+                      setAdmission(e.target.value);
+                      setAsking(false);
+                    }}
+                  />
+                  <TextField
+                    label={t("officer.discharge_kg")}
+                    inputMode="decimal"
+                    value={discharge}
+                    error={bad === "discharge" ? t("weight_discharge", { ns: "errors" }) : null}
+                    onChange={(e) => {
+                      setDischarge(e.target.value);
+                      setAsking(false);
+                    }}
+                  />
+                  <TextField
+                    label={t("officer.target_kg")}
+                    inputMode="decimal"
+                    hint={t("officer.if_any")}
+                    value={target}
+                    error={bad === "target" ? t("weight_target", { ns: "errors" }) : null}
+                    onChange={(e) => {
+                      setTarget(e.target.value);
+                      setAsking(false);
+                    }}
+                  />
+                  <TextField
+                    label={t("doctor.feeding_instructions")}
+                    maxLength={400}
+                    value={feeding}
+                    onChange={(e) => setFeeding(e.target.value)}
+                  />
+                  <TextField
+                    label={t("asha.counter_referral_note")}
+                    maxLength={500}
+                    value={careNote}
+                    onChange={(e) => setCareNote(e.target.value)}
+                  />
+                  <TextField
+                    label={t("doctor.signed_by")}
+                    maxLength={100}
+                    value={signedBy}
+                    onChange={(e) => setSignedBy(e.target.value)}
+                  />
+                </section>
+
+                <FieldError id="doc-disch-err">{submit.error}</FieldError>
+                {asking ? (
+                  <AskBox
+                    text={t("officer.discharge_ask")}
+                    yes={t("doctor.discharge_from_nrc")}
+                    busy={submit.busy}
+                    onYes={() => confirmDischarge(item)}
+                    onNo={() => setAsking(false)}
+                  />
+                ) : (
+                  <button type="button" className="btn-primary" onClick={check}>
+                    {t("doctor.discharge_from_nrc")}
+                  </button>
+                )}
+              </>
+            );
+          }}
+        </LoadView>
+      </Main>
+    </Screen>
+  );
+}

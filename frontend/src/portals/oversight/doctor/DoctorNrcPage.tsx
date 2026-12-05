@@ -1,0 +1,313 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Link, useSearchParams } from "react-router-dom";
+import { apiClient } from "../../../api/client";
+import { saveDoctorTriage, usePortalState } from "../../../api/mocks/portalState";
+import type {
+  CaseDetail,
+  CaseListResponse,
+  CaseWorklistItem,
+  PostDischargeTimelineResponse,
+} from "../../../api/types";
+import { usePrincipal } from "../../../core/auth/AuthContext";
+import { newEventId } from "../../../core/outbox";
+import { readNumber, Tag, TextField } from "../../../core/ui/forms";
+import { Empty, FieldError, Header, LanguageSelect, Main, Screen, SectionTitle } from "../../../core/ui/layout";
+import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
+import { useToast } from "../../../core/ui/Toast";
+import { useDateText } from "../../frontline/ChildPages";
+import { namesOf } from "../../frontline/people";
+import { AncManagementList } from "./AncManagement";
+
+type NrcTab = "nrc" | "cmam" | "watch" | "anc";
+
+export default function DoctorNrcPage() {
+  const { t } = useTranslation("common");
+  const [params] = useSearchParams();
+  const initialTab = (params.get("tab") as NrcTab | null) ?? "nrc";
+  const [tab, setTab] = useState<NrcTab>(
+    ["nrc", "cmam", "watch", "anc"].includes(initialTab) ? initialTab : "nrc",
+  );
+
+  const principal = usePrincipal();
+  const portal = usePortalState();
+  const dateText = useDateText();
+  const toast = useToast();
+  const submit = useSubmit();
+
+  const [escalateId, setEscalateId] = useState<string | null>(null);
+  const [escalateWt, setEscalateWt] = useState("6.2");
+
+  const [result, reload] = useLoad(`doctor-nrc:${principal.user_id}`, async () => {
+    const casesRes = await apiClient.get<CaseListResponse>("/api/v1/cases?limit=200");
+    const nrcDetails = await Promise.all(
+      casesRes.items
+        .filter((c) => c.status === "IN_NRC_CARE")
+        .map((c) =>
+          apiClient.get<CaseDetail>(`/api/v1/cases/${encodeURIComponent(c.case_id)}`).catch(() => null),
+        ),
+    );
+    const timelines = await Promise.all(
+      casesRes.items
+        .filter((c) => c.status === "POST_DISCHARGE_FOLLOWUP")
+        .map(async (c) => ({
+          caseItem: c,
+          timeline: await apiClient
+            .get<PostDischargeTimelineResponse>(
+              `/api/v1/cases/${encodeURIComponent(c.case_id)}/post-discharge-timeline`,
+            )
+            .catch(() => null),
+        })),
+    );
+    return {
+      cases: casesRes.items,
+      nrcDetails: nrcDetails.filter(Boolean) as CaseDetail[],
+      timelines,
+    };
+  });
+
+  const escalateOutpatient = (caseItem: CaseWorklistItem) => {
+    const wt = readNumber(escalateWt, 0.3, 50) ?? 6.2;
+    void submit.run(async () => {
+      await apiClient.post(`/api/v1/cases/${encodeURIComponent(caseItem.case_id)}/transition`, {
+        to_status: "IN_NRC_CARE",
+        admission_weight_kg: Number.isNaN(wt) ? 6.2 : wt,
+        notes: "Non-responding Outpatient SAM escalated to NRC Admission",
+        transition_key: newEventId(),
+      });
+      saveDoctorTriage({
+        case_id: caseItem.case_id,
+        pseudonym_id: caseItem.pseudonym_id,
+        complications: [],
+        oedema_grade: "NONE",
+        appetite_test: "FAIL",
+        current_weight_kg: Number.isNaN(wt) ? 6.2 : wt,
+        disposition: "INPATIENT_NRC",
+        nrc_facility: "NRC Gadchiroli District Hospital",
+        admission_date: new Date().toISOString().slice(0, 10),
+        triaged_by: principal.user_id,
+        triaged_at: new Date().toISOString(),
+      });
+      setEscalateId(null);
+      setTab("nrc");
+      toast(t("officer.admitted"));
+      reload();
+    });
+  };
+
+  return (
+    <Screen nav>
+      <Header title={t("doctor.nrc_page_title")} backTo="/doctor/inbox" action={<LanguageSelect />} />
+      <Main>
+        <div className="grid grid-cols-4 gap-1" role="tablist">
+          {(
+            [
+              ["nrc", "doctor.tab_nrc"],
+              ["cmam", "doctor.tab_cmam"],
+              ["watch", "doctor.tab_watch"],
+              ["anc", "doctor.tab_anc"],
+            ] as Array<[NrcTab, string]>
+          ).map(([key, labelKey]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              className={`min-h-[48px] rounded-full border-2 px-1 text-xs font-semibold leading-tight ${
+                tab === key
+                  ? "border-brand-dark bg-brand-dark text-white"
+                  : "border-line bg-card text-ink"
+              }`}
+              onClick={() => setTab(key)}
+            >
+              {t(labelKey)}
+            </button>
+          ))}
+        </div>
+
+        <FieldError id="doctor-nrc-err">{submit.error}</FieldError>
+
+        <LoadView result={result} reload={reload}>
+          {({ cases, nrcDetails, timelines }) => {
+            const admitted = cases.filter((c) => c.status === "IN_NRC_CARE");
+            const cmamCases = cases.filter((c) => c.status === "IN_FOLLOWUP");
+            const detailById = new Map(nrcDetails.map((d) => [d.case_id, d]));
+
+            if (tab === "nrc") {
+              return (
+                <>
+                  <SectionTitle icon="heart">{t("doctor.card_nrc")}</SectionTitle>
+                  {admitted.length === 0 && <Empty>{t("work.none")}</Empty>}
+                  {admitted.map((item) => {
+                    const { name, mother } = namesOf(item);
+                    const triage = portal.triages[item.case_id];
+                    const detail = detailById.get(item.case_id);
+                    const admitKg =
+                      detail && "admission_weight_kg" in detail
+                        ? detail.admission_weight_kg
+                        : triage?.current_weight_kg;
+                    return (
+                      <article key={item.case_id} className="card flex flex-col gap-3 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-lg font-bold">{name}</p>
+                            {mother && (
+                              <p className="text-sm text-muted">{t("person.mother", { name: mother })}</p>
+                            )}
+                            <p className="text-xs text-muted">
+                              {item.pseudonym_id}
+                              {triage?.nrc_facility ? ` · ${triage.nrc_facility}` : ""}
+                              {admitKg ? ` · ${admitKg} kg` : ""}
+                            </p>
+                          </div>
+                          <Tag tone="warn">{t("status.IN_NRC_CARE")}</Tag>
+                        </div>
+                        <Link
+                          to={`/doctor/discharge/${encodeURIComponent(item.case_id)}`}
+                          className="btn-primary"
+                        >
+                          {t("doctor.discharge_from_nrc")}
+                        </Link>
+                      </article>
+                    );
+                  })}
+                </>
+              );
+            }
+
+            if (tab === "cmam") {
+              return (
+                <>
+                  <SectionTitle icon="list">{t("doctor.tab_cmam")}</SectionTitle>
+                  {cmamCases.length === 0 && <Empty>{t("work.none")}</Empty>}
+                  {cmamCases.map((item) => {
+                    const { name, mother } = namesOf(item);
+                    const triage = portal.triages[item.case_id];
+                    return (
+                      <article key={item.case_id} className="card flex flex-col gap-3 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-lg font-bold">{name}</p>
+                            {mother && (
+                              <p className="text-sm text-muted">{t("person.mother", { name: mother })}</p>
+                            )}
+                            <p className="text-xs text-muted">
+                              {triage?.cmam_dosage ?? "Outpatient CMAM"}
+                              {triage?.followup_date ? ` · Next visit: ${triage.followup_date}` : ""}
+                            </p>
+                          </div>
+                          <Tag tone="grey">{t("status.IN_FOLLOWUP")}</Tag>
+                        </div>
+
+                        {escalateId === item.case_id ? (
+                          <div className="flex flex-col gap-3 rounded-xl border border-line bg-canvas p-3">
+                            <TextField
+                              label={t("officer.admission_kg")}
+                              inputMode="decimal"
+                              value={escalateWt}
+                              onChange={(e) => setEscalateWt(e.target.value)}
+                            />
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                className="btn-outline"
+                                onClick={() => setEscalateId(null)}
+                              >
+                                {t("ui.cancel")}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-primary text-xs"
+                                disabled={submit.busy}
+                                onClick={() => escalateOutpatient(item)}
+                              >
+                                {t("doctor.admit_to_nrc")}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn-outline text-sm"
+                            onClick={() => setEscalateId(item.case_id)}
+                          >
+                            {t("doctor.escalate_to_nrc")}
+                          </button>
+                        )}
+                      </article>
+                    );
+                  })}
+                </>
+              );
+            }
+
+            if (tab === "watch") {
+              return (
+                <>
+                  <SectionTitle icon="calendar">{t("doctor.card_watch")}</SectionTitle>
+                  {timelines.length === 0 && <Empty>{t("work.none")}</Empty>}
+                  {timelines.map(({ caseItem, timeline }) => {
+                    const { name, mother } = namesOf(caseItem);
+                    const careNote = portal.counterReferrals[caseItem.case_id];
+                    return (
+                      <article key={caseItem.case_id} className="card flex flex-col gap-2.5 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-lg font-bold">{name}</p>
+                            {mother && (
+                              <p className="text-sm text-muted">{t("person.mother", { name: mother })}</p>
+                            )}
+                            {timeline?.discharge_weight_kg && (
+                              <p className="text-xs text-muted">
+                                {t("officer.discharge_kg")}: {timeline.discharge_weight_kg} kg
+                                {timeline.target_weight_kg
+                                  ? ` -> ${timeline.target_weight_kg} kg`
+                                  : ""}
+                              </p>
+                            )}
+                          </div>
+                          <Tag tone="ok">{t("doctor.discharged_watch")}</Tag>
+                        </div>
+
+                        {timeline && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {timeline.tasks.map((task) => (
+                              <Tag
+                                key={task.task_id}
+                                tone={task.status === "COMPLETED" ? "ok" : "warn"}
+                              >
+                                {t("case.day", { day: task.day_offset })}{" "}
+                                {task.status === "COMPLETED" ? "✓" : dateText(task.due_at)}
+                              </Tag>
+                            ))}
+                          </div>
+                        )}
+
+                        {careNote && (
+                          <div className="rounded-xl bg-brand-soft p-3 text-xs">
+                            <p className="font-bold text-brand-dark">{t("asha.counter_referral_note")}</p>
+                            <p className="mt-0.5 text-ink">{careNote.care_note}</p>
+                            <p className="mt-0.5 text-muted">
+                              {careNote.feeding_instructions} · {careNote.signed_by}
+                            </p>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </>
+              );
+            }
+
+            return (
+              <>
+                <SectionTitle icon="warning">{t("doctor.card_anc")}</SectionTitle>
+                <AncManagementList />
+              </>
+            );
+          }}
+        </LoadView>
+      </Main>
+    </Screen>
+  );
+}

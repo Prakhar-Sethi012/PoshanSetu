@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import type { Role } from "./api/types";
-import { useAuth } from "./core/auth/AuthContext";
+import { homePathForRole, useAuth } from "./core/auth/AuthContext";
 import { rememberPath } from "./core/help";
 import { Main, Screen } from "./core/ui/layout";
 import {
@@ -18,6 +18,11 @@ import DemoPage from "./portals/entry/DemoPage";
 import LandingPage from "./portals/entry/LandingPage";
 import LoginPage from "./portals/entry/LoginPage";
 import ResetPasswordPage from "./portals/entry/ResetPasswordPage";
+import AshaCosignPage from "./portals/frontline/asha/AshaCosignPage";
+import AshaHomePage from "./portals/frontline/asha/AshaHomePage";
+import AshaReferralsPage from "./portals/frontline/asha/AshaReferralsPage";
+import AshaVhsndPage from "./portals/frontline/asha/AshaVhsndPage";
+import AshaVisitPage from "./portals/frontline/asha/AshaVisitPage";
 import AddBeneficiaryPage from "./portals/frontline/aww/AddBeneficiaryPage";
 import BeneficiariesPage from "./portals/frontline/aww/BeneficiariesPage";
 import BeneficiaryListPage from "./portals/frontline/aww/BeneficiaryListPage";
@@ -41,7 +46,7 @@ import { GrowthChildPage, GrowthPage } from "./portals/frontline/GrowthPages";
 import { NewbornPage, PregnantPage } from "./portals/frontline/MaternalPages";
 import { MeasurePage } from "./portals/frontline/MeasurePages";
 import { HelpPage, OutboxPage } from "./portals/frontline/MorePages";
-import { CosignPage, GiveRationPage, RationConfirmPage } from "./portals/frontline/RationPages";
+import { GiveRationPage, RationConfirmPage } from "./portals/frontline/RationPages";
 import { HomeVisitPage, HomeVisitsPage } from "./portals/frontline/VisitPages";
 import WorklistPage from "./portals/frontline/WorklistPage";
 import {
@@ -53,6 +58,11 @@ import {
   WatchPage,
 } from "./portals/oversight/cdpo/CdpoMorePages";
 import { CdpoHome, StockPage } from "./portals/oversight/cdpo/CdpoPages";
+import DoctorDischargePage from "./portals/oversight/doctor/DoctorDischargePage";
+import DoctorInboxPage from "./portals/oversight/doctor/DoctorInboxPage";
+import DoctorNrcPage from "./portals/oversight/doctor/DoctorNrcPage";
+import DoctorScanPage from "./portals/oversight/doctor/DoctorScanPage";
+import DoctorTriagePage from "./portals/oversight/doctor/DoctorTriagePage";
 import { DpoHome, RecordsPage } from "./portals/oversight/dpo/DpoPages";
 import { ArrivalPage, DischargePage, InboxPage, OfficerCasePage } from "./portals/oversight/phc/PhcPages";
 import {
@@ -76,33 +86,37 @@ function Loading() {
   );
 }
 
-/** Signed-out pages; someone already signed in goes straight to their home. */
+/** Signed-out pages; someone already signed in goes straight to their portal home. */
 function SignedOutOnly() {
   const { principal, ready } = useAuth();
   if (!ready) return <Loading />;
-  return principal ? <Navigate to="/home" replace /> : <Outlet />;
+  return principal ? <Navigate to={homePathForRole(principal.role)} replace /> : <Outlet />;
 }
 
 const FRONTLINE: Role[] = ["AWW", "ASHA"];
 const EVERYONE: Role[] = ["AWW", "ASHA", "SUPERVISOR", "PHC_MO", "CDPO", "DPO"];
 
-/** Someone on a page their role may not use goes to their own home. */
+/** Someone on a page their role may not use goes to their own portal home. */
 function RoleOnly({ roles }: { roles: Role[] }) {
   const { principal, ready } = useAuth();
   if (!ready) return <Loading />;
   if (!principal) return <Navigate to="/" replace />;
-  return roles.includes(principal.role) ? <Outlet /> : <Navigate to="/home" replace />;
+  return roles.includes(principal.role) ? (
+    <Outlet />
+  ) : (
+    <Navigate to={homePathForRole(principal.role)} replace />
+  );
 }
 
 function HomePage() {
   const { principal } = useAuth();
   switch (principal?.role) {
     case "ASHA":
-      return <WorklistPage asha />;
+      return <Navigate to="/asha/home" replace />;
+    case "PHC_MO":
+      return <Navigate to="/doctor/inbox" replace />;
     case "SUPERVISOR":
       return <SupervisorHome />;
-    case "PHC_MO":
-      return <InboxPage />;
     case "CDPO":
       return <CdpoHome />;
     case "DPO":
@@ -110,6 +124,16 @@ function HomePage() {
     default:
       return <DashboardPage />;
   }
+}
+
+function InboxRoute() {
+  const { principal } = useAuth();
+  return principal?.role === "PHC_MO" ? <Navigate to="/doctor/inbox" replace /> : <InboxPage />;
+}
+
+function ArrivalRoute() {
+  const { principal } = useAuth();
+  return principal?.role === "PHC_MO" ? <Navigate to="/doctor/scan" replace /> : <ArrivalPage />;
 }
 
 function CaseRoute() {
@@ -159,10 +183,10 @@ export default function App() {
           <Route path="/cases/:caseId" element={<CaseRoute />} />
         </Route>
         <Route element={<RoleOnly roles={["SUPERVISOR", "PHC_MO", "CDPO"]} />}>
-          <Route path="/inbox" element={<InboxPage />} />
+          <Route path="/inbox" element={<InboxRoute />} />
         </Route>
         <Route element={<RoleOnly roles={["SUPERVISOR", "PHC_MO"]} />}>
-          <Route path="/arrival" element={<ArrivalPage />} />
+          <Route path="/arrival" element={<ArrivalRoute />} />
           <Route path="/cases/:caseId/discharge" element={<DischargePage />} />
         </Route>
         <Route element={<RoleOnly roles={["SUPERVISOR", "CDPO"]} />}>
@@ -189,7 +213,6 @@ export default function App() {
         </Route>
         <Route element={<RoleOnly roles={FRONTLINE} />}>
           <Route path="/child/:pid" element={<ChildProfilePage />} />
-          <Route path="/child/:pid/measure" element={<MeasurePage />} />
           <Route path="/child/:pid/card" element={<ChildCardPage />} />
           <Route path="/child/:pid/consent" element={<ConsentPage />} />
           <Route path="/child/:pid/verify" element={<VerifyPage />} />
@@ -200,17 +223,30 @@ export default function App() {
           <Route path="/pregnant" element={<PregnantPage />} />
           <Route path="/newborn" element={<NewbornPage />} />
           <Route path="/outbox" element={<OutboxPage />} />
-          <Route path="/child-ids" element={<ChildIdsPage />} />
           <Route path="/visits" element={<HomeVisitsPage />} />
           <Route path="/home-visit/:caseId" element={<HomeVisitPage />} />
-          <Route path="/growth" element={<GrowthPage />} />
-          <Route path="/growth/:pid" element={<GrowthChildPage />} />
         </Route>
         <Route element={<RoleOnly roles={["ASHA"]} />}>
-          <Route path="/ration-check" element={<CosignPage />} />
+          <Route path="/asha/home" element={<AshaHomePage />} />
+          <Route path="/asha/visit/:visitId" element={<AshaVisitPage />} />
+          <Route path="/asha/referrals" element={<AshaReferralsPage />} />
+          <Route path="/asha/ration-cosign" element={<AshaCosignPage />} />
+          <Route path="/asha/vhsnd" element={<AshaVhsndPage />} />
+          <Route path="/ration-check" element={<Navigate to="/asha/ration-cosign" replace />} />
+        </Route>
+        <Route element={<RoleOnly roles={["PHC_MO"]} />}>
+          <Route path="/doctor/inbox" element={<DoctorInboxPage />} />
+          <Route path="/doctor/scan" element={<DoctorScanPage />} />
+          <Route path="/doctor/triage/:caseId" element={<DoctorTriagePage />} />
+          <Route path="/doctor/nrc" element={<DoctorNrcPage />} />
+          <Route path="/doctor/discharge/:caseId" element={<DoctorDischargePage />} />
         </Route>
         <Route element={<RoleOnly roles={["AWW"]} />}>
           <Route path="/worklist" element={<WorklistPage />} />
+          <Route path="/growth" element={<GrowthPage />} />
+          <Route path="/growth/:pid" element={<GrowthChildPage />} />
+          <Route path="/child/:pid/measure" element={<MeasurePage />} />
+          <Route path="/child-ids" element={<ChildIdsPage />} />
           <Route path="/beneficiaries" element={<BeneficiariesPage />} />
           <Route path="/beneficiaries/list/:category" element={<BeneficiaryListPage />} />
           <Route path="/beneficiaries/woman/:id" element={<WomanPage />} />

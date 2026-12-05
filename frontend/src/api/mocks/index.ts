@@ -1,3 +1,4 @@
+import { resetPortalState } from "./portalState";
 import type {
   AcknowledgementAssuranceLevel,
   AcknowledgementMethod,
@@ -284,6 +285,29 @@ export const MOCK_CASES: CaseNamedListItem[] = [
     child_name: "Tara Madavi",
     mother_name: "Pooja Madavi",
   },
+  {
+    view: "named",
+    case_id: "CASE-GDC-009",
+    pseudonym_id: "PS-GDC-904R1V",
+    awc_id: "AWC-GDC-001",
+    village_lgd_code: "538401",
+    sector_id: "GDC-SEC-01",
+    block_id: "GDC-BLK-01",
+    phc_id: "PHC-GDC-01",
+    status: "REFERRED",
+    tier1_primary_flag: "SAM_COMPLICATED",
+    care_level: "EXPRESS_LANE_NRC",
+    is_express_lane: false,
+    is_overflow_queue: false,
+    owner_user_id: "demo-mo-01",
+    owner_role: "PHC_MO",
+    sla_due_at: "2026-11-28T13:00:00Z",
+    escalation_level: 0,
+    acknowledged_at: null,
+    created_at: "2026-11-28T09:05:00Z",
+    child_name: "Vivaan Deshmukh",
+    mother_name: "Priya Deshmukh",
+  },
 ];
 
 export const MOCK_CASE_LIST: CaseListResponse = {
@@ -315,7 +339,7 @@ export const MOCK_PHC_INBOX: PhcInboxResponse = {
     },
   ],
   same_day_overflow: [],
-  routine_referrals: [
+    routine_referrals: [
     {
       case_id: "CASE-GDC-004",
       pseudonym_id: "PS-GDC-412F9A",
@@ -327,6 +351,23 @@ export const MOCK_PHC_INBOX: PhcInboxResponse = {
       is_express_lane: true,
       is_overflow_queue: false,
       sla_due_at: "2026-11-28T11:30:00Z",
+      escalation_level: 0,
+      acknowledged_at: null,
+      consent_active: false,
+      child_name: null,
+      mother_name: null,
+    },
+    {
+      case_id: "CASE-GDC-009",
+      pseudonym_id: "PS-GDC-904R1V",
+      awc_id: "AWC-GDC-001",
+      phc_id: "PHC-GDC-01",
+      status: "REDACTED",
+      tier1_primary_flag: "REDACTED",
+      care_level: "REDACTED",
+      is_express_lane: false,
+      is_overflow_queue: false,
+      sla_due_at: "2026-11-28T13:00:00Z",
       escalation_level: 0,
       acknowledged_at: null,
       consent_active: false,
@@ -750,17 +791,18 @@ export const MOCK_HANDOVERS: HandoverEvent[] = [
     initiated_at: "2026-11-28T09:20:00Z",
     verified_at: null,
     verified_by_user_id: null,
-    child_qr_present: true,
-    no_qr_reason: null,
-    qr_reissue_recommended: false,
-    allowed_verification_paths: ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"],
+    child_qr_present: false,
+    no_qr_reason: "CARD_LOST",
+    qr_reissue_recommended: true,
+    allowed_verification_paths: ["MOTHER_OTP", "ONE_TAP_SMS", "ASHA_COSIGN"],
   },
 ];
 
 const mockHandoverQrState = new Map<string, boolean>([
   ["HO-GDC-001", true],
-  ["HO-GDC-002", true],
+  ["HO-GDC-002", false],
 ]);
+const mockHandoverOverrides = new Map<string, HandoverEvent>();
 
 class MockHttpError extends Error {
   public readonly status: number;
@@ -1642,6 +1684,28 @@ export const MOCK_MEASUREMENTS: MeasurementRecord[] = [
     client_event_id: null,
     consent_active: null,
   },
+  {
+    measurement_id: "MEAS-GDC-025",
+    pseudonym_id: "PS-GDC-904R1V",
+    awc_id: "AWC-GDC-001",
+    measurement_date: "2026-11-27",
+    poshan_sync_timestamp: null,
+    ingested_at: "2026-11-27T10:00:00Z",
+    weight_kg: 6.4,
+    height_cm: 72.0,
+    posture: "RECUMBENT",
+    muac_cm: 11.1,
+    oedema_grade: "NONE",
+    feeding_difficulty_flag: true,
+    whz: -3.6,
+    waz: -3.3,
+    haz: -2.0,
+    baz: -3.4,
+    quality_status: "VALID",
+    source: "POSHAN_EXPORT",
+    client_event_id: null,
+    consent_active: false,
+  },
 ];
 
 export const MOCK_MEASUREMENT_LIST: MeasurementListResponse = {
@@ -1735,39 +1799,85 @@ export const MOCK_DIGEST_FLUSH: DigestFlushResponse = {
   ],
 };
 
-/** The doctor's demo inbox hides this case, so its detail page must hide it too. */
-function isRedactedForPhc(caseId: string): boolean {
-  return MOCK_PHC_INBOX.routine_referrals.some(
-    (item) => item.case_id === caseId && item.consent_active === false,
-  );
+const MOCK_SLIP_SIG8: Record<string, string> = {
+  "CASE-GDC-001": "A1B2C3D4",
+  "CASE-GDC-004": "B2C3D4E5",
+  "CASE-GDC-009": "C9D8E7F6",
+};
+
+function mockSlipSig8(caseId: string): string {
+  if (MOCK_SLIP_SIG8[caseId]) return MOCK_SLIP_SIG8[caseId];
+  let hash = 0x5a17;
+  for (let i = 0; i < caseId.length; i += 1) {
+    hash = ((hash << 5) - hash + caseId.charCodeAt(i)) >>> 0;
+  }
+  return hash.toString(16).toUpperCase().padStart(8, "0").slice(0, 8);
+}
+
+/** Whether DPDP health-centre sharing consent is currently ACTIVE for a pseudonym ID. */
+function isPhcConsentActive(pseudonymId: string): boolean {
+  const all = mockConsents();
+  if (pseudonymId in all) {
+    return Boolean(all[pseudonymId].active?.phc_referral_sharing);
+  }
+  return pseudonymId !== "PS-GDC-412F9A" && pseudonymId !== "PS-GDC-904R1V";
+}
+
+function getLiveMockCases(): CaseNamedListItem[] {
+  return MOCK_CASES.map((item) => {
+    const patch = mockChanges.get(item.case_id);
+    if (!patch) return item;
+    return {
+      ...item,
+      status: patch.status ?? item.status,
+      tier1_primary_flag: patch.tier1_primary_flag ?? item.tier1_primary_flag,
+      care_level: patch.care_level ?? item.care_level,
+      is_express_lane: patch.is_express_lane ?? item.is_express_lane,
+      is_overflow_queue: patch.is_overflow_queue ?? item.is_overflow_queue,
+      acknowledged_at: patch.acknowledged_at !== undefined ? patch.acknowledged_at : item.acknowledged_at,
+    };
+  });
 }
 
 function mockInbox(role: Role): PhcInboxResponse {
-  const seen = (item: PhcInboxItem): PhcInboxItem => ({
-    ...item,
-    acknowledged_at: mockChanges.get(item.case_id)?.acknowledged_at ?? item.acknowledged_at,
-  });
-  if (role === "PHC_MO") {
-    return { ...MOCK_PHC_INBOX, express_lane: MOCK_PHC_INBOX.express_lane.map(seen) };
-  }
-  const project = (item: PhcInboxItem): PhcInboxItem => {
-    const known = MOCK_CASES.find((entry) => entry.case_id === item.case_id);
+  const liveCases = getLiveMockCases();
+  const byId = new Map(liveCases.map((entry) => [entry.case_id, entry]));
+
+  const projectItem = (seed: PhcInboxItem): PhcInboxItem | null => {
+    const known = byId.get(seed.case_id);
+    if (known && String(known.status).startsWith("CLOSED_")) return null;
+    const pid = known?.pseudonym_id ?? seed.pseudonym_id;
+    const consented = isPhcConsentActive(pid);
+    if (role === "PHC_MO" && !consented) {
+      return {
+        ...seed,
+        status: "REDACTED",
+        tier1_primary_flag: "REDACTED",
+        care_level: "REDACTED",
+        acknowledged_at: known?.acknowledged_at ?? seed.acknowledged_at,
+        consent_active: false,
+        child_name: null,
+        mother_name: null,
+      };
+    }
     const hidden = role === "CDPO";
     return {
-      ...item,
-      status: (known?.status ?? item.status) as PhcInboxItem["status"],
-      tier1_primary_flag: (known?.tier1_primary_flag ??
-        item.tier1_primary_flag) as PhcInboxItem["tier1_primary_flag"],
-      care_level: (known?.care_level ?? item.care_level) as PhcInboxItem["care_level"],
-      consent_active: hidden ? null : item.consent_active,
-      child_name: hidden ? null : (known?.child_name ?? null),
-      mother_name: hidden ? null : (known?.mother_name ?? null),
+      ...seed,
+      status: (known?.status ?? seed.status) as PhcInboxItem["status"],
+      tier1_primary_flag: (known?.tier1_primary_flag ?? seed.tier1_primary_flag) as PhcInboxItem["tier1_primary_flag"],
+      care_level: (known?.care_level ?? seed.care_level) as PhcInboxItem["care_level"],
+      acknowledged_at: known?.acknowledged_at ?? seed.acknowledged_at,
+      consent_active: hidden ? null : consented,
+      child_name: hidden ? null : (known?.child_name ?? seed.child_name),
+      mother_name: hidden ? null : (known?.mother_name ?? seed.mother_name),
     };
   };
+
   return {
     ...MOCK_PHC_INBOX,
-    express_lane: MOCK_PHC_INBOX.express_lane.map(seen).map(project),
-    routine_referrals: MOCK_PHC_INBOX.routine_referrals.map(project),
+    express_lane: MOCK_PHC_INBOX.express_lane.map(projectItem).filter(Boolean) as PhcInboxItem[],
+    same_day_overflow: MOCK_PHC_INBOX.same_day_overflow.map(projectItem).filter(Boolean) as PhcInboxItem[],
+    routine_referrals: MOCK_PHC_INBOX.routine_referrals.map(projectItem).filter(Boolean) as PhcInboxItem[],
   };
 }
 
@@ -1794,7 +1904,7 @@ function projectCaseDetailForRole(detail: CaseNamedResponse, role?: Role): CaseD
       owner_role: _or,
       ...rest
     } = detail;
-    if (isRedactedForPhc(detail.case_id)) {
+    if (!isPhcConsentActive(detail.pseudonym_id)) {
       return {
         ...rest,
         view: "phc_consented",
@@ -1828,6 +1938,18 @@ function projectCaseListItemForRole(item: CaseNamedListItem, role?: Role): CaseW
       owner_user_id: _oui,
       ...rest
     } = item;
+    if (!isPhcConsentActive(item.pseudonym_id)) {
+      return {
+        ...rest,
+        view: "phc_consented",
+        consent_active: false,
+        status: "REDACTED",
+        tier1_primary_flag: "REDACTED",
+        care_level: "REDACTED",
+        child_name: null,
+        mother_name: null,
+      };
+    }
     return { ...rest, view: "phc_consented", consent_active: true };
   }
   return item;
@@ -1841,6 +1963,7 @@ const MOCK_CHILD_AGE: Record<string, { sex: string; dob: string; school_going_fl
   "PS-GDC-616B2D": { sex: "F", dob: "2022-08-05", school_going_flag: true },
   "PS-GDC-717C3E": { sex: "M", dob: "2026-07-02", school_going_flag: false },
   "PS-GDC-818D4F": { sex: "F", dob: "2021-12-15", school_going_flag: true },
+  "PS-GDC-904R1V": { sex: "M", dob: "2025-07-10", school_going_flag: false },
 };
 
 /** Keeps the demo child's name and age the same on the list, the profile and the case. */
@@ -1857,9 +1980,9 @@ function mockChild(pseudonymId: string): Partial<BeneficiaryDetailNamedResponse>
 }
 
 const OFFICER_PRINCIPAL: Partial<Record<Role, Partial<Principal>>> = {
-  ASHA: { user_id: "ASHA-GDC-0217" },
+  ASHA: { user_id: "demo-asha-01" },
   SUPERVISOR: { user_id: "SUP-GDC-0031", sector_id: "GDC-SEC-01", block_id: "GDC-BLK-01" },
-  PHC_MO: { user_id: "MO-PHC-0012", phc_id: "PHC-GDC-01" },
+  PHC_MO: { user_id: "demo-mo-01", phc_id: "PHC-GDC-01" },
   CDPO: { user_id: "CDPO-GDC-0004", block_id: "GDC-BLK-01" },
   DPO: { user_id: "DPO-GDC-0001", district_id: "GDC" },
 };
@@ -2067,10 +2190,34 @@ function writeMockJson(key: string, value: unknown) {
   }
 }
 
-function mockConsents(): Record<string, MockConsentRecord> {
-  return readMockJson<Record<string, MockConsentRecord>>(CONSENT_KEY, {
+function defaultConsentsMap(): Record<string, MockConsentRecord> {
+  const revokedSample: ConsentGrantsPayload = {
+    ...MOCK_CONSENT_GRANT,
+    consent_id: "CNS-GDC-REV-412",
+    pseudonym_id: "PS-GDC-412F9A",
+    phc_referral_sharing: false,
+    sms_notifications: false,
+    status: "REVOKED",
+    revoked_at: "2026-11-28T07:00:00Z",
+  };
+  const revokedReferral: ConsentGrantsPayload = {
+    ...MOCK_CONSENT_GRANT,
+    consent_id: "CNS-GDC-REV-904",
+    pseudonym_id: "PS-GDC-904R1V",
+    phc_referral_sharing: false,
+    sms_notifications: false,
+    status: "REVOKED",
+    revoked_at: "2026-11-28T09:15:00Z",
+  };
+  return {
     [MOCK_CONSENT_GRANT.pseudonym_id]: { active: MOCK_CONSENT_GRANT, history: [MOCK_CONSENT_GRANT] },
-  });
+    "PS-GDC-412F9A": { active: null, history: [revokedSample] },
+    "PS-GDC-904R1V": { active: null, history: [revokedReferral] },
+  };
+}
+
+function mockConsents(): Record<string, MockConsentRecord> {
+  return readMockJson<Record<string, MockConsentRecord>>(CONSENT_KEY, defaultConsentsMap());
 }
 
 function savePendingConsent(pid: string, choices: ConsentChoices) {
@@ -2121,6 +2268,51 @@ function revokeMockConsent(consentId: string): ConsentGrantsPayload {
 }
 
 const mockChanges = new Map<string, Partial<CaseNamedResponse>>();
+const mockTimelines = new Map<string, PostDischargeTimelineResponse>();
+
+function buildPostDischargeTimeline(
+  caseId: string,
+  pseudonymId: string,
+  awcId: string,
+  admissionKg: number | null,
+  dischargeKg: number | null,
+  targetKg: number | null,
+): PostDischargeTimelineResponse {
+  const baseMs = Date.now();
+  const offsets = [15, 30, 45, 60];
+  return {
+    case_id: caseId,
+    pseudonym_id: pseudonymId,
+    status: "POST_DISCHARGE_FOLLOWUP",
+    admission_weight_kg: admissionKg,
+    discharge_weight_kg: dischargeKg,
+    target_weight_kg: targetKg,
+    tasks: offsets.map((day_offset) => ({
+      task_id: `pdt-${caseId}-${day_offset}`,
+      case_id: caseId,
+      pseudonym_id: pseudonymId,
+      awc_id: awcId,
+      day_offset,
+      due_at: new Date(baseMs + day_offset * 86_400_000).toISOString(),
+      status: "SCHEDULED",
+      completed_measurement_id: null,
+      escalated_at: null,
+    })),
+    measurements: dischargeKg !== null
+      ? [
+          {
+            measurement_id: `MEAS-DISCH-${caseId}`,
+            measurement_date: new Date().toISOString().slice(0, 10),
+            weight_kg: dischargeKg,
+            whz: -1.9,
+            oedema_grade: "NONE",
+            quality_status: "VALID",
+            source: "REGISTER",
+          },
+        ]
+      : [],
+  };
+}
 
 function mockCase(caseId: string): CaseNamedResponse {
   return {
@@ -2168,9 +2360,18 @@ export function getMockFixture<T>(
 
   // Auth & Sync
   if (m === "POST" && normalized === "/api/v1/auth/login") {
+    const loginId = String(mockBody(body).phone_or_login ?? "").trim().toLowerCase();
+    const resolvedRole: Role =
+      loginId === "demo-asha-01"
+        ? "ASHA"
+        : loginId === "demo-mo-01" || loginId === "demo-phc-01"
+          ? "PHC_MO"
+          : loginId === "demo-aww-01"
+            ? "AWW"
+            : effectiveRole;
     return {
       ...MOCK_TOKEN_RESPONSE,
-      principal: { ...mockPrincipal(effectiveRole), preferred_locale: effectiveLocale },
+      principal: { ...mockPrincipal(resolvedRole), preferred_locale: effectiveLocale },
     } as T;
   }
   if (m === "POST" && normalized === "/api/v1/auth/refresh") {
@@ -2377,9 +2578,16 @@ export function getMockFixture<T>(
 
   // Cases, PHC & CDPO (strict sub-routes matched before /api/v1/cases/{id})
   if (m === "GET" && normalized === "/api/v1/cases") {
+    const qp = new URLSearchParams(queryString);
+    const wantedStatus = qp.get("status");
+    const wantedPid = qp.get("pseudonym_id");
+    const filtered = getLiveMockCases().filter(
+      (item) => (!wantedStatus || item.status === wantedStatus) && (!wantedPid || item.pseudonym_id === wantedPid),
+    );
     return {
       ...MOCK_CASE_LIST,
-      items: MOCK_CASES.map((item) => projectCaseListItemForRole(item, effectiveRole)),
+      items: filtered.map((item) => projectCaseListItemForRole(item, effectiveRole)),
+      total: filtered.length,
     } as T;
   }
   if (m === "GET" && normalized === "/api/v1/phc/inbox") {
@@ -2399,20 +2607,47 @@ export function getMockFixture<T>(
       ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/post-discharge-timeline$/)
       : null;
   if (caseTimelineMatch) {
-    return { ...MOCK_POST_DISCHARGE_TIMELINE, case_id: caseTimelineMatch[1] } as T;
+    const cid = decodeURIComponent(caseTimelineMatch[1]);
+    const stored = mockTimelines.get(cid);
+    if (stored) return stored as T;
+    const known = mockCase(cid);
+    if (cid === MOCK_POST_DISCHARGE_TIMELINE.case_id) {
+      return MOCK_POST_DISCHARGE_TIMELINE as T;
+    }
+    return buildPostDischargeTimeline(
+      cid,
+      known.pseudonym_id,
+      known.awc_id,
+      known.admission_weight_kg ?? null,
+      known.discharge_weight_kg ?? null,
+      known.target_weight_kg ?? null,
+    ) as T;
   }
   const caseQrMatch =
     m === "GET" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/referral-qr$/) : null;
   if (caseQrMatch) {
-    return { ...MOCK_CASE_REFERRAL_QR, case_id: caseQrMatch[1] } as T;
+    const cid = decodeURIComponent(caseQrMatch[1]);
+    const known = mockCase(cid);
+    const sig8 = mockSlipSig8(cid);
+    return {
+      case_id: cid,
+      pseudonym_id: known.pseudonym_id,
+      status: known.status,
+      qr_sig8: sig8,
+      qr_payload: `PS:R:${cid}:${known.pseudonym_id}:${sig8}`,
+    } as T;
   }
   const caseTransitionMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/transition$/) : null;
   if (caseTransitionMatch) {
+    const cid = decodeURIComponent(caseTransitionMatch[1]);
+    const req = mockBody(body);
     return projectCaseDetailForRole(
-      changeMockCase(caseTransitionMatch[1], {
-        status: String(mockBody(body).to_status ?? "CONFIRMED_CASE"),
-        admission_weight_kg: (mockBody(body).admission_weight_kg as number | undefined) ?? null,
+      changeMockCase(cid, {
+        status: String(req.to_status ?? "CONFIRMED_CASE"),
+        ...(req.admission_weight_kg !== undefined
+          ? { admission_weight_kg: req.admission_weight_kg as number | null }
+          : {}),
       }),
       effectiveRole,
     ) as T;
@@ -2420,63 +2655,132 @@ export function getMockFixture<T>(
   const caseAckMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/acknowledge$/) : null;
   if (caseAckMatch) {
+    const cid = decodeURIComponent(caseAckMatch[1]);
     return projectCaseDetailForRole(
-      changeMockCase(caseAckMatch[1], { acknowledged_at: "2026-11-28T11:20:00Z" }),
+      changeMockCase(cid, { acknowledged_at: new Date().toISOString() }),
       effectiveRole,
     ) as T;
   }
   const caseDischargeMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/discharge$/) : null;
   if (caseDischargeMatch) {
-    return projectCaseDetailForRole(
-      changeMockCase(caseDischargeMatch[1], {
-        status: "POST_DISCHARGE_FOLLOWUP",
-        admission_weight_kg: 6.1,
-        discharge_weight_kg: 7.1,
-        target_weight_kg: 7.4,
-        ...(mockBody(body) as Partial<CaseNamedResponse>),
-      }),
-      effectiveRole,
-    ) as T;
+    const cid = decodeURIComponent(caseDischargeMatch[1]);
+    const req = mockBody(body);
+    const admissionKg = typeof req.admission_weight_kg === "number" ? req.admission_weight_kg : 6.1;
+    const dischargeKg = typeof req.discharge_weight_kg === "number" ? req.discharge_weight_kg : 7.1;
+    const targetKg = typeof req.target_weight_kg === "number" ? req.target_weight_kg : null;
+    const updated = changeMockCase(cid, {
+      status: "POST_DISCHARGE_FOLLOWUP",
+      is_express_lane: false,
+      admission_weight_kg: admissionKg,
+      discharge_weight_kg: dischargeKg,
+      target_weight_kg: targetKg ?? Number((admissionKg * 1.15).toFixed(2)),
+    });
+    mockTimelines.set(
+      cid,
+      buildPostDischargeTimeline(
+        cid,
+        updated.pseudonym_id,
+        updated.awc_id,
+        updated.admission_weight_kg,
+        updated.discharge_weight_kg,
+        updated.target_weight_kg,
+      ),
+    );
+    return projectCaseDetailForRole(updated, effectiveRole) as T;
   }
   const caseFollowupMatch =
     m === "POST"
       ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/post-discharge-followup$/)
       : null;
   if (caseFollowupMatch) {
+    const cid = decodeURIComponent(caseFollowupMatch[1]);
+    const req = mockBody(body);
+    const dayOffset = typeof req.day_offset === "number" ? req.day_offset : 15;
+    const weightKg = typeof req.weight_kg === "number" ? req.weight_kg : 7.2;
+    const oedema = String(req.oedema_grade ?? "NONE");
+    const dangers = Array.isArray(req.danger_signs) ? req.danger_signs : [];
+    const current = mockCase(cid);
+    const existingTimeline =
+      mockTimelines.get(cid) ??
+      (cid === MOCK_POST_DISCHARGE_TIMELINE.case_id
+        ? { ...MOCK_POST_DISCHARGE_TIMELINE, tasks: MOCK_POST_DISCHARGE_TIMELINE.tasks.map((t) => ({ ...t })) }
+        : buildPostDischargeTimeline(
+            cid,
+            current.pseudonym_id,
+            current.awc_id,
+            current.admission_weight_kg ?? null,
+            current.discharge_weight_kg ?? null,
+            current.target_weight_kg ?? null,
+          ));
+    const relapse =
+      oedema !== "NONE" ||
+      dangers.length > 0 ||
+      (current.discharge_weight_kg !== null && weightKg < current.discharge_weight_kg);
+    let completedTask = existingTimeline.tasks[0];
+    existingTimeline.tasks = existingTimeline.tasks.map((task) => {
+      if (task.day_offset === dayOffset || (typeof req.task_id === "string" && task.task_id === req.task_id)) {
+        completedTask = { ...task, status: "COMPLETED", completed_measurement_id: `MEAS-PD-${dayOffset}` };
+        return completedTask;
+      }
+      return task;
+    });
+    mockTimelines.set(cid, existingTimeline);
+    if (relapse) {
+      changeMockCase(cid, { tier1_primary_flag: "POST_DISCHARGE_RELAPSE", is_express_lane: true });
+    }
     return {
-      ...MOCK_POST_DISCHARGE_FOLLOWUP,
-      task: { ...MOCK_POST_DISCHARGE_FOLLOWUP.task, case_id: caseFollowupMatch[1] },
+      task: completedTask,
+      case_status: current.status,
+      tier1_primary_flag: relapse ? "POST_DISCHARGE_RELAPSE" : current.tier1_primary_flag,
+      relapse_detected: relapse,
+      routed_to_express_lane: relapse,
     } as T;
   }
   const caseCloseMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/close$/) : null;
   if (caseCloseMatch) {
+    const cid = decodeURIComponent(caseCloseMatch[1]);
     return projectCaseDetailForRole(
-      {
-        ...MOCK_CASE_DETAIL,
-        case_id: caseCloseMatch[1],
+      changeMockCase(cid, {
         status: "CLOSED_RECOVERED",
-        closure_outcome: "RECOVERED_AT_AWC",
-        closed_at: "2026-11-28T11:50:00Z",
-      },
+        closure_outcome: String(mockBody(body).closure_outcome ?? "RECOVERED_AT_AWC"),
+        closed_at: new Date().toISOString(),
+      }),
       effectiveRole,
     ) as T;
   }
   const caseVerifyArrivalMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/verify-arrival$/) : null;
   if (caseVerifyArrivalMatch) {
-    const arrived = changeMockCase(caseVerifyArrivalMatch[1], { status: "ARRIVED_VERIFIED" });
+    const cid = decodeURIComponent(caseVerifyArrivalMatch[1]);
+    const req = mockBody(body);
+    const expectedSig8 = mockSlipSig8(cid);
+    const suppliedSig8 =
+      typeof req.qr_payload === "string"
+        ? (req.qr_payload.trim().split(":")[4] ?? "").toUpperCase()
+        : String(req.sig8 ?? "").trim().toUpperCase();
+    if (!suppliedSig8 || suppliedSig8 !== expectedSig8) {
+      throw new MockHttpError(400, "Referral QR signature verification failed");
+    }
+    const arrived = changeMockCase(cid, {
+      status: "ARRIVED_VERIFIED",
+      acknowledged_at: mockCase(cid).acknowledged_at ?? new Date().toISOString(),
+    });
     return {
-      ...MOCK_CASE_VERIFY_ARRIVAL,
       case_id: arrived.case_id,
       pseudonym_id: arrived.pseudonym_id,
+      status: "ARRIVED_VERIFIED",
+      referral_qr_sig8: expectedSig8,
+      arrival_verified_at: new Date().toISOString(),
+      arrival_latency_hours: 1.67,
+      idempotent_replay: false,
     } as T;
   }
   const caseDetailMatch = m === "GET" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)$/) : null;
   if (caseDetailMatch) {
     return projectCaseDetailForRole(
-      mockCase(caseDetailMatch[1]),
+      mockCase(decodeURIComponent(caseDetailMatch[1])),
       effectiveRole,
     ) as T;
   }
@@ -2502,18 +2806,31 @@ export function getMockFixture<T>(
   }
   if (m === "GET" && normalized === "/api/v1/handovers") {
     const status = new URLSearchParams(queryString).get("status");
-    const all = [...mockGiven().map(givenToHandover), ...MOCK_HANDOVERS.map(withMockRecords)];
+    const seeded = MOCK_HANDOVERS.map((h) => mockHandoverOverrides.get(h.handover_id) ?? withMockRecords(h));
+    const all = [...mockGiven().map(givenToHandover), ...seeded];
     const items = all.filter((item) => !status || item.status === status);
     return { ...MOCK_HANDOVER_LIST, items, total: items.length } as T;
   }
   if (m === "GET" && normalized === "/api/v1/handovers/kpi") {
     const recent = mockGiven().map(givenToHandover);
+    const seedConfirmed = Array.from(mockHandoverOverrides.values()).filter(
+      (item) => item.status !== "PENDING_BENEFICIARY_ACK",
+    );
+    const completedSeeds = seedConfirmed.length;
+    const recentPending = recent.filter((item) => item.status === "PENDING_BENEFICIARY_ACK").length;
+    const recentCompleted = recent.filter(
+      (item) => item.status === "VERIFIED_COMPLETED" || item.status === "FALLBACK_COMPLETED" || item.status === "VERIFIED_BY_ASHA_COSIGN",
+    ).length;
     return {
       ...MOCK_HANDOVER_KPI,
+      verified_deliveries: MOCK_HANDOVER_KPI.verified_deliveries + completedSeeds + recentCompleted,
+      pending_ack: Math.max(0, MOCK_HANDOVER_KPI.pending_ack - completedSeeds + recentPending),
+      total_handovers: MOCK_HANDOVER_KPI.total_handovers + recent.length,
       flagged_for_review_count:
         (MOCK_HANDOVER_KPI.flagged_for_review_count ?? 0) + recent.filter((item) => item.flagged_for_review).length,
       fallback_completed_count:
         (MOCK_HANDOVER_KPI.fallback_completed_count ?? 0) +
+        seedConfirmed.filter((item) => item.status === "FALLBACK_COMPLETED").length +
         recent.filter((item) => item.status === "FALLBACK_COMPLETED").length,
       low_assurance_canvas_count:
         (MOCK_HANDOVER_KPI.low_assurance_canvas_count ?? 0) +
@@ -2676,19 +2993,42 @@ export function getMockFixture<T>(
       });
       if (done) return givenToHandover(done) as T;
     }
-    return {
-      ...MOCK_HANDOVERS[0],
-      handover_id: String(req.handover_id ?? MOCK_HANDOVERS[0].handover_id),
-      status: qrPresent ? "VERIFIED_COMPLETED" : "FALLBACK_COMPLETED",
+    const hid = String(req.handover_id ?? MOCK_HANDOVERS[0].handover_id);
+    const seedBase = MOCK_HANDOVERS.find((h) => h.handover_id === hid) ?? MOCK_HANDOVERS[0];
+    const nowIso = new Date().toISOString();
+    const effectiveSeedQr = seedBase.handover_id === hid ? (seedBase.child_qr_present && qrPresent) : qrPresent;
+    const effectiveReason = effectiveSeedQr ? null : (seedBase.no_qr_reason ?? noQrReason);
+    const updated: HandoverEvent = {
+      ...seedBase,
+      handover_id: hid,
+      status: effectiveSeedQr ? "VERIFIED_COMPLETED" : "FALLBACK_COMPLETED",
       verification_path: "ASHA_COSIGN",
-      child_qr_present: qrPresent,
-      no_qr_reason: qrPresent ? null : noQrReason,
+      verified_at: nowIso,
+      verified_by_user_id: ashaUser,
+      asha_user_id: ashaUser,
+      asha_device_id: ashaDevice,
+      cosigned_at: nowIso,
+      acknowledgement_method: "INDEPENDENT_ASHA_CORROBORATION",
+      child_qr_present: effectiveSeedQr,
+      no_qr_reason: effectiveReason,
       qr_reissue_recommended:
-        !qrPresent && (noQrReason === "CARD_LOST" || noQrReason === "NOT_ISSUED_YET"),
-      allowed_verification_paths: qrPresent
+        !effectiveSeedQr && (effectiveReason === "CARD_LOST" || effectiveReason === "NOT_ISSUED_YET"),
+      allowed_verification_paths: effectiveSeedQr
         ? ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"]
         : ["MOTHER_OTP", "ONE_TAP_SMS", "ASHA_COSIGN"],
-    } as T;
+      ...mockRecords(
+        seedBase,
+        "DEV-AWW-PHONE",
+        "INDEPENDENT_ASHA_CORROBORATION",
+        ashaUser,
+        ashaDevice,
+        nowIso,
+      ),
+    };
+    if (MOCK_HANDOVERS.some((h) => h.handover_id === hid)) {
+      mockHandoverOverrides.set(hid, updated);
+    }
+    return updated as T;
   }
   const ackMatch = normalized.match(/^\/api\/v1\/ack\/([^/]+)$/);
   if (ackMatch && ackMatch[1] !== "status") {
@@ -2764,7 +3104,14 @@ export function getMockFixture<T>(
     return MOCK_INGESTION_BATCHES[0] as T;
   }
   if (m === "GET" && normalized === "/api/v1/measurements") {
-    return MOCK_MEASUREMENT_LIST as T;
+    const qp = new URLSearchParams(queryString);
+    const wantedPid = qp.get("pseudonym_id");
+    const items = MOCK_MEASUREMENTS.filter((item) => {
+      if (wantedPid && item.pseudonym_id !== wantedPid) return false;
+      if (effectiveRole === "PHC_MO" && !isPhcConsentActive(item.pseudonym_id)) return false;
+      return true;
+    });
+    return { ...MOCK_MEASUREMENT_LIST, items, total: items.length } as T;
   }
 
   // Quality Guardian
@@ -3007,9 +3354,13 @@ export function getMockFixture<T>(
   }
   if (m === "POST" && normalized === "/api/v1/demo/reset") {
     mockChanges.clear();
+    mockTimelines.clear();
+    mockHandoverOverrides.clear();
     mockHandoverQrState.clear();
     mockHandoverQrState.set("HO-GDC-001", true);
-    mockHandoverQrState.set("HO-GDC-002", true);
+    mockHandoverQrState.set("HO-GDC-002", false);
+    writeMockJson(CONSENT_KEY, defaultConsentsMap());
+    resetPortalState();
     return MOCK_DEMO_RESET as T;
   }
   if (m === "GET" && normalized === "/api/v1/demo/mock-sms-outbox") {

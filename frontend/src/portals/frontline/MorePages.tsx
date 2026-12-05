@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { useAuth, usePrincipal } from "../../core/auth/AuthContext";
+import { homePathForRole, useAuth, usePrincipal } from "../../core/auth/AuthContext";
 import { HELP_STEPS, helpTopic } from "../../core/help";
 import { flushOutbox, readOutbox, type OutboxState } from "../../core/outbox";
 import { useSettings } from "../../core/settings/SettingsContext";
@@ -35,7 +35,7 @@ export function OutboxPage() {
 
   return (
     <Screen nav>
-      <Header title={t("outbox.title")} backTo="/home" action={<LanguageSelect />} />
+      <Header title={t("outbox.title")} backTo={homePathForRole(principal.role)} action={<LanguageSelect />} />
       <Main>
         {!online && (
           <Notice tone="warn" icon="cloud">
@@ -75,7 +75,7 @@ export function HelpPage() {
   const wanted = params.get("topic") ?? "";
   const topic = wanted in HELP_STEPS ? wanted : helpTopic("/home", principal?.role ?? undefined);
   const from = params.get("from");
-  const back = from && from.startsWith("/") && !from.startsWith("//") ? from : principal ? "/home" : "/";
+  const back = from && from.startsWith("/") && !from.startsWith("//") ? from : principal ? homePathForRole(principal.role) : "/";
   const steps = Array.from({ length: HELP_STEPS[topic] }, (_, index) => t(`helptopic.${topic}.s${index + 1}`));
   const others = (principal ? MORE_TOPICS[principal.role] ?? ["general"] : ["start", "login", "reset", "family"]).filter(
     (item) => item !== topic,
@@ -132,4 +132,5 @@ export function HelpPage() {
 const MORE_TOPICS: Record<string, string[]> = {
   AWW: ["home", "beneficiaries", "add", "daily", "ration", "growth", "visits", "profile"],
   ASHA: ["cases", "pregnant", "ration", "visits", "profile"],
+  PHC_MO: ["officer", "cases", "profile"],
 };
