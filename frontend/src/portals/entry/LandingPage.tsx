@@ -19,11 +19,10 @@ interface RoleCard {
 
 const CARDS: RoleCard[] = [
   { to: "/login/worker", art: workerArt, key: "roles.worker", tint: "role-teal" },
-  { to: "/login/asha", icon: "heart", key: "roles.ASHA", demoId: "demo-asha-01" },
-  { to: "/login/doctor", icon: "shield", key: "roles.doctor", demoId: "demo-mo-01" },
+  { to: "/login/asha", icon: "heart", key: "roles.ASHA", demoId: "demo-asha-01", tint: "role-teal" },
+  { to: "/login/doctor", icon: "shield", key: "roles.doctor", demoId: "demo-mo-01", tint: "role-peach" },
   { to: "/login/supervisor", art: supervisorArt, key: "roles.supervisor", tint: "role-peach" },
   { to: "/family/login", art: beneficiaryArt, key: "roles.beneficiary", tint: "role-lavender" },
-];
 ];
 
 export default function LandingPage() {
@@ -37,7 +36,7 @@ export default function LandingPage() {
           <Link
             key={card.to}
             to={card.to}
-            className="card flex min-h-[104px] items-center gap-4 p-4 active:bg-brand-soft"
+            className={`card role-card ${card.tint ?? ""} flex min-h-[104px] items-center gap-4 p-4`}
           >
             {card.art ? (
               <img src={card.art} alt="" className="h-20 w-20 shrink-0 rounded-2xl bg-white object-contain" />
