@@ -39,14 +39,16 @@ const NAMES: Record<string, string> = {
 
 /** The worker's own details, kept on this phone. */
 function readProfile(owner: Owner, address: string): Profile {
-  return readJson<Profile>(profileKey(owner), {
+  const defaults: Profile = {
     name: NAMES[owner.role] ?? owner.user_id,
     mobile: "9876543210",
     address,
     abha: "",
     aadhaarLast4: "4821",
     photo: null,
-  });
+  };
+  // Other pages may save only one part (the mobile number, say); the rest keeps its value.
+  return { ...defaults, ...readJson<Partial<Profile>>(profileKey(owner), {}) };
 }
 
 function showMobile(mobile: string) {
@@ -57,6 +59,16 @@ function showAbha(abha: string) {
   return abha ? abha.replace(/^(\d{2})(\d{4})(\d{4})(\d{4})$/, "$1-$2-$3-$4") : "—";
 }
 
+/** The work area is a centre for workers, and a sector, health centre, block or district for officers. */
+const PLACE_KEY: Record<string, string> = {
+  AWW: "centre",
+  ASHA: "centre",
+  SUPERVISOR: "sector",
+  PHC_MO: "phc",
+  CDPO: "block",
+  DPO: "district",
+};
+
 /** Details with their own update page (copied from the Stitch project "EXTRA"). */
 const UPDATE_PAGE: Record<string, string> = { mobile: "/profile/mobile", address: "/profile/address" };
 
@@ -65,6 +77,7 @@ export default function ProfilePage() {
   const principal = usePrincipal();
   const { logout } = useAuth();
   const profile = readProfile(principal, t("profile.demo_address"));
+  const frontline = principal.role === "AWW" || principal.role === "ASHA";
   const place = [principal.awc_id ?? principal.phc_id ?? principal.sector_id ?? principal.block_id, principal.district_id]
     .filter(Boolean)
     .join(" · ");
@@ -74,8 +87,9 @@ export default function ProfilePage() {
     { key: "mobile", icon: "phone", value: showMobile(profile.mobile) },
     { key: "address", icon: "home", value: profile.address || "—" },
     { key: "aadhaar", icon: "id", value: `XXXX XXXX ${profile.aadhaarLast4}` },
-    { key: "abha", icon: "shield", value: showAbha(profile.abha) },
-    { key: "centre", icon: "home", value: place || "—" },
+    // ABHA is a health ID for frontline workers only; officers do not have one in the app.
+    ...(frontline ? [{ key: "abha", icon: "shield" as IconName, value: showAbha(profile.abha) }] : []),
+    { key: PLACE_KEY[principal.role] ?? "centre", icon: "home", value: place || "—" },
   ];
 
   const row = "flex min-h-[64px] items-center gap-3 px-4 font-semibold";
@@ -181,6 +195,7 @@ export function ProfileEditPage() {
   const [photo, setPhoto] = useState<Photo | null>(saved.photo);
   const [name, setName] = useState(saved.name);
   const [abha, setAbha] = useState(saved.abha);
+  const frontline = principal.role === "AWW" || principal.role === "ASHA";
   const [problems, setProblems] = useState<Partial<Record<Field, string>>>({});
   const err = (field: Field) => (problems[field] ? t(problems[field] as string, { ns: "errors" }) : null);
 
@@ -188,7 +203,7 @@ export function ProfileEditPage() {
     const found: Partial<Record<Field, string>> = {};
     const nameIssue = nameProblem(name);
     if (nameIssue) found.name = nameIssue;
-    if (abhaProblem(abha)) found.abha = "abha";
+    if (frontline && abhaProblem(abha)) found.abha = "abha";
     setProblems(found);
     if (Object.keys(found).length > 0) return toast(t("add.fix_red"));
     const next: Profile = {
@@ -230,15 +245,17 @@ export function ProfileEditPage() {
               </Link>
             </div>
           ))}
-          <TextField
-            label={t("profile.abha")}
-            inputMode="numeric"
-            maxLength={17}
-            value={abha}
-            hint={t("add.abha_hint")}
-            error={err("abha")}
-            onChange={(event) => setAbha(event.target.value.replace(/[^\d -]/g, ""))}
-          />
+          {frontline && (
+            <TextField
+              label={t("profile.abha")}
+              inputMode="numeric"
+              maxLength={17}
+              value={abha}
+              hint={t("add.abha_hint")}
+              error={err("abha")}
+              onChange={(event) => setAbha(event.target.value.replace(/[^\d -]/g, ""))}
+            />
+          )}
           <p className="flex items-center gap-2 text-sm text-muted">
             <Icon name="lock" size={18} />
             {t("profile.aadhaar_locked")}

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import type {
+  CaseListResponse,
   HandoverKpiResponse,
   HandoverListResponse,
   HandoverStatus,
@@ -22,37 +23,66 @@ import lactatingArt from "../../../assets/art/cat-lactating.jpg";
 import pregnantArt from "../../../assets/art/cat-pregnant.jpg";
 import preschoolArt from "../../../assets/art/cat-preschool.jpg";
 import toddlerArt from "../../../assets/art/cat-toddler.jpg";
+import beneficiaryArt from "../../../assets/art/role-beneficiary.jpg";
 import supervisorArt from "../../../assets/art/role-supervisor.jpg";
+import workerArt from "../../../assets/art/role-worker.jpg";
 import { Icon, type IconName } from "../../../core/ui/Icon";
 import { Empty, FieldError, Header, LanguageSelect, Main, OnlinePill, Screen, SectionTitle } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { useDateText } from "../../frontline/ChildPages";
+import { matchesTab } from "../../frontline/people";
+import { visitIn } from "./supervisorStore";
 import { RecordBadges } from "../../frontline/RationPages";
 import { expiryCode, OfficerScreen, Tile } from "../shared";
 
 const WEAK_SCORE = 70;
 
 /** The supervisor's main jobs as big picture tiles, laid out like the worker's home page. */
-const SUP_TILES: Array<{ to: string; icon: IconName; key: string; art: string; count?: "urgent" | "weak" | "same" }> = [
-  { to: "/inbox", icon: "warning", key: "inbox.title", art: infantArt, count: "urgent" },
-  { to: "/quality", icon: "scale", key: "quality.title", art: toddlerArt, count: "weak" },
-  { to: "/same-child", icon: "people", key: "same.title", art: preschoolArt, count: "same" },
-  { to: "/ration-report", icon: "box", key: "report.title", art: lactatingArt },
-  { to: "/upload", icon: "cloud", key: "upload.title", art: supervisorArt },
-  { to: "/stock", icon: "list", key: "stock.title", art: pregnantArt },
+type Tile = { to: string; icon: IconName; key: string; art: string; count?: "urgent" | "weak" | "same" };
+
+/** The supervisor's tools, grouped by what they are about. */
+const SUP_GROUPS: Array<{ key: string; icon: IconName; tiles: Tile[] }> = [
+  {
+    key: "supgroup.children",
+    icon: "people",
+    tiles: [
+      { to: "/inbox", icon: "warning", key: "inbox.title", art: infantArt, count: "urgent" },
+      { to: "/same-child", icon: "people", key: "same.title", art: preschoolArt, count: "same" },
+      { to: "/quality", icon: "scale", key: "quality.title", art: toddlerArt, count: "weak" },
+    ],
+  },
+  {
+    key: "supgroup.centres",
+    icon: "home",
+    tiles: [
+      { to: "/centre-report", icon: "calendar", key: "creport.title", art: workerArt },
+      { to: "/centre-compare", icon: "list", key: "compare.title", art: beneficiaryArt },
+      { to: "/stock", icon: "box", key: "stock.title", art: pregnantArt },
+    ],
+  },
+  {
+    key: "supgroup.records",
+    icon: "cloud",
+    tiles: [
+      { to: "/ration-report", icon: "box", key: "report.title", art: lactatingArt },
+      { to: "/upload", icon: "cloud", key: "upload.title", art: supervisorArt },
+    ],
+  },
 ];
 
 export function SupervisorHome() {
   const { t } = useTranslation("common");
   const principal = usePrincipal();
   const [result, reload] = useLoad(principal.user_id, async () => {
-    const [inbox, scores, same] = await Promise.all([
+    const [inbox, scores, same, cases, kpi] = await Promise.all([
       apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
       apiClient.get<QualityScoreRow[]>("/api/v1/quality/awc-scores"),
       apiClient.get<SplinkQueueResponse>("/api/v1/splink/queue?status=PENDING"),
+      apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
+      apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
     ]);
-    return { inbox, scores, same };
+    return { inbox, scores, same, cases, kpi };
   });
   return (
     <Screen nav>
@@ -64,58 +94,91 @@ export function SupervisorHome() {
       />
       <Main>
         <LoadView result={result} reload={reload}>
-          {({ inbox, scores, same }) => {
-            const counts = { urgent: inbox.express_lane.length, weak: scores.filter(isWeak).length, same: same.total };
+          {({ scores, same, cases, kpi }) => {
+            const now = Date.now();
+            // Every open express-lane case in the sector.
+            const emergency = cases.items.filter((item) => item.is_express_lane && matchesTab(item, "all"));
+            const overdue = cases.items.filter(
+              (item) => matchesTab(item, "all") && item.sla_due_at && new Date(item.sla_due_at).getTime() < now,
+            ).length;
+            const centres = new Set(cases.items.map((item) => item.awc_id));
+            const month = new Date().toISOString().slice(0, 7);
+            const notVisited = [...centres].filter((awc) => !visitIn(awc, month)).length;
+            const counts = { urgent: emergency.length, weak: scores.filter(isWeak).length, same: same.total };
             return (
               <>
-                {counts.urgent > 0 && (
-                  <div className="flex items-center gap-3 rounded-2xl border border-warn bg-warn-soft p-3 text-warn">
-                    <Icon name="warning" />
-                    <span className="flex-1 font-bold">{t("dash.urgent", { count: counts.urgent })}</span>
-                    <Link
-                      to="/inbox"
-                      className="flex min-h-[44px] items-center gap-1 rounded-xl bg-warn px-3 font-bold text-white"
-                    >
-                      {t("dash.view_cases")}
-                      <Icon name="right" size={18} />
-                    </Link>
-                  </div>
-                )}
-                <nav aria-label={t("dash.main")} className="grid grid-cols-3 gap-3">
-                  {SUP_TILES.map((item) => {
-                    const badge = item.count ? counts[item.count] : 0;
-                    return (
-                      <Link
-                        key={item.to}
-                        to={item.to}
-                        className="card relative flex min-h-[132px] flex-col items-center justify-center gap-2 p-2 text-center font-bold leading-tight transition-transform active:scale-95"
-                      >
-                        <img src={item.art} alt="" className="h-16 w-16 rounded-full bg-white object-cover" />
-                        <span className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-brand text-white">
-                          <Icon name={item.icon} size={18} />
-                        </span>
-                        {badge > 0 && (
-                          <span className="absolute left-2 top-2 min-w-[28px] rounded-full bg-coral px-2 py-0.5 text-sm font-bold text-white">
-                            {badge}
-                          </span>
-                        )}
-                        <span className="break-words">{t(item.key)}</span>
-                      </Link>
-                    );
-                  })}
-                </nav>
-                <SectionTitle icon="list">{t("sup.today")}</SectionTitle>
-                <div className="grid grid-cols-3 gap-2">
-                  <Tile value={counts.urgent} label={t("work.tab_urgent")} tone="danger" />
-                  <Tile value={counts.weak} label={t("sup.weak")} tone="warn" />
-                  <Tile value={counts.same} label={t("same.title")} tone="warn" />
+                <SectionTitle icon="calendar">{t("sup.today")}</SectionTitle>
+                <div className="grid grid-cols-2 gap-2">
+                  <Glance to="/inbox" icon="warning" value={counts.urgent} label={t("glance.emergency")} tone="danger" />
+                  <Glance to="/inbox" icon="calendar" value={overdue} label={t("glance.overdue")} tone={overdue ? "danger" : "ok"} />
+                  <Glance to="/ration-report" icon="box" value={kpi.pending_ack} label={t("glance.waiting")} tone="warn" />
+                  <Glance to="/ration-report" icon="close" value={kpi.disputed} label={t("glance.not_received")} tone={kpi.disputed ? "danger" : "ok"} />
+                  <Glance to="/centre-report" icon="home" value={notVisited} label={t("glance.not_visited")} tone={notVisited ? "warn" : "ok"} />
+                  <Glance to="/quality" icon="scale" value={counts.weak} label={t("sup.weak")} tone={counts.weak ? "warn" : "ok"} />
                 </div>
+
+                {SUP_GROUPS.map((group) => (
+                  <section key={group.key} className="flex flex-col gap-3">
+                    <SectionTitle icon={group.icon}>{t(group.key)}</SectionTitle>
+                    <nav aria-label={t(group.key)} className="grid grid-cols-3 gap-3">
+                      {group.tiles.map((item) => {
+                        const badge = item.count ? counts[item.count] : 0;
+                        return (
+                          <Link
+                            key={item.to}
+                            to={item.to}
+                            className="card relative flex min-h-[124px] flex-col items-center justify-center gap-2 p-2 text-center font-bold leading-tight transition-transform active:scale-95"
+                          >
+                            <img src={item.art} alt="" className="h-14 w-14 rounded-full bg-white object-cover" />
+                            <span className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-brand text-white">
+                              <Icon name={item.icon} size={16} />
+                            </span>
+                            {badge > 0 && (
+                              <span className="absolute left-2 top-2 min-w-[26px] rounded-full bg-coral px-2 py-0.5 text-sm font-bold text-white">
+                                {badge}
+                              </span>
+                            )}
+                            <span className="break-words text-sm">{t(item.key)}</span>
+                          </Link>
+                        );
+                      })}
+                    </nav>
+                  </section>
+                ))}
               </>
             );
           }}
         </LoadView>
       </Main>
     </Screen>
+  );
+}
+
+/** One "today" number that opens the page behind it. */
+function Glance({
+  to,
+  icon,
+  value,
+  label,
+  tone,
+}: {
+  to: string;
+  icon: IconName;
+  value: number;
+  label: string;
+  tone: "ok" | "warn" | "danger";
+}) {
+  const colour = tone === "danger" ? "text-danger" : tone === "warn" ? "text-warn" : "text-ok";
+  return (
+    <Link to={to} className="card flex min-h-[72px] items-center gap-3 p-3">
+      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-soft ${colour}`}>
+        <Icon name={icon} size={20} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className={`block text-2xl font-bold leading-none ${colour}`}>{value}</span>
+        <span className="block text-sm leading-tight">{label}</span>
+      </span>
+    </Link>
   );
 }
 

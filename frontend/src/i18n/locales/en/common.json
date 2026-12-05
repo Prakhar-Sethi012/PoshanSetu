@@ -67,7 +67,7 @@
     "forgot": "Forgot password?",
     "submit": "Login",
     "mock_hint": "Prototype: any 10-digit number and any 4 digits work.",
-    "demo_button": "Quick login (no password)",
+    "demo_button": "Demo login (no password)",
     "need_help": "Need help?"
   },
   "reset": {
@@ -245,7 +245,11 @@
     "saved": "Profile saved.",
     "photo": "Your photo",
     "take_photo": "Take a photo",
-    "aadhaar_locked": "Aadhaar cannot be changed here. Ask your supervisor."
+    "aadhaar_locked": "Aadhaar cannot be changed here. Ask your supervisor.",
+    "sector": "Sector",
+    "phc": "Health centre",
+    "block": "Block",
+    "district": "District"
   },
   "settings": {
     "title": "Settings",
@@ -671,7 +675,7 @@
     "add": "Add baby"
   },
   "demo": {
-    "title": "Quick login",
+    "title": "Demo login",
     "only": "Choose who to log in as.",
     "role": "Open as",
     "mother_link": "Open mother's link",
@@ -1114,5 +1118,104 @@
     "migration_sub": "Keep nutrition and checkup services active during relocation.",
     "save_address": "Save Updated Address",
     "address_saved": "Address updated."
+  },
+  "creport": {
+    "title": "Monthly centre report",
+    "one_title": "Centre report",
+    "month": "Month",
+    "no_centres": "No centres in your sector yet.",
+    "score": "Score {{score}}",
+    "measured": "Measured",
+    "ration_ok": "Ration confirmed",
+    "open": "Open report",
+    "for_month": "Progress for {{month}}",
+    "flag_sam": "{{count}} SAM children",
+    "flag_sam_one": "{{count}} SAM child",
+    "flag_ration": "{{count}} rations not received",
+    "flag_ration_one": "{{count}} ration not received",
+    "flag_quality": "measuring quality is low",
+    "growth": "Growth monitoring",
+    "measured_long": "Children measured this month",
+    "cases": "Cases",
+    "open_cases": "Open cases",
+    "urgent": "Urgent",
+    "new_cases": "New this month",
+    "ration": "Ration",
+    "ration_confirmed": "Rations confirmed",
+    "no_qr": "Given without QR card",
+    "quality": "Data quality",
+    "quality_score": "Quality score (out of 100)",
+    "valid_rate": "Valid measurements",
+    "scale": "Weighing scale",
+    "rounding": "Numbers rounded off",
+    "check_needed": "Check needed",
+    "fine": "Fine",
+    "no_quality": "No quality score yet for this centre.",
+    "print": "Print / Save PDF"
+  },
+  "visit2": {
+    "title": "Centre visit",
+    "photo": "Photo at the centre",
+    "photo_button": "Take a photo of the centre",
+    "checklist": "Checklist",
+    "i_clean": "Centre and kitchen are clean",
+    "i_water": "Safe drinking water",
+    "i_handwash": "Hand-washing with soap",
+    "i_stock": "Ration stock stored well",
+    "i_scale": "Weighing scale works",
+    "i_height": "Height board works",
+    "i_registers": "Registers up to date",
+    "i_on_time": "Centre opened on time",
+    "score": "Visit score",
+    "save": "Save visit",
+    "saved": "Visit saved. Score {{score}}%.",
+    "finish_first": "Take the photo and answer every line first.",
+    "start": "Do centre visit",
+    "none_month": "No visit this month yet.",
+    "done_score": "Visited · {{score}}%",
+    "not_done": "Not visited"
+  },
+  "compare": {
+    "title": "Compare centres",
+    "how": "Weakest first. Score = measuring, rations, quality and visit; each SAM child takes 5 points off.",
+    "weakest": "Weakest",
+    "ration": "Ration",
+    "quality": "Quality"
+  },
+  "trend": {
+    "title": "Last 3 months",
+    "measured": "Measured",
+    "ration": "Ration confirmed",
+    "sam": "SAM children",
+    "better": "Getting better",
+    "worse": "Getting worse",
+    "same": "No change"
+  },
+  "note": {
+    "title": "Note to the worker",
+    "text": "Note or task",
+    "placeholder": "For example: re-measure Aarav this week",
+    "due": "Due date (optional)",
+    "send": "Send to the worker",
+    "sent": "Note sent. The worker sees it on her home page.",
+    "too_short": "Write a little more.",
+    "done": "Done",
+    "open": "Open",
+    "from_supervisor": "From your supervisor",
+    "by_date": "By {{date}}",
+    "mark_done": "Done",
+    "marked_done": "Marked as done."
+  },
+  "glance": {
+    "emergency": "Emergency cases",
+    "overdue": "Past deadline",
+    "waiting": "Rations waiting",
+    "not_received": "Rations not received",
+    "not_visited": "Centres not visited this month"
+  },
+  "supgroup": {
+    "children": "Children & cases",
+    "centres": "Centres",
+    "records": "Ration & records"
   }
 }

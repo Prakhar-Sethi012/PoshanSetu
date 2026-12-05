@@ -53,7 +53,7 @@ export default function LoginPage() {
     error?.field === field ? t(error.key, { ns: "errors" }) : null;
 
   return (
-    <Screen>
+    <Screen entry>
       <Header title={t("login.title")} backTo="/" action={<LanguageSelect />} />
       <Main>
         <div className="flex min-h-[56px] items-center gap-3 rounded-2xl bg-brand-soft px-4">

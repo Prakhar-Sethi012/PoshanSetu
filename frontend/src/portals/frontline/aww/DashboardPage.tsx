@@ -30,6 +30,7 @@ import { useToast } from "../../../core/ui/Toast";
 import { intlLocale } from "../../../i18n/languages";
 import { CATEGORIES } from "./categories";
 import { CategoryCard } from "./CategoryCard";
+import { readNotes, saveNotes } from "../../oversight/supervisor/supervisorStore";
 import { useCategoryCounts } from "./counts";
 import {
   DEMO_CHILDREN,
@@ -131,6 +132,8 @@ export default function DashboardPage() {
             </Link>
           </div>
         )}
+
+        <SupervisorNotes awc={principal.awc_id ?? ""} />
 
         <nav aria-label={t("dash.main")} className="grid grid-cols-6 gap-3">
           {MAIN.map((item, index) => (
@@ -293,5 +296,44 @@ function WorkRow({ icon, title, subtitle, badge, to }: WorkRowProps) {
       )}
       <Icon name="right" size={20} />
     </Link>
+  );
+}
+
+/** Notes and tasks the supervisor sent to this centre; the worker ticks them off when done. */
+function SupervisorNotes({ awc }: { awc: string }) {
+  const { t } = useTranslation("common");
+  const toast = useToast();
+  const [notes, setNotes] = useState(() => readNotes().filter((item) => item.awc === awc && !item.done));
+  if (notes.length === 0) return null;
+
+  const done = (id: string) => {
+    const all = readNotes().map((item) => (item.id === id ? { ...item, done: true } : item));
+    if (!saveNotes(all)) return;
+    setNotes(notes.filter((item) => item.id !== id));
+    toast(t("note.marked_done"));
+  };
+
+  return (
+    <section className="card flex flex-col gap-2 border-l-4 border-l-brand-dark p-4">
+      <h2 className="flex items-center gap-2 font-bold">
+        <Icon name="text" size={20} />
+        {t("note.from_supervisor")}
+      </h2>
+      {notes.map((item) => (
+        <div key={item.id} className="flex items-start gap-3 border-t border-line pt-2">
+          <span className="min-w-0 flex-1">
+            <span className="block break-words">{item.text}</span>
+            {item.due && <span className="text-sm text-muted">{t("note.by_date", { date: item.due })}</span>}
+          </span>
+          <button
+            type="button"
+            className="min-h-[40px] shrink-0 rounded-lg border-2 border-brand-dark px-3 text-sm font-bold"
+            onClick={() => done(item.id)}
+          >
+            {t("note.mark_done")}
+          </button>
+        </div>
+      ))}
+    </section>
   );
 }

@@ -238,3 +238,76 @@ button.card:active {
   background-size: 200% 100%;
   animation: shimmer 1.2s ease-in-out infinite;
 }
+
+/* Printing a report: only the report, without the bars and buttons around it. */
+@media print {
+  nav,
+  header button,
+  header a,
+  header select,
+  header label {
+    display: none !important;
+  }
+  .page-enter > * {
+    animation: none !important;
+  }
+  .card {
+    break-inside: avoid;
+  }
+}
+
+/*
+ * Sign-in pages: a soft wash of the brand teal at the top fading into a warm cream at the bottom.
+ * Teal and the warm cream sit opposite each other on the colour wheel, so the page feels calm and
+ * friendly, and the white cards stand out clearly on it.
+ */
+.bg-entry {
+  background:
+    radial-gradient(120% 60% at 100% 0%, rgb(14 154 167 / 0.16) 0%, transparent 60%),
+    radial-gradient(90% 50% at 0% 100%, rgb(194 65 12 / 0.08) 0%, transparent 65%),
+    linear-gradient(180deg, #e6f6f7 0%, #f2faf9 45%, #fdf6ee 100%);
+}
+:root[data-theme="dark"] .bg-entry {
+  background: linear-gradient(180deg, #12282b 0%, var(--canvas) 55%);
+}
+.bg-entry .card {
+  box-shadow: 0 6px 20px rgb(11 127 138 / 0.08);
+}
+
+/* Front page role cards: each role has its own soft tint with a matching edge; text stays dark. */
+.role-card {
+  border-width: 1.5px;
+  border-left-width: 6px;
+  color: #111827;
+}
+.role-card img {
+  box-shadow: 0 0 0 4px rgb(255 255 255 / 0.8);
+}
+.role-teal {
+  background: linear-gradient(135deg, #e3f6f7 0%, #ffffff 85%);
+  border-color: #8fd3d9;
+  border-left-color: #0e9aa7;
+}
+.role-teal svg {
+  color: #0b7f8a;
+}
+.role-peach {
+  background: linear-gradient(135deg, #ffefe2 0%, #ffffff 85%);
+  border-color: #f5c6a5;
+  border-left-color: #e07a3f;
+}
+.role-peach svg {
+  color: #c2410c;
+}
+.role-lavender {
+  background: linear-gradient(135deg, #f1eafd 0%, #ffffff 85%);
+  border-color: #d3c2f5;
+  border-left-color: #8b5cf6;
+}
+.role-lavender svg {
+  color: #6d28d9;
+}
+:root[data-theme="dark"] .role-card {
+  background: var(--card);
+  color: var(--ink);
+}

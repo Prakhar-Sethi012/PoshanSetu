@@ -11,9 +11,9 @@ import { Icon, type IconName } from "./Icon";
 import { useToast } from "./Toast";
 
 /** One phone-width column; on wide screens it sits centred. */
-export function Screen({ children, nav = false }: { children: ReactNode; nav?: boolean }) {
+export function Screen({ children, nav = false, entry = false }: { children: ReactNode; nav?: boolean; entry?: boolean }) {
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-[480px] flex-col bg-canvas">
+    <div className={`mx-auto flex min-h-screen w-full max-w-[480px] flex-col ${entry ? "bg-entry" : "bg-canvas"}`}>
       {children}
       {nav && <BottomNav />}
     </div>
