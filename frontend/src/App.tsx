@@ -9,10 +9,10 @@ import {
   FamilyHelpPage,
   FamilyProfilePage,
   FamilyRegisterPage,
-  FamilyServicesPage,
   FamilyVerifyPage,
 } from "./portals/citizen/CitizenPages";
 import { FamilyConsentPage } from "./portals/citizen/FamilyConsent";
+import { FamilyDashboardPage } from "./portals/citizen/FamilyDashboard";
 import { FamilyLoginPage, FamilyOnly } from "./portals/citizen/FamilyLogin";
 import AckPage from "./portals/entry/AckPage";
 import DemoPage from "./portals/entry/DemoPage";
@@ -81,6 +81,7 @@ import {
   SupervisorHome,
   UploadPage,
   EmergencyCasesPage,
+  RiskCheckPage,
 } from "./portals/oversight/supervisor/SupervisorPages";
 
 function Loading() {
@@ -167,7 +168,7 @@ export default function App() {
       <Routes>
         <Route path="/family/register" element={<FamilyRegisterPage />} />
         <Route path="/family/login" element={<FamilyLoginPage />} />
-        <Route path="/family/services" element={<FamilyOnly><FamilyServicesPage /></FamilyOnly>} />
+        <Route path="/family/services" element={<FamilyOnly><FamilyDashboardPage /></FamilyOnly>} />
         <Route path="/family/verify" element={<FamilyOnly><FamilyVerifyPage /></FamilyOnly>} />
         <Route path="/family/consent" element={<FamilyOnly><FamilyConsentPage /></FamilyOnly>} />
         <Route path="/family/profile" element={<FamilyOnly><FamilyProfilePage /></FamilyOnly>} />
@@ -197,10 +198,13 @@ export default function App() {
         </Route>
         <Route element={<RoleOnly roles={["SUPERVISOR", "PHC_MO"]} />}>
           <Route path="/arrival" element={<ArrivalRoute />} />
+        </Route>
+        <Route element={<RoleOnly roles={["PHC_MO"]} />}>
           <Route path="/cases/:caseId/discharge" element={<DischargePage />} />
         </Route>
         <Route element={<RoleOnly roles={["SUPERVISOR", "CDPO"]} />}>
           <Route path="/emergency" element={<EmergencyCasesPage />} />
+          <Route path="/risk/:key" element={<RiskCheckPage />} />
           <Route path="/same-child" element={<SameChildPage />} />
           <Route path="/same-child/:reviewId" element={<SameChildCheckPage />} />
           <Route path="/upload" element={<UploadPage />} />

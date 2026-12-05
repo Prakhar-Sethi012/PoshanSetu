@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import type {
+  AntiCollusionIndicator,
   CaseListResponse,
   HandoverKpiResponse,
   HandoverListResponse,
@@ -24,7 +25,9 @@ import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { useDateText } from "../../frontline/ChildPages";
 import { dueState, flagTone, matchesTab, personName } from "../../frontline/people";
-import { visitIn } from "./supervisorStore";
+import { centreWorkers, newId, readNotes, saveNotes, visitIn } from "./supervisorStore";
+import { readJson, writeJson } from "../../../core/storage";
+import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
 import { RecordBadges } from "../../frontline/RationPages";
 import { expiryCode, OfficerScreen, Tile } from "../shared";
 
@@ -77,7 +80,7 @@ export function SupervisorHome() {
     return { inbox, scores, same, cases, kpi };
   });
   return (
-    <Screen nav art>
+    <Screen nav>
       <Header
         title={t("app_name")}
         subtitle={principal.sector_id ? t("sup.sector", { id: principal.sector_id }) : t("roles.SUPERVISOR")}
@@ -87,12 +90,8 @@ export function SupervisorHome() {
       <Main>
         <LoadView result={result} reload={reload}>
           {({ scores, same, cases, kpi }) => {
-            const now = Date.now();
             // Every open express-lane case in the sector.
             const emergency = cases.items.filter((item) => item.is_express_lane && matchesTab(item, "all"));
-            const overdue = cases.items.filter(
-              (item) => matchesTab(item, "all") && item.sla_due_at && new Date(item.sla_due_at).getTime() < now,
-            ).length;
             const centres = new Set(cases.items.map((item) => item.awc_id));
             const month = new Date().toISOString().slice(0, 7);
             const notVisited = [...centres].filter((awc) => !visitIn(awc, month)).length;
@@ -100,9 +99,8 @@ export function SupervisorHome() {
             return (
               <>
                 <SectionTitle icon="calendar">{t("sup.today")}</SectionTitle>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   <Glance to="/emergency" icon="warning" value={counts.urgent} label={t("glance.s_emergency")} tone={counts.urgent ? "danger" : "ok"} />
-                  <Glance to="/emergency" icon="calendar" value={overdue} label={t("glance.s_overdue")} tone={overdue ? "danger" : "ok"} />
                   <Glance to="/ration-report" icon="close" value={kpi.disputed} label={t("glance.s_not_received")} tone={kpi.disputed ? "danger" : "ok"} />
                   <Glance to="/centre-report" icon="home" value={notVisited} label={t("glance.s_not_visited")} tone={notVisited ? "warn" : "ok"} />
                 </div>
@@ -199,6 +197,169 @@ export function EmergencyCasesPage() {
   );
 }
 
+type RiskCheck = { how: "verify" | "assign"; at: string; note: string; worker?: string };
+const RISK_KEY = "ps:shared:risk-checks";
+const riskKey = (item: AntiCollusionIndicator) => `${item.indicator}:${item.subject_id ?? ""}`;
+const readRiskChecks = () => readJson<Record<string, RiskCheck>>(RISK_KEY, {});
+
+/**
+ * One fraud risk warning: what was found, the beneficiary's ration records, and the supervisor
+ * either checks it in person (photo and note) or hands it to a worker of that centre.
+ */
+export function RiskCheckPage() {
+  const { t } = useTranslation("common");
+  const { key = "" } = useParams();
+  const { user_id } = usePrincipal();
+  const toast = useToast();
+  const dateText = useDateText();
+  const [how, setHow] = useState<"verify" | "assign" | null>(null);
+  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [note, setNote] = useState("");
+  const [worker, setWorker] = useState("");
+  const [done, setDone] = useState<RiskCheck | null>(() => readRiskChecks()[key] ?? null);
+  const [result, reload] = useLoad(`${user_id}:risk`, async () => {
+    const [kpi, list] = await Promise.all([
+      apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
+      apiClient.get<HandoverListResponse>("/api/v1/handovers?limit=200"),
+    ]);
+    return { kpi, list };
+  });
+  const save = (check: RiskCheck) => {
+    if (!writeJson(RISK_KEY, { ...readRiskChecks(), [key]: check })) return;
+    setDone(check);
+  };
+  return (
+    <OfficerScreen title={t("riskc.title")} backTo="/ration-report">
+      <LoadView result={result} reload={reload}>
+        {({ kpi, list }) => {
+          const item = (kpi.anti_collusion_indicators ?? []).find((one) => riskKey(one) === key);
+          if (!item) return <Empty>{t("riskc.gone")}</Empty>;
+          const subject = item.subject_id ?? "";
+          const records = list.items.filter((one) => one.pseudonym_id === subject || subject.includes(one.aww_user_id));
+          const awc = records[0]?.awc_id ?? "AWC-GDC-001";
+          const workers = centreWorkers(awc);
+          return (
+            <>
+              <section className={`card flex flex-col gap-2 border-l-4 p-4 ${item.severity === "HIGH" ? "border-l-red-700" : "border-l-amber-500"}`}>
+                <span className="flex items-center justify-between gap-2">
+                  <span className="text-lg font-bold">{t(`risk.${item.indicator}`)}</span>
+                  <Tag tone={item.severity === "HIGH" ? "danger" : "warn"}>{t(`risk.${item.severity}`)}</Tag>
+                </span>
+                {subject && <span className="break-words font-mono text-sm">{subject}</span>}
+                {item.detail && <p className="text-sm">{item.detail}</p>}
+                <p className="text-sm text-muted">{t("riskc.centre", { awc })}</p>
+              </section>
+
+              <SectionTitle icon="box">{t("riskc.records")}</SectionTitle>
+              {records.length === 0 ? (
+                <Empty>{t("ration.none")}</Empty>
+              ) : (
+                <div className="card divide-y divide-line">
+                  {records.slice(0, 8).map((one) => (
+                    <div key={one.handover_id} className="flex min-h-[56px] flex-wrap items-center gap-2 px-4 py-2">
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold">{dateText(one.initiated_at)}</span>
+                        <span className="text-sm text-muted">{one.pseudonym_id}</span>
+                      </span>
+                      {!one.child_qr_present && <Tag tone="warn">{t("ration.no_qr_tag")}</Tag>}
+                      <Tag tone={STATUS_TONE[one.status]}>{t(`ration.${one.status}`)}</Tag>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {done ? (
+                <Notice tone="ok" icon="check">
+                  {done.how === "verify"
+                    ? t("riskc.solved_on", { date: dateText(done.at) })
+                    : t("riskc.assigned_on", { name: done.worker ?? "", date: dateText(done.at) })}
+                  {done.note && <span className="mt-1 block font-normal">{done.note}</span>}
+                </Notice>
+              ) : (
+                <section className="card flex flex-col gap-3 p-4">
+                  <h2 className="font-bold">{t("riskc.what")}</h2>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(["verify", "assign"] as const).map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={how === value}
+                        className={`flex min-h-[56px] items-center justify-center gap-2 rounded-xl border-2 px-2 font-semibold ${
+                          how === value ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+                        }`}
+                        onClick={() => setHow(value)}
+                      >
+                        <Icon name={value === "verify" ? "check" : "user"} size={20} />
+                        {t(value === "verify" ? "riskc.verify" : "check.assign")}
+                      </button>
+                    ))}
+                  </div>
+                  {how === "verify" && (
+                    <>
+                      <PhotoProof label={t("riskc.photo")} value={photo} onChange={setPhoto} />
+                      <label className="flex flex-col gap-1.5">
+                        <span className="font-semibold">{t("riskc.finding")}</span>
+                        <textarea className="field min-h-[80px] py-3" maxLength={300} value={note} onChange={(event) => setNote(event.target.value)} />
+                      </label>
+                      <HoldButton
+                        label={t("riskc.verify_done")}
+                        icon="check"
+                        disabled={!photo || note.trim().length < 3}
+                        onDone={() => {
+                          save({ how: "verify", at: new Date().toISOString(), note: note.trim() });
+                          toast(t("riskc.solved_toast"));
+                        }}
+                      />
+                    </>
+                  )}
+                  {how === "assign" && (
+                    <>
+                      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("note.to")}>
+                        {workers.map((one) => (
+                          <button
+                            key={one.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={worker === one.id}
+                            className={`flex min-h-[56px] flex-col items-start justify-center rounded-xl border-2 px-3 text-left ${
+                              worker === one.id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+                            }`}
+                            onClick={() => setWorker(one.id)}
+                          >
+                            <span className="font-bold leading-tight">{one.name}</span>
+                            <span className="text-sm text-muted">{t(`roles.${one.role}`)}</span>
+                          </button>
+                        ))}
+                      </div>
+                      <label className="flex flex-col gap-1.5">
+                        <span className="font-semibold">{t("note.text")}</span>
+                        <textarea className="field min-h-[80px] py-3" maxLength={300} value={note} placeholder={t("riskc.task_example")} onChange={(event) => setNote(event.target.value)} />
+                      </label>
+                      <HoldButton
+                        label={t("riskc.assign_done")}
+                        icon="right"
+                        disabled={!worker}
+                        onDone={() => {
+                          const chosen = workers.find((one) => one.id === worker);
+                          if (!chosen) return;
+                          const text = note.trim() || t("riskc.task_default", { what: t(`risk.${item.indicator}`), subject });
+                          if (!saveNotes([{ id: newId("NOTE"), awc, text, due: null, at: new Date().toISOString(), from: user_id, done: false, to: chosen.id, toName: chosen.name }, ...readNotes()])) return;
+                          save({ how: "assign", at: new Date().toISOString(), note: text, worker: chosen.name });
+                          toast(t("riskc.assigned_toast", { name: chosen.name }));
+                        }}
+                      />
+                    </>
+                  )}
+                </section>
+              )}
+            </>
+          );
+        }}
+      </LoadView>
+    </OfficerScreen>
+  );
+}
+
 function Glance({
   to,
   icon,
@@ -214,14 +375,12 @@ function Glance({
 }) {
   const colour = tone === "danger" ? "text-danger" : tone === "warn" ? "text-warn" : "text-ok";
   return (
-    <Link to={to} className="card flex min-h-[72px] items-center gap-3 p-3">
-      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-soft ${colour}`}>
-        <Icon name={icon} size={20} />
+    <Link to={to} className="card flex min-h-[112px] flex-col items-center justify-center gap-1 p-2 text-center">
+      <span className={`flex h-9 w-9 items-center justify-center rounded-full bg-brand-soft ${colour}`}>
+        <Icon name={icon} size={18} />
       </span>
-      <span className="min-w-0 flex-1">
-        <span className={`block text-2xl font-bold leading-none ${colour}`}>{value}</span>
-        <span className="block text-sm leading-tight">{label}</span>
-      </span>
+      <span className={`text-2xl font-bold leading-none ${colour}`}>{value}</span>
+      <span className="text-xs font-semibold leading-tight">{label}</span>
     </Link>
   );
 }
@@ -790,19 +949,31 @@ export function RationReportPage() {
                 {t("risk.none")}
               </Notice>
             ) : (
-              (data.anti_collusion_indicators ?? []).map((item) => (
-                <article
-                  key={`${item.indicator}:${item.subject_id ?? ""}`}
-                  className={`card flex flex-col gap-1 border-l-4 p-3 ${item.severity === "HIGH" ? "border-l-red-700" : "border-l-amber-500"}`}
-                >
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="font-bold">{t(`risk.${item.indicator}`)}</span>
-                    <Tag tone={item.severity === "HIGH" ? "danger" : "warn"}>{t(`risk.${item.severity}`)}</Tag>
-                  </span>
-                  {item.subject_id && <span className="break-words text-sm text-muted">{item.subject_id}</span>}
-                  <span className="text-sm font-semibold">{t(`risk.act_${item.action}`, { defaultValue: item.action })}</span>
-                </article>
-              ))
+              (data.anti_collusion_indicators ?? []).map((item) => {
+                const key = riskKey(item);
+                const done = readRiskChecks()[key];
+                return (
+                  <Link
+                    key={key}
+                    to={`/risk/${encodeURIComponent(key)}`}
+                    className={`card flex flex-col gap-1 border-l-4 p-3 ${done ? "border-l-green-700" : item.severity === "HIGH" ? "border-l-red-700" : "border-l-amber-500"}`}
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="font-bold">{t(`risk.${item.indicator}`)}</span>
+                      {done ? (
+                        <Tag tone="ok">{t(done.how === "verify" ? "riskc.solved" : "riskc.assigned_tag")}</Tag>
+                      ) : (
+                        <Tag tone={item.severity === "HIGH" ? "danger" : "warn"}>{t(`risk.${item.severity}`)}</Tag>
+                      )}
+                    </span>
+                    {item.subject_id && <span className="break-words text-sm text-muted">{item.subject_id}</span>}
+                    <span className="flex items-center justify-between gap-2 text-sm font-semibold">
+                      {t(`risk.act_${item.action}`, { defaultValue: item.action })}
+                      <Icon name="right" size={18} />
+                    </span>
+                  </Link>
+                );
+              })
             )}
           </>
           );

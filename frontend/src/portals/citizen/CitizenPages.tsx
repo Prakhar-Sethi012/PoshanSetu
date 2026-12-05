@@ -8,7 +8,7 @@ import adolescentArt from "../../assets/art/cat-adolescent.jpg";
 import toddlerArt from "../../assets/art/cat-toddler.jpg";
 import preschoolArt from "../../assets/art/cat-preschool.jpg";
 import { familyChildren, familyPhone, familySignOut } from "./FamilyLogin";
-import { addTicket, ASHA_PHONE, callPhone, readTickets, SAMPLE_OTP, SUPERVISOR_PHONE, useFamilyKyc, type Ticket } from "./familyStore";
+import { addTicket, FAMILY_MEMBERS, MAX_MEMBERS, readSmsPrefs, saveSmsPrefs, ASHA_PHONE, callPhone, readTickets, SUPERVISOR_PHONE, useFamilyKyc, type Ticket } from "./familyStore";
 import { useDateText } from "../frontline/ChildPages";
 import { Header, LanguageSelect, Main, OnlinePill, SectionTitle } from "../../core/ui/layout";
 import { Icon, type IconName } from "../../core/ui/Icon";
@@ -88,7 +88,7 @@ function RegField({ label, icon, required = true, children }: { label: string; i
 const REG_INPUT = "w-full bg-transparent font-noto text-a-body-md text-on-surface outline-none placeholder:text-outline";
 
 /** The same heading bar as the worker's home: app name, online dot, centre, language and help. */
-function FamilyHeader() {
+export function FamilyHeader() {
   const { t } = useTranslation("common");
   return (
     <Header
@@ -103,14 +103,14 @@ function FamilyHeader() {
 const FAMILY_AWC = "AWC-GDC-001";
 
 const FAMILY_TABS = [
-  { key: "services", to: "/family/services", icon: "health_and_safety", label: "Services" },
+  { key: "services", to: "/family/services", icon: "home", label: "" },
   { key: "verify", to: "/family/verify", icon: "badge", label: "Verify/KYC" },
   { key: "help", to: "/family/help", icon: "support_agent", label: "Support" },
   { key: "profile", to: "/family/profile", icon: "person", label: "" },
 ] as const;
 
 /** The family bottom bar: Services, Verify/KYC, Support and Profile, like the other roles' bars. */
-function FamilyNav({ active }: { active: (typeof FAMILY_TABS)[number]["key"] | null }) {
+export function FamilyNav({ active }: { active: (typeof FAMILY_TABS)[number]["key"] | null }) {
   const { t } = useTranslation("common");
   const x = useWords();
   return (
@@ -127,7 +127,7 @@ function FamilyNav({ active }: { active: (typeof FAMILY_TABS)[number]["key"] | n
           >
             <span className="material-symbols-outlined text-[22px]" aria-hidden="true">{tab.icon}</span>
             <span className="font-noto text-a-label-sm leading-tight text-center">
-              {tab.label ? x(tab.label) : t("nav.profile")}
+              {tab.label ? x(tab.label) : t(tab.key === "services" ? "nav.home" : "nav.profile")}
             </span>
           </Link>
         ))}
@@ -144,8 +144,6 @@ export function FamilyProfilePage() {
   const children = familyChildren();
   const details: Array<{ key: string; icon: IconName; label: string; value: string; update?: string }> = [
     { key: "mobile", icon: "phone", label: t("profile.mobile"), value: phone ? `+91 ${phone.slice(0, 5)} ${phone.slice(5)}` : "—", update: "/family/mobile" },
-    { key: "centre", icon: "home", label: t("profile.centre"), value: FAMILY_AWC },
-    { key: "children", icon: "people", label: t("fprofile.children"), value: children.map((child) => child.name).join(", ") || "—" },
   ];
   const row = "flex min-h-[64px] items-center gap-3 px-4 font-semibold";
   return (
@@ -178,16 +176,25 @@ export function FamilyProfilePage() {
           ))}
         </div>
 
+        <SectionTitle icon="people">{t("fprofile.members", { count: FAMILY_MEMBERS.length, max: MAX_MEMBERS })}</SectionTitle>
+        <div className="card divide-y divide-line">
+          {FAMILY_MEMBERS.map((member) => (
+            <Link key={member.pid} to={`/family/services?member=${encodeURIComponent(member.pid)}`} className={row}>
+              <Icon name="user" />
+              <span className="min-w-0 flex-1">
+                <span className="block">{member.name}</span>
+                <span className="block text-sm font-normal text-muted">{t(`fdash.cat_${member.category}`)}</span>
+              </span>
+              <Icon name="right" size={20} />
+            </Link>
+          ))}
+        </div>
+
         <SectionTitle icon="settings">{t("profile.account")}</SectionTitle>
         <div className="card divide-y divide-line">
           <Link to="/family/consent" className={row}>
             <Icon name="shield" />
             <span className="flex-1">{t("fconsent.title")}</span>
-            <Icon name="right" size={20} />
-          </Link>
-          <Link to={`/help?topic=family&from=${encodeURIComponent("/family/profile")}`} className={row}>
-            <Icon name="help" />
-            <span className="flex-1">{t("help.title")}</span>
             <Icon name="right" size={20} />
           </Link>
           <button
@@ -231,7 +238,7 @@ export function FamilyRegisterPage() {
     setOtpOpen(true);
   };
   const checkOtp = () => {
-    if (otp !== SAMPLE_OTP) return toast(t("otp", { ns: "errors" }));
+    if (!/^\d{6}$/.test(otp)) return toast(t("otp", { ns: "errors" }));
     setMobileOk(true);
     setOtpOpen(false);
     toast(t("family.mobile_ok"));
@@ -377,7 +384,6 @@ export function FamilyRegisterPage() {
                   </div>
                   {otpOpen && !mobileOk && (
                     <div className="flex flex-col gap-2">
-                      <p className="rounded-lg bg-[#FEF3C7] p-2.5 font-noto text-a-label-md font-semibold text-[#92400E]">{t("reset.demo_otp", { otp: SAMPLE_OTP })}</p>
                       <div className="flex gap-2">
                         <input className="h-12 min-w-0 flex-1 rounded-lg border border-[#E5E7EB] bg-surface-container-lowest px-3 font-mono tracking-[0.4em] outline-none focus:ring-2 focus:ring-primary" inputMode="numeric" autoComplete="one-time-code" maxLength={6} aria-label={t("fconsent.otp")} value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))} />
                         <button type="button" className="h-12 px-4 rounded-lg bg-[#00666f] text-on-primary font-noto text-a-label-md font-semibold" onClick={checkOtp}>
@@ -468,10 +474,6 @@ export function FamilyVerifyPage() {
   const x = useWords();
   const { toast } = useStitch();
   const [kyc, setKyc] = useFamilyKyc();
-  const [relation, setRelation] = useState(kyc.nominee?.relation ?? 0);
-  const [nominee, setNominee] = useState(true);
-  const [nomineeName, setNomineeName] = useState(kyc.nominee?.name ?? "Ramesh Madavi");
-  const [nomineePhone, setNomineePhone] = useState(kyc.nominee?.phone ?? "9876543211");
   const [editId, setEditId] = useState(false);
   const [newId, setNewId] = useState("");
   const [otpOpen, setOtpOpen] = useState(false);
@@ -486,17 +488,11 @@ export function FamilyVerifyPage() {
     toast(t("family.id_saved"));
   };
   const checkOtp = () => {
-    if (otp !== SAMPLE_OTP) return toast(t("otp", { ns: "errors" }));
+    if (!/^\d{6}$/.test(otp)) return toast(t("otp", { ns: "errors" }));
     setKyc({ verified: true });
     setOtpOpen(false);
     setOtp("");
     toast(t("family.kyc_done"));
-  };
-  const saveNominee = () => {
-    const phone = nomineePhone.replace(/\D/g, "").slice(-10);
-    if (!nomineeName.trim() || phone.length !== 10) return toast(t("family.nominee_wrong"));
-    setKyc({ nominee: { name: nomineeName.trim(), phone, relation } });
-    toast(t("family.nominee_saved"));
   };
   return (
     <div className="mx-auto w-full max-w-[480px] bg-[#F7F5F2] font-noto text-on-surface flex flex-col min-h-screen selection:bg-secondary-container">
@@ -569,7 +565,6 @@ export function FamilyVerifyPage() {
               </button>
               {otpOpen && !kyc.verified && (
                 <div className="space-y-2">
-                  <p className="rounded-lg bg-[#FEF3C7] p-2.5 font-noto text-a-label-md font-semibold text-[#92400E]">{t("reset.demo_otp", { otp: SAMPLE_OTP })}</p>
                   <div className="flex gap-2">
                     <input className="h-12 min-w-0 flex-1 rounded-lg bg-surface-container-low px-3 font-mono tracking-[0.4em] focus:outline-none focus:ring-2 focus:ring-primary" inputMode="numeric" autoComplete="one-time-code" maxLength={6} aria-label={t("fconsent.otp")} value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))} />
                     <button type="button" className="h-12 px-4 rounded-lg bg-primary text-on-primary font-noto text-a-label-md font-semibold" onClick={checkOtp}>
@@ -623,71 +618,6 @@ export function FamilyVerifyPage() {
               </label>
             </div>
           </div>
-          <div className="px-4 mt-5">
-            <div className="flex items-center justify-between mb-2">
-              <span className="font-outfit text-a-section-indicator text-on-surface-variant uppercase tracking-wider">
-                {x("3. AUTHORIZED NOMINEE MODULE")}
-              </span>
-            </div>
-            <div className="bg-surface-container-lowest rounded-lg p-3.5 shadow-sm flex items-center justify-between gap-3 min-h-[56px] border border-[#E5E7EB]">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-lg bg-[#FEF3C7] text-[#D97706] flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-[22px]" aria-hidden="true">group_add</span>
-                </div>
-                <p className="font-noto text-a-body-md-medium text-on-surface leading-tight">
-                  {x("Allow nominee to collect THR on my behalf")}
-                </p>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer shrink-0 min-h-[48px] min-w-[56px] justify-end">
-                <input className="sr-only peer" type="checkbox" aria-label={x("Allow nominee to collect THR on my behalf")} checked={nominee} onChange={(event) => setNominee(event.target.checked)} />
-                <div className="w-12 h-7 bg-surface-container-highest peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[12px] after:right-[22px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary" />
-              </label>
-            </div>
-            {nominee && (
-            <div className="mt-3 bg-surface-container-lowest rounded-lg p-3.5 shadow-sm space-y-4 transition-all border border-[#E5E7EB]">
-              <div className="space-y-1.5">
-                <span className="block font-noto text-a-label-md text-on-surface-variant uppercase tracking-wide">
-                  {x("Nominee Full Name (as per Aadhaar)")}
-                </span>
-                <div className="relative flex items-center">
-                  <span className="material-symbols-outlined text-outline absolute left-3.5 text-[20px]" aria-hidden="true">person</span>
-                  <input className="w-full h-12 pl-11 pr-3 rounded-lg bg-surface-container-low text-on-surface font-noto text-a-body-md focus:outline-none focus:bg-surface-container-lowest focus:ring-2 focus:ring-primary" type="text" aria-label={x("Nominee Full Name (as per Aadhaar)")} value={nomineeName} onChange={(event) => setNomineeName(event.target.value)} />
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <span className="block font-noto text-a-label-md text-on-surface-variant uppercase tracking-wide">
-                  {x("Relationship with Beneficiary")}
-                </span>
-                <div className="grid grid-cols-3 gap-2">
-                  <button type="button" className={relation === 0 ? "h-12 px-2 rounded-lg bg-primary text-on-primary font-noto text-a-label-md font-semibold flex items-center justify-center text-center transition-colors shadow-sm" : "h-12 px-2 rounded-lg bg-surface-container-low text-on-surface font-noto text-a-label-md flex items-center justify-center text-center transition-colors"} aria-pressed={relation === 0} onClick={() => setRelation(0)}>
-                    {x("Husband")}
-                  </button>
-                  <button type="button" className={relation === 1 ? "h-12 px-2 rounded-lg bg-primary text-on-primary font-noto text-a-label-md font-semibold flex items-center justify-center text-center transition-colors shadow-sm" : "h-12 px-2 rounded-lg bg-surface-container-low text-on-surface font-noto text-a-label-md flex items-center justify-center text-center transition-colors"} aria-pressed={relation === 1} onClick={() => setRelation(1)}>
-                    {x("Mother-in-law")}
-                  </button>
-                  <button type="button" className={relation === 2 ? "h-12 px-2 rounded-lg bg-primary text-on-primary font-noto text-a-label-md font-semibold flex items-center justify-center text-center transition-colors shadow-sm" : "h-12 px-2 rounded-lg bg-surface-container-low text-on-surface font-noto text-a-label-md flex items-center justify-center text-center transition-colors"} aria-pressed={relation === 2} onClick={() => setRelation(2)}>
-                    {x("Other Family")}
-                  </button>
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <span className="block font-noto text-a-label-md text-on-surface-variant uppercase tracking-wide">
-                  {x("Nominee Mobile Number")}
-                </span>
-                <div className="relative flex items-center">
-                  <span className="material-symbols-outlined text-outline absolute left-3.5 text-[20px]" aria-hidden="true">call</span>
-                  <input className="w-full h-12 pl-11 pr-3 rounded-lg bg-surface-container-low text-on-surface font-noto text-a-body-md focus:outline-none focus:bg-surface-container-lowest focus:ring-2 focus:ring-primary" type="tel" aria-label={x("Nominee Mobile Number")} maxLength={14} value={nomineePhone} onChange={(event) => setNomineePhone(event.target.value.replace(/[^\d+ ]/g, ""))} />
-                </div>
-              </div>
-              <button type="button" className="w-full h-12 min-h-[48px] bg-primary active:bg-[#085C64] text-on-primary rounded-lg font-noto text-a-label-lg flex items-center justify-center gap-2 shadow-sm transition-transform active:scale-[0.99]" onClick={saveNominee}>
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">save</span>
-                <span>
-                  {x("Save Nominee Details")}
-                </span>
-              </button>
-            </div>
-            )}
-          </div>
           <div className="px-4 mt-6 text-center">
             <p className="font-noto text-a-label-sm text-on-surface-variant">
               {x("Facing issues with OTP or camera?")}{" "}
@@ -703,350 +633,12 @@ export function FamilyVerifyPage() {
   );
 }
 
-export function FamilyServicesPage() {
-  const { t } = useTranslation("common");
-  const x = useWords();
-  const [open, setOpen] = useState<"meal" | "vaccine" | null>(null);
-  const [growth, setGrowth] = useState(false);
-  return (
-    <div className="mx-auto w-full max-w-[480px] bg-[#F7F5F2] font-noto text-on-surface flex flex-col min-h-screen selection:bg-secondary-container">
-      <FamilyHeader />
-      <main className="flex-1 flex flex-col relative w-full flex-1 pt-0 pb-8 bg-[#F7F5F2]">
-        <div className="flex flex-col w-full px-4 py-4 space-y-4">
-          <section className="grid grid-cols-3 gap-1" aria-label={x("Monthly Nutrition & Vaccine Metrics")}>
-            <div className="bg-surface-container-lowest rounded-lg p-2.5 flex flex-col justify-between shadow-sm min-h-[96px] border border-[#E5E7EB]">
-              <div className="flex items-center justify-between">
-                <span className="font-noto text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">
-                  {x("THR Ration")}
-                </span>
-                <span className="material-symbols-outlined text-[15px] text-primary" style={{ fontVariationSettings: "'FILL' 1" }} aria-hidden="true">check_circle</span>
-              </div>
-              <div className="my-1">
-                <span className="font-outfit text-a-headline-sm text-on-surface font-bold tracking-tight">
-                  2 / 2
-                </span>
-                <span className="font-noto text-[10px] block text-on-surface-variant -mt-0.5">
-                  {x("pkts this mo.")}
-                </span>
-              </div>
-              <div className="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
-                <div className="bg-primary h-1.5 rounded-full w-full" />
-              </div>
-            </div>
-            <div className="bg-surface-container-lowest rounded-lg p-2.5 flex flex-col justify-between shadow-sm min-h-[96px] border border-[#E5E7EB]">
-              <div className="flex items-center justify-between">
-                <span className="font-noto text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">
-                  {x("HCM / Meals")}
-                </span>
-                <span className="material-symbols-outlined text-[15px] text-primary" aria-hidden="true">schedule</span>
-              </div>
-              <div className="my-1">
-                <span className="font-outfit text-a-headline-sm text-on-surface font-bold tracking-tight">
-                  22 / 25
-                </span>
-                <span className="font-noto text-[10px] block text-on-surface-variant -mt-0.5">
-                  {x("days attended")}
-                </span>
-              </div>
-              <div className="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
-                <div className="bg-primary h-1.5 rounded-full" style={{ width: "88%" }} />
-              </div>
-            </div>
-            <div className="bg-surface-container-lowest rounded-lg p-2.5 flex flex-col justify-between shadow-sm min-h-[96px] border border-[#E5E7EB]">
-              <div className="flex items-center justify-between">
-                <span className="font-noto text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">
-                  {x("Vaccines")}
-                </span>
-                <span className="material-symbols-outlined text-[15px] text-primary" aria-hidden="true">verified_user</span>
-              </div>
-              <div className="my-1 flex flex-col justify-center">
-                <div className="inline-flex items-center self-start px-1.5 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] font-noto text-[10px] font-bold">
-                  {x("UP TO DATE")}
-                </div>
-              </div>
-              <p className="font-noto text-[10px] text-on-surface-variant truncate">
-                {x("Next: 02 Dec")}
-              </p>
-            </div>
-          </section>
-          <section className="bg-surface-container-lowest rounded-xl p-3 shadow-sm border border-[#E5E7EB]" aria-label={x("Beneficiary Information")}>
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-[#FCE7E3] flex-shrink-0 overflow-hidden flex items-center justify-center">
-                <img className="w-full h-full object-cover" alt="" src={toddlerArt} />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between gap-1">
-                  <h2 className="font-outfit text-[16px] text-on-surface font-bold truncate">
-                    {x("Kiran Ramesh Madavi")}
-                  </h2>
-                  <span className="px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] font-noto text-[10px] font-bold shrink-0">
-                    {x("Active")}
-                  </span>
-                </div>
-                <p className="font-noto text-a-label-md text-on-surface-variant truncate mt-0.5">
-                  {x("Child (6m–3y)")}
-                </p>
-              </div>
-            </div>
-          </section>
-          <section className="space-y-2">
-            <div className="flex items-center justify-between px-1">
-              <h3 className="font-outfit text-a-section-indicator uppercase text-on-surface-variant tracking-wider font-bold">
-                {t("family.svc_title")}
-              </h3>
-            </div>
-            <div className="bg-surface-container-lowest rounded-lg divide-y divide-[#E5E7EB] shadow-sm overflow-hidden">
-              <div className="p-3.5 flex items-start gap-3 transition-colors hover:bg-surface-container-low/40">
-                <div className="w-10 h-10 rounded-lg bg-[#D5F0F1] text-primary flex items-center justify-center shrink-0 mt-0.5">
-                  <span className="material-symbols-outlined text-[22px]" aria-hidden="true">inventory_2</span>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <h4 className="font-noto text-a-label-lg text-on-surface font-semibold truncate">
-                      {t("family.svc_ration")}
-                    </h4>
-                    <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] font-noto text-[10px] font-bold shrink-0">
-                      {x("Ready")}
-                    </span>
-                  </div>
-                  <p className="font-noto text-a-body-md text-on-surface-variant mt-0.5">
-                    {t("family.svc_ration_sub")}
-                  </p>
-                  <p className="mt-1 font-noto text-a-label-md text-primary">
-                    {t("family.svc_ration_confirm")}
-                  </p>
-                </div>
-              </div>
-              <button type="button" className="w-full text-left p-3.5 flex items-center justify-between gap-3 transition-colors hover:bg-surface-container-low/40 min-h-[56px] text-inherit no-underline" aria-expanded={open === "meal"} onClick={() => setOpen(open === "meal" ? null : "meal")}>
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-lg bg-[#EDE9FE] text-[#7C3AED] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-[22px]" aria-hidden="true">soup_kitchen</span>
-                  </div>
-                  <div className="min-w-0">
-                    <h4 className="font-noto text-a-label-lg text-on-surface font-semibold truncate">
-                      {t("family.svc_meal")}
-                    </h4>
-                    <p className="font-noto text-a-body-md text-on-surface-variant truncate">
-                      {t("family.svc_meal_sub")}
-                    </p>
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-outline shrink-0 text-[20px]" aria-hidden="true">{open === "meal" ? "expand_less" : "chevron_right"}</span>
-              </button>
-              {open === "meal" && (
-                <p className="mx-3.5 mb-3 rounded-lg bg-surface-container-low p-3 font-noto text-a-body-md text-on-surface">{t("family.meal_detail")}</p>
-              )}
-              <button type="button" className="w-full text-left p-3.5 flex items-center justify-between gap-3 transition-colors hover:bg-surface-container-low/40 min-h-[56px] text-inherit no-underline" aria-expanded={open === "vaccine"} onClick={() => setOpen(open === "vaccine" ? null : "vaccine")}>
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-lg bg-[#FEE2E2] text-[#DC2626] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-[22px]" aria-hidden="true">vaccines</span>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <h4 className="font-noto text-a-label-lg text-on-surface font-semibold truncate">
-                        {t("family.svc_vaccine")}
-                      </h4>
-                    </div>
-                    <p className="font-noto text-a-body-md text-on-surface-variant truncate">
-                      {t("family.svc_vaccine_sub")}
-                    </p>
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-outline shrink-0 text-[20px]" aria-hidden="true">{open === "vaccine" ? "expand_less" : "chevron_right"}</span>
-              </button>
-              {open === "vaccine" && (
-                <p className="mx-3.5 mb-3 rounded-lg bg-surface-container-low p-3 font-noto text-a-body-md text-on-surface">{t("family.vaccine_detail")}</p>
-              )}
-              <div className="p-3.5 flex items-center justify-between gap-3 min-h-[56px]">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-lg bg-[#FEF3C7] text-[#D97706] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-[22px]" aria-hidden="true">clinical_notes</span>
-                  </div>
-                  <div className="min-w-0">
-                    <h4 className="font-noto text-a-label-lg text-on-surface font-semibold truncate">
-                      {t("family.svc_check")}
-                    </h4>
-                    <p className="font-noto text-a-body-md text-on-surface-variant truncate">
-                      {t("family.svc_check_sub")}
-                    </p>
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-[#15803D] shrink-0 text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }} aria-hidden="true">check_circle</span>
-              </div>
-            </div>
-          </section>
-          <section className="space-y-2">
-            <div className="flex items-center justify-between px-1">
-              <h3 className="font-outfit text-a-section-indicator uppercase text-on-surface-variant tracking-wider font-bold">
-                {x("Child Growth Monitoring")}
-              </h3>
-            </div>
-            <div className="bg-surface-container-lowest rounded-lg p-3.5 shadow-sm space-y-3 border border-[#E5E7EB]">
-              <div className="grid grid-cols-3 gap-2 text-center py-1">
-                <div className="flex flex-col items-center p-2 rounded-lg bg-surface-container-low">
-                  <span className="font-noto text-[11px] text-on-surface-variant font-medium">
-                    {x("Weight")}
-                  </span>
-                  <span className="font-outfit text-[17px] text-on-surface font-bold mt-0.5">
-                    {x("11.4 kg")}
-                  </span>
-                  <span className="font-noto text-[10px] text-[#15803D] font-bold mt-0.5">
-                    {x("▲ +0.3 kg")}
-                  </span>
-                </div>
-                <div className="flex flex-col items-center p-2 rounded-lg bg-surface-container-low">
-                  <span className="font-noto text-[11px] text-on-surface-variant font-medium">
-                    {x("Height")}
-                  </span>
-                  <span className="font-outfit text-[17px] text-on-surface font-bold mt-0.5">
-                    {x("84.5 cm")}
-                  </span>
-                  <span className="font-noto text-[10px] text-primary font-bold mt-0.5">
-                    {x("Ideal Tier")}
-                  </span>
-                </div>
-                <div className="flex flex-col items-center p-2 rounded-lg bg-surface-container-low">
-                  <span className="font-noto text-[11px] text-on-surface-variant font-medium">
-                    {x("Recorded")}
-                  </span>
-                  <span className="font-outfit text-[15px] text-on-surface font-bold mt-0.5 truncate">
-                    {x("12 Nov")}
-                  </span>
-                  <span className="font-noto text-[10px] text-on-surface-variant font-medium mt-0.5">
-                    {x("Monthly Visit")}
-                  </span>
-                </div>
-              </div>
-              <div className="p-3 rounded-lg bg-[#DCFCE7] text-[#15803D] flex items-center gap-2.5">
-                <span className="material-symbols-outlined text-[22px] shrink-0" style={{ fontVariationSettings: "'FILL' 1" }} aria-hidden="true">check_circle</span>
-                <div className="min-w-0">
-                  <p className="font-noto text-a-label-lg font-bold leading-tight truncate">
-                    {x("Normal Growth")}
-                  </p>
-                </div>
-              </div>
-              <button type="button" className="w-full pt-2 flex items-center justify-between text-left text-primary hover:text-[#085C64] transition-colors" onClick={() => setGrowth(true)}>
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">show_chart</span>
-                  <span className="font-noto text-a-label-lg font-semibold truncate">
-                    {x("View WHO Growth Chart History")}
-                  </span>
-                </div>
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">chevron_right</span>
-              </button>
-            </div>
-          </section>
-          {growth && (
-          <div className="fixed inset-y-0 left-1/2 w-full max-w-[480px] -translate-x-1/2 z-50 bg-black/40 backdrop-blur-xs flex flex-col justify-end">
-            <div className="bg-surface-container-lowest rounded-t-2xl p-4 shadow-xl space-y-4 max-h-[751px] overflow-y-auto border border-[#E5E7EB]">
-              <div className="flex items-center justify-between pb-2 border-b border-[#E5E7EB]">
-                <div>
-                  <h3 className="font-outfit text-a-headline-sm text-on-surface font-bold">
-                    {x("Growth Trends (6m - 18m)")}
-                  </h3>
-                  <p className="font-noto text-a-label-md text-on-surface-variant">
-                    {x("Weight-for-age Percentiles")}
-                  </p>
-                </div>
-                <button type="button" className="w-9 h-9 flex items-center justify-center rounded-full bg-surface-container text-on-surface" onClick={() => setGrowth(false)} aria-label={x("Close Growth Record")}>
-                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
-                </button>
-              </div>
-              <div className="bg-surface-container-low rounded-xl p-3 space-y-2">
-                <div className="flex justify-between items-center text-[11px] font-noto text-on-surface-variant">
-                  <span>
-                    {x("6 Months (7.8 kg)")}
-                  </span>
-                  <span className="font-bold text-primary">
-                    {x("18 Months (11.4 kg)")}
-                  </span>
-                </div>
-                <svg className="w-full h-24 text-primary" fill="none" viewBox="0 0 300 80">
-                  <path d="M 10,65 Q 150,45 290,20 L 290,38 Q 150,60 10,75 Z" fill="#DCFCE7" opacity="0.8" />
-                  <path d="M 10,68 Q 90,52 160,40 T 290,24" stroke="currentColor" strokeLinecap="round" strokeWidth="3" />
-                  <circle className="fill-primary" cx="10" cy="68" r="4" />
-                  <circle className="fill-primary" cx="85" cy="54" r="4" />
-                  <circle className="fill-primary" cx="160" cy="40" r="4" />
-                  <circle className="fill-primary" cx="230" cy="30" r="4" />
-                  <circle className="fill-[#15803D] stroke-white" cx="290" cy="24" r="5" strokeWidth="2" />
-                </svg>
-                <p className="text-[11px] font-noto text-center text-[#15803D] font-medium">
-                  {x("Trajectory consistently remains in +1 SD healthy band")}
-                </p>
-              </div>
-              <div className="space-y-2">
-                <div className="flex justify-between items-center p-2 rounded-lg bg-surface">
-                  <span className="font-noto text-a-label-md text-on-surface font-semibold">
-                    {x("12 Nov 2024")}
-                  </span>
-                  <span className="font-noto text-a-label-md text-primary font-bold">
-                    {x("11.4 kg • 84.5 cm")}
-                  </span>
-                  <span className="font-noto text-[10px] text-[#15803D] bg-[#DCFCE7] px-2 py-0.5 rounded-full font-bold">
-                    {x("Normal")}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center p-2 rounded-lg bg-surface">
-                  <span className="font-noto text-a-label-md text-on-surface font-semibold">
-                    {x("10 Oct 2024")}
-                  </span>
-                  <span className="font-noto text-a-label-md text-primary font-bold">
-                    {x("11.1 kg • 83.2 cm")}
-                  </span>
-                  <span className="font-noto text-[10px] text-[#15803D] bg-[#DCFCE7] px-2 py-0.5 rounded-full font-bold">
-                    {x("Normal")}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center p-2 rounded-lg bg-surface">
-                  <span className="font-noto text-a-label-md text-on-surface font-semibold">
-                    {x("08 Sep 2024")}
-                  </span>
-                  <span className="font-noto text-a-label-md text-primary font-bold">
-                    {x("10.7 kg • 81.8 cm")}
-                  </span>
-                  <span className="font-noto text-[10px] text-[#15803D] bg-[#DCFCE7] px-2 py-0.5 rounded-full font-bold">
-                    {x("Normal")}
-                  </span>
-                </div>
-              </div>
-              <button type="button" className="w-full h-12 bg-primary text-on-primary rounded-lg font-noto font-bold flex items-center justify-center" onClick={() => setGrowth(false)}>
-                {x("Close Growth Record")}
-              </button>
-            </div>
-          </div>
-          )}
-          <div className="bg-surface-container-low rounded-xl p-3 flex items-center justify-between gap-2 shadow-sm">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">support_agent</span>
-              </div>
-              <div className="min-w-0">
-                <p className="font-noto text-a-label-md text-on-surface font-semibold truncate">
-                  {x("Shanti Tai (ASHA Worker)")}
-                </p>
-                <p className="font-noto text-[11px] text-on-surface-variant truncate">
-                  {x("Sector Gadchiroli South · Active")}
-                </p>
-              </div>
-            </div>
-            <button type="button" className="h-9 px-3 rounded-lg bg-surface-container-lowest text-primary font-noto text-a-label-sm font-bold flex items-center gap-1 shadow-sm shrink-0" onClick={() => callPhone(ASHA_PHONE)}>
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">call</span>
-              <span>
-                {x("Call ASHA")}
-              </span>
-            </button>
-          </div>
-        </div>
-      </main>
-      <FamilyNav active="services" />
-    </div>
-  );
-}
-
 export function FamilyHelpPage() {
   const { t } = useTranslation("common");
   const x = useWords();
-  const { navigate, toast } = useStitch();
+  const { toast } = useStitch();
+  const [smsOpen, setSmsOpen] = useState(false);
+  const [smsPrefs, setSmsPrefs] = useState(readSmsPrefs);
   const [text, setText] = useState("");
   const [category, setCategory] = useState("Delayed THR / Ration");
   const [sms, setSms] = useState(true);
@@ -1254,7 +846,7 @@ export function FamilyHelpPage() {
                 {x("Support Channels")}
               </span>
               <div className="space-y-2">
-                <button type="button" className="w-full text-left h-16 px-3 bg-surface-container-lowest rounded-lg shadow-sm flex items-center justify-between gap-3 active:bg-surface-container-low transition-colors" onClick={() => navigate("/family/consent")}>
+                <button type="button" className="w-full text-left h-16 px-3 bg-surface-container-lowest rounded-lg shadow-sm flex items-center justify-between gap-3 active:bg-surface-container-low transition-colors" aria-expanded={smsOpen} onClick={() => setSmsOpen(!smsOpen)}>
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-lg bg-surface-container-high flex items-center justify-center shrink-0">
                       <span className="material-symbols-outlined text-primary text-[22px]" aria-hidden="true">chat</span>
@@ -1265,8 +857,37 @@ export function FamilyHelpPage() {
                       </h4>
                     </div>
                   </div>
-                  <span className="material-symbols-outlined text-outline text-[20px]" aria-hidden="true">chevron_right</span>
+                  <span className="material-symbols-outlined text-outline text-[20px]" aria-hidden="true">{smsOpen ? "expand_less" : "expand_more"}</span>
                 </button>
+                {smsOpen && (
+                  <div className="rounded-lg border border-[#E5E7EB] bg-surface-container-lowest divide-y divide-[#E5E7EB]">
+                    {(["grievance", "ration", "vaccine", "checkup"] as const).map((key) => (
+                      <div key={key} className="flex min-h-[56px] items-center justify-between gap-3 px-3">
+                        <span className="font-noto text-a-body-md-medium text-on-surface">{t(`sms.${key}`)}</span>
+                        <span className="grid shrink-0 grid-cols-2 overflow-hidden rounded-lg border border-[#E5E7EB]" role="group" aria-label={t(`sms.${key}`)}>
+                          {[true, false].map((on) => (
+                            <button
+                              key={String(on)}
+                              type="button"
+                              aria-pressed={smsPrefs[key] === on}
+                              className={`min-h-[40px] px-3 font-noto text-a-label-md font-semibold ${
+                                smsPrefs[key] === on ? (on ? "bg-[#00666f] text-white" : "bg-[#64748b] text-white") : "bg-white text-on-surface-variant"
+                              }`}
+                              onClick={() => {
+                                const next = { ...smsPrefs, [key]: on };
+                                if (!saveSmsPrefs(next)) return;
+                                setSmsPrefs(next);
+                                toast(t(on ? "sms.on" : "sms.off", { name: t(`sms.${key}`) }));
+                              }}
+                            >
+                              {t(on ? "sms.enable" : "sms.disable")}
+                            </button>
+                          ))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="h-16 px-3 bg-surface-container-lowest rounded-lg shadow-sm flex items-center justify-between gap-3 border border-[#E5E7EB]">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-lg bg-tertiary-fixed flex items-center justify-center shrink-0">

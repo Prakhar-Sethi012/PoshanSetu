@@ -3605,6 +3605,30 @@ function buildSectorSample() {
       copy_paste_rate_pct: round1(score < 70 ? 6 + rand() * 8 : rand() * 3),
     };
   });
+  // The child behind the "card lost again" warning: rations given without the QR card.
+  [5, 36, 64].forEach((daysAgo, index) => {
+    const when = SAMPLE_BASE - daysAgo * DAY;
+    handovers.push({
+      handover_id: `HO-GDC-515-${index + 1}`,
+      pseudonym_id: "PS-GDC-515A1C",
+      awc_id: "AWC-GDC-001",
+      aww_user_id: "AWW-GDC-0142",
+      batch_id: `THR-${day(when).slice(2, 7).replace("-", "")}-01`,
+      item_type: "THR_ENERGIZED_MIX",
+      status: index === 0 ? "FLAGGED_FOR_REVIEW" : "FALLBACK_COMPLETED",
+      verification_path: "ASHA_COSIGN",
+      audio_played_flag: true,
+      captured_at_device_utc: iso(when),
+      initiated_at: iso(when),
+      verified_at: iso(when + 30 * 60_000),
+      verified_by_user_id: "ASHA-GDC-0217",
+      child_qr_present: index === 2,
+      no_qr_reason: index === 2 ? null : "CARD_LOST",
+      qr_reissue_recommended: index === 0,
+      allowed_verification_paths: ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"],
+      flagged_for_review: index === 0,
+    });
+  });
   return { cases, measurements, handovers, scores };
 }
 
