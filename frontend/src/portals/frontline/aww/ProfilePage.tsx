@@ -107,7 +107,6 @@ export default function ProfilePage() {
           <p className="break-words text-xl font-bold">{profile.name}</p>
           <p className="font-semibold text-muted">{t(`roles.${principal.role}`)}</p>
           <Link to="/profile/edit" className="btn-primary mt-2 w-full">
-            <Icon name="text" size={20} />
             {t("profile.edit")}
           </Link>
         </section>

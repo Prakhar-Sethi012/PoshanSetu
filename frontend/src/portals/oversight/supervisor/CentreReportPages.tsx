@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import type {
+  RandomAuditSampleResponse,
   CaseListResponse,
   HandoverListResponse,
   MeasurementHistoryItem,
@@ -22,6 +23,7 @@ import { useDateText } from "../../frontline/ChildPages";
 import { growthStatus } from "../../frontline/GrowthPages";
 import {
   addVisit,
+  centreWorkers,
   newId,
   readNotes,
   saveNotes,
@@ -297,16 +299,16 @@ export function CentreReportPage() {
                 <span className="h-3 overflow-hidden rounded-full bg-line">
                   <span className="block h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
                 </span>
-                <Line label="SAM" value={r.sam} tone={r.sam ? "danger" : undefined} />
-                <Line label="MAM" value={r.mam} tone={r.mam ? "warn" : undefined} />
-                <Line label={t("growth.normal")} value={r.normal} tone="ok" />
+                <Line icon="warning" label="SAM" value={r.sam} tone={r.sam ? "danger" : undefined} />
+                <Line icon="scale" label="MAM" value={r.mam} tone={r.mam ? "warn" : undefined} />
+                <Line icon="check" label={t("growth.normal")} value={r.normal} tone="ok" />
               </section>
 
               <SectionTitle icon="warning">{t("creport.cases")}</SectionTitle>
               <section className="card px-4 py-1">
-                <Line label={t("creport.open_cases")} value={r.openCases} />
-                <Line label={t("creport.urgent")} value={r.urgent} tone={r.urgent ? "danger" : undefined} />
-                <Line label={t("creport.new_cases")} value={r.newCases} />
+                <Line icon="list" label={t("creport.open_cases")} value={r.openCases} />
+                <Line icon="warning" label={t("creport.urgent")} value={r.urgent} tone={r.urgent ? "danger" : undefined} />
+                <Line icon="plus" label={t("creport.new_cases")} value={r.newCases} />
               </section>
 
               <SectionTitle icon="box">{t("creport.ration")}</SectionTitle>
@@ -320,9 +322,9 @@ export function CentreReportPage() {
                 <span className="h-3 overflow-hidden rounded-full bg-line">
                   <span className="block h-full rounded-full bg-green-700" style={{ width: `${rationPct}%` }} />
                 </span>
-                <Line label={t("ration.PENDING_BENEFICIARY_ACK")} value={r.waiting} tone={r.waiting ? "warn" : undefined} />
-                <Line label={t("ration.DISPUTED")} value={r.notReceived} tone={r.notReceived ? "danger" : undefined} />
-                <Line label={t("creport.no_qr")} value={r.noQr} />
+                <Line icon="calendar" label={t("ration.PENDING_BENEFICIARY_ACK")} value={r.waiting} tone={r.waiting ? "warn" : undefined} />
+                <Line icon="close" label={t("ration.DISPUTED")} value={r.notReceived} tone={r.notReceived ? "danger" : undefined} />
+                <Line icon="qr" label={t("creport.no_qr")} value={r.noQr} />
               </section>
 
               <SectionTitle icon="check">{t("creport.quality")}</SectionTitle>
@@ -330,17 +332,20 @@ export function CentreReportPage() {
                 {r.quality ? (
                   <>
                     <Line
+                      icon="shield"
                       label={t("creport.quality_score")}
                       value={Math.round(r.quality.quality_score)}
                       tone={r.quality.quality_score >= 70 ? "ok" : "danger"}
                     />
-                    <Line label={t("creport.valid_rate")} value={`${r.quality.valid_rate_pct}%`} />
+                    <Line icon="check" label={t("creport.valid_rate")} value={`${r.quality.valid_rate_pct}%`} />
                     <Line
+                      icon="scale"
                       label={t("creport.scale")}
                       value={t(r.quality.scale_drift_alert ? "creport.check_needed" : "creport.fine")}
                       tone={r.quality.scale_drift_alert ? "danger" : "ok"}
                     />
                     <Line
+                      icon="list"
                       label={t("creport.rounding")}
                       value={t(r.quality.digit_heaping_alert ? "creport.check_needed" : "creport.fine")}
                       tone={r.quality.digit_heaping_alert ? "danger" : "ok"}
@@ -358,7 +363,7 @@ export function CentreReportPage() {
               <section className="card flex flex-col gap-3 p-4">
                 {r.visit ? (
                   <>
-                    <Line label={t("visit2.score")} value={`${r.visit.score}%`} tone={r.visit.score >= 75 ? "ok" : r.visit.score >= 50 ? "warn" : "danger"} />
+                    <Line icon="home" label={t("visit2.score")} value={`${r.visit.score}%`} tone={r.visit.score >= 75 ? "ok" : r.visit.score >= 50 ? "warn" : "danger"} />
                     <span className="flex items-center gap-3">
                       <img src={r.visit.photo} alt="" className="h-16 w-16 rounded-lg object-cover" />
                       <span className="text-sm text-muted">
@@ -376,7 +381,7 @@ export function CentreReportPage() {
                 </Link>
               </section>
 
-              <SectionTitle icon="text">{t("note.title")}</SectionTitle>
+              <SectionTitle icon="list">{t("note.title")}</SectionTitle>
               <SendNote awc={awc} />
 
               <button type="button" className="btn-primary print:hidden" disabled={printing} onClick={print}>
@@ -467,22 +472,59 @@ function SendNote({ awc }: { awc: string }) {
   const toast = useToast();
   const [text, setText] = useState("");
   const [due, setDue] = useState("");
-  const [bad, setBad] = useState(false);
+  const [bad, setBad] = useState<"worker" | "text" | null>(null);
+  const workers = centreWorkers(awc);
+  const [to, setTo] = useState("");
   const [notes, setNotes] = useState(() => readNotes().filter((item) => item.awc === awc));
 
   const send = () => {
-    if (text.trim().length < 3) return setBad(true);
-    const note = { id: newId("NOTE"), awc, text: text.trim(), due: due || null, at: new Date().toISOString(), from: principal.user_id, done: false };
+    const worker = workers.find((item) => item.id === to);
+    if (!worker) return setBad("worker");
+    if (text.trim().length < 3) return setBad("text");
+    const note = {
+      id: newId("NOTE"),
+      awc,
+      text: text.trim(),
+      due: due || null,
+      at: new Date().toISOString(),
+      from: principal.user_id,
+      done: false,
+      to: worker.id,
+      toName: worker.name,
+    };
     if (!saveNotes([note, ...readNotes()])) return;
     setNotes([note, ...notes]);
     setText("");
     setDue("");
-    setBad(false);
-    toast(t("note.sent"));
+    setBad(null);
+    toast(t("note.sent_to", { name: worker.name }));
   };
 
   return (
     <section className="card flex flex-col gap-3 p-4 print:hidden">
+      <div className="flex flex-col gap-1.5" role="radiogroup" aria-label={t("note.to")}>
+        <span className="font-semibold">{t("note.to")}</span>
+        <div className="grid grid-cols-2 gap-2">
+          {workers.map((worker) => (
+            <button
+              key={worker.id}
+              type="button"
+              role="radio"
+              aria-checked={to === worker.id}
+              className={`flex min-h-[60px] flex-col items-start justify-center rounded-xl border-2 px-3 text-left ${
+                to === worker.id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+              }`}
+              onClick={() => {
+                setTo(worker.id);
+                if (bad === "worker") setBad(null);
+              }}
+            >
+              <span className="font-bold leading-tight">{worker.name}</span>
+              <span className="text-sm text-muted">{t(`roles.${worker.role}`)}</span>
+            </button>
+          ))}
+        </div>
+      </div>
       <label className="flex flex-col gap-1.5">
         <span className="font-semibold">{t("note.text")}</span>
         <textarea
@@ -497,7 +539,7 @@ function SendNote({ awc }: { awc: string }) {
         <span className="font-semibold">{t("note.due")}</span>
         <input type="date" className="field" value={due} onChange={(event) => setDue(event.target.value)} />
       </label>
-      <FieldError id="note-error">{bad ? t("note.too_short") : null}</FieldError>
+      <FieldError id="note-error">{bad === "worker" ? t("note.pick_worker") : bad === "text" ? t("note.too_short") : null}</FieldError>
       <button type="button" className="btn-primary" onClick={send}>
         <Icon name="right" />
         {t("note.send")}
@@ -506,7 +548,10 @@ function SendNote({ awc }: { awc: string }) {
         <ul className="flex flex-col divide-y divide-line">
           {notes.slice(0, 5).map((item) => (
             <li key={item.id} className="flex items-center justify-between gap-2 py-2 text-sm">
-              <span className="min-w-0 break-words">{item.text}</span>
+              <span className="min-w-0 break-words">
+                {item.toName && <span className="block font-semibold">{item.toName}</span>}
+                {item.text}
+              </span>
               <Tag tone={item.done ? "ok" : "warn"}>{t(item.done ? "note.done" : "note.open")}</Tag>
             </li>
           ))}
@@ -592,6 +637,7 @@ export function CentreVisitPage() {
           <input className="field" maxLength={200} value={notes} disabled={!photo} onChange={(event) => setNotes(event.target.value)} />
         </label>
       </section>
+      <Remeasure awc={awc} />
       <section className="card flex items-center justify-between p-4">
         <span className="font-bold">{t("visit2.score")}</span>
         <span className={`text-2xl font-bold ${score >= 75 ? "text-ok" : score >= 50 ? "text-warn" : "text-danger"}`}>
@@ -601,6 +647,37 @@ export function CentreVisitPage() {
       <HoldButton label={t("visit2.save")} icon="check" disabled={!ready} onDone={save} />
       {!ready && <p className="text-center text-sm text-muted">{t("visit2.finish_first")}</p>}
     </OfficerScreen>
+  );
+}
+
+/** Children the server picked at random for the supervisor to weigh again, to check the worker's measurements. */
+function Remeasure({ awc }: { awc: string }) {
+  const { t } = useTranslation("common");
+  const dateText = useDateText();
+  const [result, reload] = useLoad(`audit-sample:${awc}`, () =>
+    apiClient.get<RandomAuditSampleResponse>("/api/v1/analytics/random-audit-sample?sample_size=50"),
+  );
+  return (
+    <section className="card flex flex-col gap-2 p-4">
+      <h2 className="font-bold">3. {t("remeasure.title")}</h2>
+      <LoadView result={result} reload={reload}>
+        {(data) => {
+          const items = data.items.filter((item) => item.awc_id === awc);
+          return items.length === 0 ? (
+            <Empty>{t("remeasure.none")}</Empty>
+          ) : (
+            <ul className="flex flex-col divide-y divide-line">
+              {items.map((item) => (
+                <li key={item.measurement_id} className="flex min-h-[52px] items-center justify-between gap-2">
+                  <span className="font-mono font-semibold">{item.pseudonym_id}</span>
+                  <span className="text-sm text-muted">{t("remeasure.last", { date: dateText(item.measurement_date) })}</span>
+                </li>
+              ))}
+            </ul>
+          );
+        }}
+      </LoadView>
+    </section>
   );
 }
 
@@ -614,7 +691,6 @@ export function CompareCentresPage() {
   return (
     <OfficerScreen title={t("compare.title")} backTo="/centre-report">
       <MonthPicker value={month} onChange={(next) => setParams({ month: next }, { replace: true })} />
-      <p className="text-sm text-muted">{t("compare.how")}</p>
       <LoadView result={result} reload={reload}>
         {({ cases, measured, handovers, scores, centres }) => {
           const rows = centres

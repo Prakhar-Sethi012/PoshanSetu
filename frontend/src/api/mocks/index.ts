@@ -1,5 +1,6 @@
 import { resetPortalState } from "./portalState";
 import type {
+  CaseStatus,
   AcknowledgementAssuranceLevel,
   AcknowledgementMethod,
   BeneficiaryAckRecord,
@@ -754,6 +755,34 @@ export const MOCK_QUALITY_SCORES: QualityScoreRow[] = [
     trailing_30d_count: 14,
     valid_rate_pct: 82.5,
     copy_paste_rate_pct: 18.0,
+  },
+  {
+    awc_id: "AWC-GDC-002",
+    sector_id: "GDC-SEC-01",
+    computed_date: "2026-11-28",
+    quality_score: 78.4,
+    digit_heaping_pct: 22.0,
+    digit_heaping_alert: false,
+    scale_drift_alert: false,
+    mean_whz_shift: 0.05,
+    trailing_90d_count: 31,
+    trailing_30d_count: 11,
+    valid_rate_pct: 90.3,
+    copy_paste_rate_pct: 2.0,
+  },
+  {
+    awc_id: "AWC-GDC-004",
+    sector_id: "GDC-SEC-01",
+    computed_date: "2026-11-28",
+    quality_score: 58.9,
+    digit_heaping_pct: 41.0,
+    digit_heaping_alert: true,
+    scale_drift_alert: false,
+    mean_whz_shift: 0.21,
+    trailing_90d_count: 27,
+    trailing_30d_count: 9,
+    valid_rate_pct: 79.1,
+    copy_paste_rate_pct: 9.5,
   },
 ];
 
@@ -2317,7 +2346,7 @@ function buildPostDischargeTimeline(
 function mockCase(caseId: string): CaseNamedResponse {
   return {
     ...MOCK_CASE_DETAIL,
-    ...MOCK_CASES.find((item) => item.case_id === caseId),
+    ...[...MOCK_CASES, ...SECTOR_SAMPLE.cases].find((item) => item.case_id === caseId),
     case_id: caseId,
     ...mockChanges.get(caseId),
   };
@@ -2593,7 +2622,7 @@ export function getMockFixture<T>(
     const qp = new URLSearchParams(queryString);
     const wantedStatus = qp.get("status");
     const wantedPid = qp.get("pseudonym_id");
-    const filtered = getLiveMockCases().filter(
+    const filtered = [...getLiveMockCases(), ...sectorExtra(effectiveRole).cases].filter(
       (item) => (!wantedStatus || item.status === wantedStatus) && (!wantedPid || item.pseudonym_id === wantedPid),
     );
     return {
@@ -2819,7 +2848,7 @@ export function getMockFixture<T>(
   if (m === "GET" && normalized === "/api/v1/handovers") {
     const status = new URLSearchParams(queryString).get("status");
     const seeded = MOCK_HANDOVERS.map((h) => mockHandoverOverrides.get(h.handover_id) ?? withMockRecords(h));
-    const all = [...mockGiven().map(givenToHandover), ...seeded];
+    const all = [...mockGiven().map(givenToHandover), ...seeded, ...sectorExtra(effectiveRole).handovers];
     const items = all.filter((item) => !status || item.status === status);
     return { ...MOCK_HANDOVER_LIST, items, total: items.length } as T;
   }
@@ -2833,14 +2862,21 @@ export function getMockFixture<T>(
     const recentCompleted = recent.filter(
       (item) => item.status === "VERIFIED_COMPLETED" || item.status === "FALLBACK_COMPLETED" || item.status === "VERIFIED_BY_ASHA_COSIGN",
     ).length;
+    const extra = sectorExtra(effectiveRole).handovers;
+    const extraCount = (status: string) => extra.filter((item) => item.status === status).length;
     return {
       ...MOCK_HANDOVER_KPI,
-      verified_deliveries: MOCK_HANDOVER_KPI.verified_deliveries + completedSeeds + recentCompleted,
-      pending_ack: Math.max(0, MOCK_HANDOVER_KPI.pending_ack - completedSeeds + recentPending),
-      total_handovers: MOCK_HANDOVER_KPI.total_handovers + recent.length,
+      verified_deliveries:
+        MOCK_HANDOVER_KPI.verified_deliveries + completedSeeds + recentCompleted + extraCount("VERIFIED_COMPLETED") +
+        extraCount("FALLBACK_COMPLETED") + extraCount("VERIFIED_BY_ASHA_COSIGN") + extraCount("FLAGGED_FOR_REVIEW"),
+      pending_ack: Math.max(0, MOCK_HANDOVER_KPI.pending_ack - completedSeeds + recentPending) + extraCount("PENDING_BENEFICIARY_ACK"),
+      disputed: MOCK_HANDOVER_KPI.disputed + extraCount("DISPUTED"),
+      expired_unconfirmed: MOCK_HANDOVER_KPI.expired_unconfirmed + extraCount("EXPIRED_UNCONFIRMED"),
+      total_handovers: MOCK_HANDOVER_KPI.total_handovers + recent.length + extra.length,
       flagged_for_review_count:
-        (MOCK_HANDOVER_KPI.flagged_for_review_count ?? 0) + recent.filter((item) => item.flagged_for_review).length,
+        (MOCK_HANDOVER_KPI.flagged_for_review_count ?? 0) + recent.filter((item) => item.flagged_for_review).length + extraCount("FLAGGED_FOR_REVIEW"),
       fallback_completed_count:
+        extraCount("FALLBACK_COMPLETED") +
         (MOCK_HANDOVER_KPI.fallback_completed_count ?? 0) +
         seedConfirmed.filter((item) => item.status === "FALLBACK_COMPLETED").length +
         recent.filter((item) => item.status === "FALLBACK_COMPLETED").length,
@@ -3110,7 +3146,7 @@ export function getMockFixture<T>(
     } as T;
   }
   if (m === "GET" && normalized === "/api/v1/ingest/batches") {
-    return MOCK_INGESTION_BATCHES as T;
+    return [...MOCK_INGESTION_BATCHES, ...SAMPLE_UPLOADS] as T;
   }
   if (m === "GET" && /^\/api\/v1\/ingest\/batches\/[^/]+\/receipt$/.test(normalized)) {
     return MOCK_INGESTION_BATCHES[0] as T;
@@ -3118,7 +3154,7 @@ export function getMockFixture<T>(
   if (m === "GET" && normalized === "/api/v1/measurements") {
     const qp = new URLSearchParams(queryString);
     const wantedPid = qp.get("pseudonym_id");
-    const items = MOCK_MEASUREMENTS.filter((item) => {
+    const items = [...MOCK_MEASUREMENTS, ...sectorExtra(effectiveRole).measurements].filter((item) => {
       if (wantedPid && item.pseudonym_id !== wantedPid) return false;
       if (effectiveRole === "PHC_MO" && !isPhcConsentActive(item.pseudonym_id)) return false;
       return true;
@@ -3137,7 +3173,7 @@ export function getMockFixture<T>(
     return [MOCK_QUALITY_EVALUATION] as T;
   }
   if (m === "GET" && normalized === "/api/v1/quality/awc-scores") {
-    return MOCK_QUALITY_SCORES as T;
+    return [...MOCK_QUALITY_SCORES, ...sectorExtra(effectiveRole).scores] as T;
   }
   if (m === "GET" && normalized === "/api/v1/quality/scale-drift-alerts") {
     return MOCK_QUALITY_SCORES.filter((q) => q.scale_drift_alert) as T;
@@ -3273,29 +3309,38 @@ export function getMockFixture<T>(
     } as T;
   }
   if (m === "GET" && normalized === "/api/v1/analytics/random-audit-sample") {
+    const pick = (n: number, awc: string, date: string, whz: number) => ({
+      pseudonym_id: `PS-GDC-AUDIT${String(n).padStart(2, "0")}`,
+      awc_id: awc,
+      village_lgd_code: "538401",
+      sector_id: "GDC-SEC-01",
+      block_id: "GDC-BLK-01",
+      measurement_id: `MEAS-AUDIT-${String(n).padStart(2, "0")}`,
+      measurement_date: date,
+      whz,
+      waz: whz - 0.1,
+      haz: whz - 0.2,
+      care_level: "ROUTINE_AWC",
+      quality_status: "VALID",
+    });
+    const items = [
+      pick(1, "AWC-GDC-001", "2026-11-25", -0.35),
+      pick(2, "AWC-GDC-001", "2026-11-20", 0.1),
+      pick(3, "AWC-GDC-002", "2026-11-27", -0.6),
+      pick(4, "AWC-GDC-004", "2026-11-17", -0.9),
+      pick(5, "AWC-GDC-004", "2026-11-14", -0.2),
+      pick(6, "AWC-GDC-007", "2026-11-27", -1.1),
+      pick(7, "AWC-GDC-007", "2026-11-20", -0.4),
+    ];
     return {
       computed_at: "2026-11-28T11:00:00Z",
       requested_sample_size: 10,
-      sample_size: 1,
+      sample_size: items.length,
       criteria: "NORMAL_VALID_UNFLAGGED",
-      items: [
-        {
-          pseudonym_id: "PS-GDC-AUDIT01",
-          awc_id: "AWC-GDC-001",
-          village_lgd_code: "538401",
-          sector_id: "GDC-SEC-01",
-          block_id: "GDC-BLK-01",
-          measurement_id: "MEAS-AUDIT-01",
-          measurement_date: "2026-11-25",
-          whz: -0.35,
-          waz: -0.4,
-          haz: -0.5,
-          care_level: "ROUTINE_AWC",
-          quality_status: "VALID",
-        },
-      ],
+      items,
     } as T;
   }
+
   if (
     (m === "GET" && normalized === "/api/v1/analytics/cross-portal-dropoffs") ||
     (m === "POST" && normalized === "/api/v1/analytics/cross-portal-dropoffs/reconcile")
@@ -3381,3 +3426,197 @@ export function getMockFixture<T>(
 
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// A realistic sector for officers: every centre gets its own children, three months of
+// measurements, open cases and ration handovers. Only Supervisor, CDPO and DPO see it, so the
+// worker and ASHA screens keep their small hand-written sample.
+// ---------------------------------------------------------------------------
+
+const SECTOR_ROLES = ["SUPERVISOR", "CDPO", "DPO"];
+const SAMPLE_BASE = Date.UTC(2026, 10, 28, 9, 0, 0);
+const DAY = 86_400_000;
+
+const CHILD_NAMES = ["Aditya", "Saanvi", "Arjun", "Diya", "Kabir", "Ishita", "Rohan", "Anvi", "Om", "Pari", "Yash", "Kavya", "Dev", "Siya", "Aryan", "Myra", "Shaurya", "Navya", "Reyansh", "Tara"];
+const MOTHER_NAMES = ["Sunita", "Rekha", "Lata", "Kavita", "Meena", "Savita", "Anita", "Pooja", "Jyoti", "Vandana", "Sarita", "Asha", "Usha", "Manisha", "Kalpana"];
+const SURNAMES = ["Madavi", "Atram", "Kumre", "Usendi", "Pendam", "Gedam", "Korami", "Naitam", "Tekam", "Uikey", "Sidam", "Kodape", "Mesram", "Dhurve", "Wadde"];
+const SAMPLE_CENTRES = ["AWC-GDC-002", "AWC-GDC-003", "AWC-GDC-004", "AWC-GDC-005", "AWC-GDC-006", "AWC-GDC-007", "AWC-GDC-008", "AWC-GDC-009", "AWC-GDC-010"];
+
+/** Same numbers every load, so the sample does not change between visits. */
+function sampleRandom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state / 2147483648;
+  };
+}
+
+const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+const day = (ms: number) => iso(ms).slice(0, 10);
+const round1 = (value: number) => Math.round(value * 10) / 10;
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
+function buildSectorSample() {
+  const rand = sampleRandom(20261128);
+  const cases: CaseNamedListItem[] = [];
+  const measurements: MeasurementRecord[] = [];
+  const handovers: HandoverEvent[] = [];
+  let caseNo = 100;
+  let hoNo = 100;
+  SAMPLE_CENTRES.forEach((awc, centreIndex) => {
+    const code = awc.replace("AWC-", "");
+    const count = 6 + Math.floor(rand() * 4);
+    for (let child = 0; child < count; child += 1) {
+      const pid = `PS-${code.replace("-", "")}-${String(child + 1).padStart(3, "0")}`;
+      const surname = SURNAMES[(centreIndex * 3 + child) % SURNAMES.length];
+      const name = `${CHILD_NAMES[(centreIndex * 7 + child * 3) % CHILD_NAMES.length]} ${surname}`;
+      const mother = `${MOTHER_NAMES[(centreIndex * 5 + child) % MOTHER_NAMES.length]} ${surname}`;
+      const roll = rand();
+      // About 1 in 10 children SAM, 2 in 10 MAM, the rest normal.
+      const kind = roll < 0.1 ? "sam" : roll < 0.3 ? "mam" : "normal";
+      const whzNow = kind === "sam" ? -3.1 - rand() * 0.8 : kind === "mam" ? -2.1 - rand() * 0.8 : -1.4 + rand() * 1.8;
+      const muacNow = kind === "sam" ? 10.6 + rand() * 0.8 : kind === "mam" ? 11.6 + rand() * 0.8 : 12.7 + rand() * 2;
+      const months = 8 + Math.floor(rand() * 40);
+      const height = 66 + months * 0.75 + rand() * 4;
+      [60, 30, 2].forEach((daysAgo, visit) => {
+        const drift = (2 - visit) * (kind === "normal" ? 0.05 : 0.25);
+        const whz = round2(whzNow + drift);
+        const when = SAMPLE_BASE - daysAgo * DAY - Math.floor(rand() * 4) * DAY;
+        measurements.push({
+          measurement_id: `MEAS-${code}-${String(child + 1).padStart(3, "0")}-${visit}`,
+          pseudonym_id: pid,
+          awc_id: awc,
+          measurement_date: day(when),
+          poshan_sync_timestamp: iso(when + 2 * 3600_000),
+          ingested_at: iso(when + 3 * 3600_000),
+          weight_kg: round1(6 + months * 0.17 + whz * 0.6 + rand() * 0.4),
+          height_cm: round1(height - (2 - visit) * 1.2),
+          posture: months < 24 ? "RECUMBENT" : "STANDING",
+          muac_cm: round1(muacNow + drift * 0.4),
+          oedema_grade: "NONE",
+          feeding_difficulty_flag: kind === "sam" && rand() < 0.5,
+          whz,
+          waz: round2(whz - 0.3 + rand() * 0.4),
+          haz: round2(-1.2 + rand() * 1.4),
+          baz: round2(whz + 0.1),
+          quality_status: "VALID",
+          source: "POSHAN_EXPORT",
+          client_event_id: null,
+          consent_active: rand() < 0.85,
+        });
+      });
+      if (kind !== "normal") {
+        caseNo += 1;
+        const complicated = kind === "sam" && rand() < 0.4;
+        const created = SAMPLE_BASE - Math.floor(rand() * 20) * DAY;
+        const status: CaseStatus = complicated
+          ? rand() < 0.6
+            ? "REFERRED"
+            : "IN_NRC_CARE"
+          : kind === "sam"
+            ? "CONFIRMED_CASE"
+            : rand() < 0.5
+              ? "FLAGGED"
+              : "IN_FOLLOWUP";
+        cases.push({
+          view: "named",
+          case_id: `CASE-GDC-${caseNo}`,
+          pseudonym_id: pid,
+          awc_id: awc,
+          village_lgd_code: String(538401 + centreIndex),
+          sector_id: "GDC-SEC-01",
+          block_id: "GDC-BLK-01",
+          phc_id: "PHC-GDC-01",
+          status,
+          tier1_primary_flag: complicated ? "SAM_COMPLICATED" : kind === "sam" ? "SAM_UNCOMPLICATED" : "MAM",
+          care_level: complicated ? "EXPRESS_LANE_NRC" : kind === "sam" ? "SAM_UNCOMPLICATED_AWC_PHC" : "MAM_SUW_MONITORING",
+          is_express_lane: complicated,
+          is_overflow_queue: false,
+          owner_user_id: complicated ? "MO-PHC-0012" : `AWW-${code}`,
+          owner_role: complicated ? "PHC_MO" : "AWW",
+          sla_due_at: iso(created + (complicated ? 24 : 16 * 24) * 3600_000),
+          escalation_level: complicated ? 1 : 0,
+          acknowledged_at: rand() < 0.5 ? iso(created + 2 * 3600_000) : null,
+          created_at: iso(created),
+          child_name: name,
+          mother_name: mother,
+        } as CaseNamedListItem);
+      }
+      // Take-home ration this month and last month.
+      [3, 33].forEach((daysAgo) => {
+        hoNo += 1;
+        const pick = rand();
+        const status: HandoverStatus =
+          pick < 0.68
+            ? "VERIFIED_COMPLETED"
+            : pick < 0.8
+              ? "PENDING_BENEFICIARY_ACK"
+              : pick < 0.87
+                ? "FALLBACK_COMPLETED"
+                : pick < 0.91
+                  ? "VERIFIED_BY_ASHA_COSIGN"
+                  : pick < 0.95
+                    ? "DISPUTED"
+                    : pick < 0.98
+                      ? "EXPIRED_UNCONFIRMED"
+                      : "FLAGGED_FOR_REVIEW";
+        const when = SAMPLE_BASE - daysAgo * DAY - Math.floor(rand() * 3) * DAY;
+        const qr = rand() > 0.1;
+        const done = !["PENDING_BENEFICIARY_ACK", "DISPUTED", "EXPIRED_UNCONFIRMED"].includes(status);
+        handovers.push({
+          handover_id: `HO-${code}-${hoNo}`,
+          pseudonym_id: pid,
+          awc_id: awc,
+          aww_user_id: `AWW-${code}`,
+          batch_id: `THR-${day(when).slice(2, 7).replace("-", "")}-${String(centreIndex + 2).padStart(2, "0")}`,
+          item_type: "THR_ENERGIZED_MIX",
+          status,
+          verification_path:
+            status === "VERIFIED_COMPLETED" ? (rand() < 0.6 ? "MOTHER_OTP" : "ONE_TAP_SMS") : status === "VERIFIED_BY_ASHA_COSIGN" ? "ASHA_COSIGN" : status === "FALLBACK_COMPLETED" ? "OFFLINE_CANVAS" : null,
+          audio_played_flag: true,
+          captured_at_device_utc: iso(when),
+          initiated_at: iso(when),
+          verified_at: done ? iso(when + 40 * 60_000) : null,
+          verified_by_user_id: done ? (status === "VERIFIED_BY_ASHA_COSIGN" ? `ASHA-${code}` : null) : null,
+          child_qr_present: qr,
+          no_qr_reason: qr ? null : rand() < 0.5 ? "CARD_FORGOTTEN" : "CARD_LOST",
+          qr_reissue_recommended: !qr && rand() < 0.3,
+          allowed_verification_paths: ["MOTHER_OTP", "ONE_TAP_SMS", "OFFLINE_CANVAS", "ASHA_COSIGN"],
+          flagged_for_review: status === "FLAGGED_FOR_REVIEW",
+        });
+      });
+    }
+  });
+  const scores: QualityScoreRow[] = SAMPLE_CENTRES.filter((awc) => !MOCK_QUALITY_SCORES.some((row) => row.awc_id === awc)).map((awc, index) => {
+    const score = round1(62 + rand() * 34);
+    const heaping = score < 72 && rand() < 0.6;
+    return {
+      awc_id: awc,
+      sector_id: "GDC-SEC-01",
+      computed_date: "2026-11-28",
+      quality_score: score,
+      digit_heaping_pct: round1(heaping ? 35 + rand() * 15 : 8 + rand() * 15),
+      digit_heaping_alert: heaping,
+      scale_drift_alert: score < 68 && index % 2 === 0,
+      mean_whz_shift: round2(-0.1 + rand() * 0.3),
+      trailing_90d_count: 20 + Math.floor(rand() * 25),
+      trailing_30d_count: 7 + Math.floor(rand() * 9),
+      valid_rate_pct: round1(score > 80 ? 92 + rand() * 6 : 78 + rand() * 10),
+      copy_paste_rate_pct: round1(score < 70 ? 6 + rand() * 8 : rand() * 3),
+    };
+  });
+  return { cases, measurements, handovers, scores };
+}
+
+const SECTOR_SAMPLE = buildSectorSample();
+
+/** Extra records an officer sees on top of the hand-written sample. */
+function sectorExtra(role: string) {
+  return SECTOR_ROLES.includes(role) ? SECTOR_SAMPLE : { cases: [], measurements: [], handovers: [], scores: [] };
+}
+
+/** Past Poshan Tracker uploads, so the upload page has a history. */
+const SAMPLE_UPLOADS: IngestionReceipt[] = [
+  { ...MOCK_INGESTION_BATCHES[0], batch_id: "BATCH-CSV-20261028-01", total_rows: 134, new_rows: 121, skipped_duplicates: 9, routed_express_lane: 2, routed_splink: 1, row_errors: [{ row_index: 47, error: "Height missing" }, { row_index: 88, error: "Date of birth after measurement date" }], created_at: "2026-10-28T08:10:00Z" },
+  { ...MOCK_INGESTION_BATCHES[0], batch_id: "BATCH-CSV-20260929-01", total_rows: 118, new_rows: 115, skipped_duplicates: 3, routed_express_lane: 1, routed_splink: 0, row_errors: [], created_at: "2026-09-29T07:55:00Z" },
+];

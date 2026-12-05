@@ -10,12 +10,15 @@ import type {
   PhcInboxResponse,
 } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
+import { Icon } from "../../../core/ui/Icon";
 import { newEventId } from "../../../core/outbox";
 import { QrInput } from "../../../core/ui/capture";
 import { AskBox, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../../core/ui/forms";
 import { FieldError, SectionTitle, Empty } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
+import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
+import { centreWorkers, newId, readNotes, saveNotes } from "../supervisor/supervisorStore";
 import { GrowthTable, useDateText } from "../../frontline/ChildPages";
 import { dueState, flagTone, personName } from "../../frontline/people";
 import { caseIdFromSlip, dischargeProblem, OfficerScreen, Tile } from "../shared";
@@ -31,7 +34,7 @@ export function InboxPage() {
           <>
             <div className="grid grid-cols-3 gap-2">
               <Tile value={inbox.express_lane.length} label={t("work.tab_urgent")} tone="danger" />
-              <Tile value={inbox.same_day_overflow.length} label={t("inbox.today")} tone="warn" />
+              <Tile value={inbox.same_day_overflow.length + inbox.routine_referrals.length} label={t("inbox.today")} tone="warn" />
               <Tile value={`${inbox.daily_cap_used}/${inbox.daily_cap_limit}`} label={t("inbox.limit")} />
             </div>
             {inbox.batch_triage_active && (
@@ -45,8 +48,7 @@ export function InboxPage() {
               </Link>
             )}
             <Group title={t("work.tab_urgent")} items={inbox.express_lane} />
-            <Group title={t("inbox.today")} items={inbox.same_day_overflow} />
-            <Group title={t("inbox.other")} items={inbox.routine_referrals} />
+            <Group title={t("inbox.today")} items={[...inbox.same_day_overflow, ...inbox.routine_referrals]} />
           </>
         )}
       </LoadView>
@@ -157,11 +159,33 @@ function OfficerCase({
   const closed = item.status.startsWith("CLOSED_");
   const treats = role === "PHC_MO" || role === "SUPERVISOR";
 
-  const acknowledge = () =>
+  const acknowledge = (message = t("inbox.seen_done")) =>
     submit.run(async () => {
       setItem(await apiClient.post<CaseDetail>(`${api}/acknowledge`, { transition_key: ackKey }));
-      toast(t("inbox.seen_done"));
+      toast(message);
     });
+  // A supervisor marks a case seen only after checking the child or handing it to a worker.
+  const [how, setHow] = useState<"verify" | "assign" | null>(null);
+  const [worker, setWorker] = useState("");
+  const [childPhoto, setChildPhoto] = useState<Photo | null>(null);
+  const workers = centreWorkers(item.awc_id);
+  const assign = () => {
+    const chosen = workers.find((one) => one.id === worker);
+    if (!chosen) return;
+    const note = {
+      id: newId("NOTE"),
+      awc: item.awc_id,
+      text: t("check.assign_note", { name: who.name }),
+      due: null,
+      at: new Date().toISOString(),
+      from: role,
+      done: false,
+      to: chosen.id,
+      toName: chosen.name,
+    };
+    if (!saveNotes([note, ...readNotes()])) return;
+    void acknowledge(t("check.assigned", { name: chosen.name }));
+  };
 
   const askAdmit = () => {
     const kg = readNumber(weight, 0.3, 50);
@@ -223,10 +247,65 @@ function OfficerCase({
         </section>
       )}
       <FieldError id="officer-error">{submit.error}</FieldError>
-      {!closed && !item.acknowledged_at && (
+      {!closed && !item.acknowledged_at && role !== "SUPERVISOR" && (
         <button type="button" className="btn-primary" disabled={submit.busy} onClick={() => void acknowledge()}>
           {t("inbox.mark_seen")}
         </button>
+      )}
+      {!closed && !item.acknowledged_at && role === "SUPERVISOR" && (
+        <section className="card flex flex-col gap-3 p-4">
+          <h2 className="font-bold">{t("check.title")}</h2>
+          <div className="grid grid-cols-2 gap-2">
+            {(["verify", "assign"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={how === value}
+                className={`flex min-h-[56px] items-center justify-center gap-2 rounded-xl border-2 px-2 font-semibold ${
+                  how === value ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+                }`}
+                onClick={() => setHow(value)}
+              >
+                <Icon name={value === "verify" ? "check" : "user"} size={20} />
+                {t(`check.${value}`)}
+              </button>
+            ))}
+          </div>
+          {how === "verify" && (
+            <>
+              <PhotoProof label={t("check.photo")} value={childPhoto} onChange={setChildPhoto} />
+              <HoldButton
+                label={t("check.verify_done")}
+                icon="check"
+                disabled={submit.busy || !childPhoto}
+                onDone={() => void acknowledge(t("check.verified"))}
+              />
+              {!childPhoto && <p className="text-center text-sm text-muted">{t("check.photo_first")}</p>}
+            </>
+          )}
+          {how === "assign" && (
+            <>
+              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("note.to")}>
+                {workers.map((one) => (
+                  <button
+                    key={one.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={worker === one.id}
+                    className={`flex min-h-[56px] flex-col items-start justify-center rounded-xl border-2 px-3 text-left ${
+                      worker === one.id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+                    }`}
+                    onClick={() => setWorker(one.id)}
+                  >
+                    <span className="font-bold leading-tight">{one.name}</span>
+                    <span className="text-sm text-muted">{t(`roles.${one.role}`)}</span>
+                  </button>
+                ))}
+              </div>
+              <HoldButton label={t("check.assign_done")} icon="right" disabled={submit.busy || !worker} onDone={assign} />
+            </>
+          )}
+        </section>
       )}
       {treats && item.status === "REFERRED" && (
         <Link to={`/arrival?case=${path}`} className="btn-outline">
@@ -235,14 +314,19 @@ function OfficerCase({
       )}
       {treats && CAN_ADMIT.includes(item.status) && (
         <section className="card flex flex-col gap-4 p-4">
-          <h2 className="font-bold">{t("officer.admit")}</h2>
+          <h2 className="flex items-center gap-2 font-bold">
+            <Icon name="heart" size={20} />
+            {t("officer.admit")}
+          </h2>
           <TextField
             label={t("officer.admission_kg")}
             inputMode="decimal"
+            placeholder="7.4"
             value={weight}
-            error={bad ? t("number", { ns: "errors" }) : null}
+            error={bad ? t("officer.weight_range") : null}
             onChange={(event) => {
-              setWeight(event.target.value);
+              setWeight(event.target.value.replace(/[^\d.]/g, ""));
+              setBad(false);
               setAsking(false);
             }}
           />
@@ -255,7 +339,7 @@ function OfficerCase({
               onNo={() => setAsking(false)}
             />
           ) : (
-            <button type="button" className="btn-outline" onClick={askAdmit}>
+            <button type="button" className="btn-primary" disabled={!weight} onClick={askAdmit}>
               {t("officer.admit")}
             </button>
           )}

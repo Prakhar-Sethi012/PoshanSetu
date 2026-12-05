@@ -80,6 +80,7 @@ import {
   SameChildPage,
   SupervisorHome,
   UploadPage,
+  EmergencyCasesPage,
 } from "./portals/oversight/supervisor/SupervisorPages";
 
 function Loading() {
@@ -170,6 +171,7 @@ export default function App() {
         <Route path="/family/verify" element={<FamilyOnly><FamilyVerifyPage /></FamilyOnly>} />
         <Route path="/family/consent" element={<FamilyOnly><FamilyConsentPage /></FamilyOnly>} />
         <Route path="/family/profile" element={<FamilyOnly><FamilyProfilePage /></FamilyOnly>} />
+        <Route path="/family/mobile" element={<FamilyOnly><UpdateMobilePage /></FamilyOnly>} />
         <Route path="/family/help" element={<FamilyHelpPage />} />
         <Route path="/ack/:token" element={<AckPage />} />
         <Route path="/help" element={<HelpPage />} />
@@ -198,6 +200,7 @@ export default function App() {
           <Route path="/cases/:caseId/discharge" element={<DischargePage />} />
         </Route>
         <Route element={<RoleOnly roles={["SUPERVISOR", "CDPO"]} />}>
+          <Route path="/emergency" element={<EmergencyCasesPage />} />
           <Route path="/same-child" element={<SameChildPage />} />
           <Route path="/same-child/:reviewId" element={<SameChildCheckPage />} />
           <Route path="/upload" element={<UploadPage />} />

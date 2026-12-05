@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
-import { ApiError, apiClient } from "../../api/client";
+import { ApiError } from "../../api/client";
 import type { Principal, Role } from "../../api/types";
 import { homePathForRole, useAuth } from "../../core/auth/AuthContext";
 import { errorKey } from "../../core/errors";
@@ -20,7 +20,7 @@ export default function LoginPage() {
   const { t } = useTranslation(["common", "errors"]);
   const { persona = "" } = useParams();
   const navigate = useNavigate();
-  const { login, demoLogin } = useAuth();
+  const { login } = useAuth();
   const [loginId, setLoginId] = useState("");
   const [mpin, setMpin] = useState("");
   const [visible, setVisible] = useState(false);
@@ -30,8 +30,6 @@ export default function LoginPage() {
   const role = PERSONA_ROLE[persona];
   if (!role) return <Navigate to="/" replace />;
 
-  const isMock = apiClient.getMode() === "mock";
-  const showDemoLogin = isMock || import.meta.env.VITE_ENV === "demo";
 
   const run = async (signIn: () => Promise<Principal>) => {
     setBusy(true);
@@ -127,24 +125,7 @@ export default function LoginPage() {
             {t(busy ? "ui.loading" : "login.submit")}
             {!busy && <Icon name="right" />}
           </button>
-          {showDemoLogin && (
-            <button
-              type="button"
-              className="btn-outline"
-              disabled={busy}
-              onClick={() => void run(() => demoLogin(role))}
-            >
-              {t("login.demo_button")}
-            </button>
-          )}
         </form>
-        <Link
-          to={`/help?topic=login&from=${encodeURIComponent(`/login/${persona}`)}`}
-          className="btn-outline"
-        >
-          <Icon name="help" />
-          {t("login.need_help")}
-        </Link>
       </Main>
     </Screen>
   );
