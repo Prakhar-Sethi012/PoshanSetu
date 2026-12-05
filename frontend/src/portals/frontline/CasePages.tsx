@@ -71,7 +71,7 @@ export function CasePage() {
     <Screen nav>
       <Header
         title={t("case.title")}
-        backTo={role === "ASHA" ? "/home" : "/worklist"}
+        backTo={role === "ASHA" ? "/asha/referrals" : "/worklist"}
         action={<LanguageSelect />}
       />
       <Main>
@@ -157,10 +157,12 @@ export function CasePage() {
                   />
                 )}
                 <FieldError id="refer-error">{refer.error}</FieldError>
-                <Link to={`${child}/measure`} className="btn-outline">
-                  <Icon name="scale" size={20} />
-                  {t("measure.title")}
-                </Link>
+                {role !== "ASHA" && (
+                  <Link to={`${child}/measure`} className="btn-outline">
+                    <Icon name="scale" size={20} />
+                    {t("measure.title")}
+                  </Link>
+                )}
                 <Link to={child} className="btn-outline">
                   {t("person.open")}
                 </Link>
@@ -288,7 +290,7 @@ export function CloseCasePage() {
         transition_key: key,
       });
       toast(t("close.done"));
-      navigate(principal.role === "ASHA" ? "/home" : "/worklist", { replace: true });
+      navigate(principal.role === "ASHA" ? "/asha/referrals" : "/worklist", { replace: true });
     }).then(() => setAsking(false));
 
   return (
