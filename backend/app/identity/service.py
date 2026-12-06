@@ -5,15 +5,18 @@ import re
 from typing import Literal
 from uuid import uuid4
 from fastapi import HTTPException
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.consent.service import active_consent_filters, get_active_phc_consent_map
 from app.core.config import get_settings
 from app.identity.crypto import (
     compute_phonetic_surname,
     decrypt_pii,
     encrypt_pii,
+    hmac_aadhaar,
     hmac_abha,
+    mask_aadhaar_last4,
     mask_abha_display,
 )
 from app.identity.lgd_registry import validate_mint_lgd_hierarchy
@@ -22,16 +25,24 @@ from app.identity.models import (
     Beneficiary,
     BeneficiaryPii,
     ConsentGrant,
+    DpdpErasureRequest,
     GuardianContact,
 )
 from app.identity.schemas import (
     BeneficiaryDetailNamedResponse,
     BeneficiaryDetailProjection,
     BeneficiaryDetailPseudonymisedResponse,
+    BeneficiaryIdsBindRequest,
+    BeneficiaryIdsBindResponse,
+    BeneficiaryListResponse,
     BeneficiaryPhcConsentedResponse,
+    BeneficiaryUpdateRequest,
+    DpdpErasureRequestPayload,
+    DpdpErasureResponse,
 )
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import Principal, apply_rls_context, set_system_rls_context
+from app.shared.clock import get_now
 from app.shared.enums import Role
 from app.shared.identity_stub import (
     BeneficiaryMintDTO,
@@ -315,7 +326,10 @@ class IdentityService:
     ) -> BeneficiaryDetailProjection:
         await apply_rls_context(db, principal)
         beneficiary = await db.scalar(
-            select(Beneficiary).where(Beneficiary.pseudonym_id == pseudonym_id)
+            select(Beneficiary).where(
+                Beneficiary.pseudonym_id == pseudonym_id,
+                Beneficiary.deleted_at.is_(None),
+            )
         )
         if beneficiary is None:
             raise HTTPException(status_code=404, detail="Beneficiary not found")
@@ -341,8 +355,8 @@ class IdentityService:
                     )
                     .where(
                         BeneficiaryPii.pseudonym_id == pseudonym_id,
-                        ConsentGrant.status == "ACTIVE",
                         ConsentGrant.phc_referral_sharing.is_(True),
+                        *active_consent_filters(get_now()),
                     )
                     .order_by(ConsentGrant.granted_at.desc())
                     .limit(1)
@@ -400,6 +414,463 @@ class IdentityService:
         await db.commit()
         return project_beneficiary_detail(
             principal, beneficiary, pii_row=pii_row, contact=contact
+        )
+
+    async def list_beneficiaries(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        *,
+        awc_id: str | None = None,
+        beneficiary_type: str | None = None,
+        status: str | None = None,
+        include_deleted: bool = False,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> BeneficiaryListResponse:
+        await apply_rls_context(db, principal)
+        filters = [Beneficiary.merged_into_pseudonym_id.is_(None)]
+        if not include_deleted:
+            filters.append(Beneficiary.deleted_at.is_(None))
+        if awc_id:
+            filters.append(Beneficiary.awc_id == awc_id.strip())
+        if beneficiary_type:
+            filters.append(Beneficiary.beneficiary_type == beneficiary_type.strip())
+        if status:
+            filters.append(Beneficiary.status == status.strip())
+
+        total = int(
+            (
+                await db.scalar(
+                    select(func.count(Beneficiary.pseudonym_id)).where(*filters)
+                )
+            )
+            or 0
+        )
+        rows = (
+            await db.scalars(
+                select(Beneficiary)
+                .where(*filters)
+                .order_by(Beneficiary.created_at.desc(), Beneficiary.pseudonym_id.asc())
+                .limit(limit)
+                .offset(offset)
+            )
+        ).all()
+
+        if principal.role == Role.CDPO or not rows:
+            return BeneficiaryListResponse(
+                items=[project_beneficiary_detail(principal, b) for b in rows],
+                total=total,
+                limit=limit,
+                offset=offset,
+            )
+
+        pids = [b.pseudonym_id for b in rows]
+        pii_map: dict[str, BeneficiaryPii] = {
+            p.pseudonym_id: p
+            for p in (
+                await db.scalars(
+                    select(BeneficiaryPii).where(BeneficiaryPii.pseudonym_id.in_(pids))
+                )
+            ).all()
+        }
+        contact_map: dict[str, GuardianContact] = {
+            c.pseudonym_id: c
+            for c in (
+                await db.scalars(
+                    select(GuardianContact).where(GuardianContact.pseudonym_id.in_(pids))
+                )
+            ).all()
+        }
+        active_phc_pids: set[str] = set()
+        if principal.role == Role.PHC_MO:
+            active_phc_pids = await get_active_phc_consent_map(db, pids)
+
+        items: list[BeneficiaryDetailProjection] = []
+        for ben in rows:
+            pii = pii_map.get(ben.pseudonym_id)
+            contact = contact_map.get(ben.pseudonym_id)
+            if principal.role == Role.PHC_MO:
+                consented = ben.pseudonym_id in active_phc_pids and pii is not None and ben.deleted_at is None
+                items.append(
+                    project_beneficiary_detail(
+                        principal,
+                        ben,
+                        pii_row=pii if consented else None,
+                        contact=contact if consented else None,
+                        consent_active=consented,
+                    )
+                )
+            elif pii is not None and ben.deleted_at is None:
+                items.append(
+                    project_beneficiary_detail(
+                        principal, ben, pii_row=pii, contact=contact
+                    )
+                )
+            else:
+                # Erased/deleted rows retain pseudonymised metadata only when include_deleted=True
+                items.append(
+                    BeneficiaryDetailPseudonymisedResponse(
+                        view="pseudonymised",
+                        pseudonym_id=ben.pseudonym_id,
+                        awc_id=ben.awc_id,
+                        village_lgd_code=ben.village_lgd_code,
+                        sector_id=ben.sector_id,
+                        block_id=ben.block_id,
+                        district_id=ben.district_id,
+                        sex=ben.sex,
+                        dob_year=ben.dob.year,
+                        migration_status=ben.migration_status,
+                        school_going_flag=ben.school_going_flag,
+                    )
+                )
+        return BeneficiaryListResponse(
+            items=items,
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
+
+    async def update_beneficiary(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        pseudonym_id: str,
+        req: BeneficiaryUpdateRequest,
+    ) -> BeneficiaryDetailProjection:
+        await apply_rls_context(db, principal)
+        ben = await db.scalar(
+            select(Beneficiary).where(
+                Beneficiary.pseudonym_id == pseudonym_id,
+                Beneficiary.deleted_at.is_(None),
+            )
+        )
+        if ben is None:
+            raise HTTPException(status_code=404, detail="Beneficiary not found")
+
+        now = get_now()
+        updated_fields: list[str] = []
+        next_awc = req.awc_id or ben.awc_id
+        next_village = req.village_lgd_code or ben.village_lgd_code
+        next_sector = req.sector_id or ben.sector_id
+        next_block = req.block_id or ben.block_id
+        next_district = req.district_id or ben.district_id
+        if any(
+            v is not None
+            for v in (
+                req.awc_id,
+                req.village_lgd_code,
+                req.sector_id,
+                req.block_id,
+                req.district_id,
+            )
+        ):
+            if principal.role == Role.AWW and principal.awc_id and next_awc != principal.awc_id:
+                raise HTTPException(
+                    status_code=403, detail="AWW cannot reassign beneficiary outside own AWC"
+                )
+            validate_mint_lgd_hierarchy(
+                BeneficiaryMintDTO(
+                    source_child_ref=ben.source_child_ref,
+                    awc_id=next_awc,
+                    village_lgd_code=next_village,
+                    sector_id=next_sector,
+                    block_id=next_block,
+                    district_id=next_district,
+                    sex=ben.sex,
+                    dob=ben.dob,
+                    child_name="validation-placeholder",
+                    mother_name="validation-placeholder",
+                )
+            )
+            ben.awc_id = next_awc
+            ben.village_lgd_code = next_village
+            ben.sector_id = next_sector
+            ben.block_id = next_block
+            ben.district_id = next_district
+            updated_fields.append("lgd_scope")
+
+        if req.migration_status is not None:
+            ben.migration_status = req.migration_status
+            updated_fields.append("migration_status")
+        if req.school_going_flag is not None:
+            ben.school_going_flag = req.school_going_flag
+            updated_fields.append("school_going_flag")
+        if req.beneficiary_type is not None:
+            ben.beneficiary_type = req.beneficiary_type
+            updated_fields.append("beneficiary_type")
+        if req.status is not None:
+            ben.status = req.status
+            if req.status == "AGED_OUT" and ben.aged_out_at is None:
+                ben.aged_out_at = now
+            updated_fields.append("status")
+        if req.lactating_since is not None:
+            ben.lactating_since = req.lactating_since
+            updated_fields.append("lactating_since")
+        if req.baby_pseudonym_id is not None:
+            ben.baby_pseudonym_id = req.baby_pseudonym_id
+            updated_fields.append("baby_pseudonym_id")
+        ben.updated_at = now
+
+        if principal.role != Role.CDPO and any(
+            v is not None for v in (req.child_name, req.mother_name, req.guardian_phone)
+        ):
+            pii_row = await db.scalar(
+                select(BeneficiaryPii).where(BeneficiaryPii.pseudonym_id == pseudonym_id)
+            )
+            if pii_row is not None:
+                if req.child_name is not None:
+                    pii_row.child_name_enc = encrypt_pii(req.child_name.strip()).encode("utf-8")
+                    updated_fields.append("child_name")
+                if req.mother_name is not None:
+                    pii_row.mother_name_enc = encrypt_pii(req.mother_name.strip()).encode("utf-8")
+                    pii_row.phonetic_surname = compute_phonetic_surname(req.mother_name)
+                    updated_fields.append("mother_name")
+                pii_row.village_lgd_code = ben.village_lgd_code
+                pii_row.updated_at = now
+            if req.guardian_phone is not None:
+                contact = await db.scalar(
+                    select(GuardianContact).where(GuardianContact.pseudonym_id == pseudonym_id)
+                )
+                clean_phone = req.guardian_phone.strip()
+                last4 = clean_phone[-4:] if len(clean_phone) >= 4 else clean_phone
+                if contact is None:
+                    db.add(
+                        GuardianContact(
+                            contact_id=f"con-{uuid4().hex}",
+                            pseudonym_id=pseudonym_id,
+                            phone_enc=encrypt_pii(clean_phone).encode("utf-8"),
+                            phone_last4=last4,
+                            preferred_locale="mr",
+                        )
+                    )
+                else:
+                    contact.phone_enc = encrypt_pii(clean_phone).encode("utf-8")
+                    contact.phone_last4 = last4
+                updated_fields.append("guardian_phone")
+
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="BENEFICIARY_UPDATED",
+            target_id=pseudonym_id,
+            payload={"role": principal.role.value, "updated_fields": updated_fields},
+        )
+        await db.commit()
+        return await self.get_beneficiary_detail(db, principal, pseudonym_id)
+
+    async def soft_delete_beneficiary(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        pseudonym_id: str,
+    ) -> dict[str, str]:
+        await apply_rls_context(db, principal)
+        ben = await db.scalar(
+            select(Beneficiary).where(
+                Beneficiary.pseudonym_id == pseudonym_id,
+                Beneficiary.deleted_at.is_(None),
+            )
+        )
+        if ben is None:
+            raise HTTPException(status_code=404, detail="Beneficiary not found")
+        now = get_now()
+        ben.deleted_at = now
+        ben.status = "ARCHIVED"
+        ben.updated_at = now
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="BENEFICIARY_SOFT_DELETED",
+            target_id=pseudonym_id,
+            payload={"role": principal.role.value, "deleted_at": now.isoformat()},
+        )
+        await db.commit()
+        return {
+            "pseudonym_id": pseudonym_id,
+            "status": "ARCHIVED",
+            "deleted_at": now.isoformat(),
+        }
+
+    async def bind_beneficiary_ids(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        pseudonym_id: str,
+        req: BeneficiaryIdsBindRequest,
+    ) -> BeneficiaryIdsBindResponse:
+        await apply_rls_context(db, principal)
+        ben = await db.scalar(
+            select(Beneficiary).where(
+                Beneficiary.pseudonym_id == pseudonym_id,
+                Beneficiary.deleted_at.is_(None),
+            )
+        )
+        if ben is None:
+            raise HTTPException(status_code=404, detail="Beneficiary not found")
+        if principal.role == Role.CDPO:
+            raise HTTPException(
+                status_code=403,
+                detail="CDPO cannot bind PII identifiers in pii_vault",
+            )
+
+        now = get_now()
+        pii_row = await db.scalar(
+            select(BeneficiaryPii).where(BeneficiaryPii.pseudonym_id == pseudonym_id)
+        )
+        if pii_row is None:
+            raise HTTPException(status_code=404, detail="Beneficiary PII record not found")
+
+        abha_masked: str | None = None
+        if req.abha_id:
+            ahmac = hmac_abha(req.abha_id)
+            conflict = await db.scalar(
+                select(AbhaToken).where(
+                    AbhaToken.abha_hmac_token == ahmac,
+                    AbhaToken.pseudonym_id != pseudonym_id,
+                )
+            )
+            if conflict is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="ABHA identifier is already bound to another beneficiary",
+                )
+            abha_masked = mask_abha_display(req.abha_id)
+            existing_abha = await db.scalar(
+                select(AbhaToken).where(AbhaToken.pseudonym_id == pseudonym_id)
+            )
+            if existing_abha is None:
+                db.add(
+                    AbhaToken(
+                        token_id=f"abh-{uuid4().hex}",
+                        pseudonym_id=pseudonym_id,
+                        abha_hmac_token=ahmac,
+                        abha_display_enc=encrypt_pii(abha_masked).encode("utf-8"),
+                    )
+                )
+            else:
+                existing_abha.abha_hmac_token = ahmac
+                existing_abha.abha_display_enc = encrypt_pii(abha_masked).encode("utf-8")
+
+        if req.aadhaar_number:
+            pii_row.aadhaar_hmac_token = hmac_aadhaar(req.aadhaar_number)
+            pii_row.aadhaar_last4 = mask_aadhaar_last4(req.aadhaar_number)
+            pii_row.ekyc_verified_at = now
+        pii_row.updated_at = now
+
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="BENEFICIARY_IDS_BOUND",
+            target_id=pseudonym_id,
+            payload={
+                "abha_bound": bool(req.abha_id),
+                "aadhaar_bound": bool(req.aadhaar_number),
+                "aadhaar_last4": pii_row.aadhaar_last4,
+            },
+        )
+        await db.commit()
+        return BeneficiaryIdsBindResponse(
+            pseudonym_id=pseudonym_id,
+            abha_masked=abha_masked,
+            aadhaar_last4=pii_row.aadhaar_last4,
+            ekyc_verified_at=pii_row.ekyc_verified_at,
+        )
+
+    async def erase_beneficiary_dpdp(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        pseudonym_id: str,
+        req: DpdpErasureRequestPayload,
+    ) -> DpdpErasureResponse:
+        await apply_rls_context(db, principal)
+        ben = await db.scalar(
+            select(Beneficiary).where(Beneficiary.pseudonym_id == pseudonym_id)
+        )
+        if ben is None:
+            raise HTTPException(status_code=404, detail="Beneficiary not found")
+
+        now = get_now()
+        erasure_id = f"DPDP-{uuid4().hex[:10].upper()}"
+        erasure_req = DpdpErasureRequest(
+            erasure_id=erasure_id,
+            pseudonym_id=pseudonym_id,
+            requested_by=principal.user_id,
+            requested_role=principal.role.value,
+            reason=req.reason.strip(),
+            status="COMPLETED",
+            requested_at=now,
+            executed_at=now,
+        )
+        db.add(erasure_req)
+
+        # Crypto-shred pii_vault under system context after caller RLS ownership verified
+        await set_system_rls_context(db)
+        scrubbed_count = 0
+        pii_row = await db.scalar(
+            select(BeneficiaryPii).where(BeneficiaryPii.pseudonym_id == pseudonym_id)
+        )
+        if pii_row is not None:
+            pii_row.child_name_enc = encrypt_pii("[DPDP-ERASED]").encode("utf-8")
+            pii_row.mother_name_enc = encrypt_pii("[DPDP-ERASED]").encode("utf-8")
+            pii_row.father_name_enc = None
+            pii_row.address_enc = None
+            pii_row.phonetic_surname = None
+            pii_row.aadhaar_hmac_token = None
+            pii_row.aadhaar_last4 = None
+            pii_row.frs_embedding_hash = None
+            pii_row.updated_at = now
+            scrubbed_count += 1
+
+        del_contacts = await db.execute(
+            delete(GuardianContact).where(GuardianContact.pseudonym_id == pseudonym_id)
+        )
+        del_abha = await db.execute(
+            delete(AbhaToken).where(AbhaToken.pseudonym_id == pseudonym_id)
+        )
+        scrubbed_count += int(del_contacts.rowcount or 0) + int(del_abha.rowcount or 0)
+
+        grants = (
+            await db.scalars(
+                select(ConsentGrant).where(ConsentGrant.pseudonym_id == pseudonym_id)
+            )
+        ).all()
+        for grant in grants:
+            grant.status = "ERASED"
+            grant.phc_referral_sharing = False
+            grant.abdm_record_sync = False
+            grant.sms_notifications = False
+            if grant.dpdp_erasure_requested_at is None:
+                grant.dpdp_erasure_requested_at = now
+            grant.dpdp_erased_at = now
+            if grant.revoked_at is None:
+                grant.revoked_at = now
+            scrubbed_count += 1
+
+        ben.deleted_at = now
+        ben.status = "ERASED"
+        ben.updated_at = now
+
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="DPDP_ERASURE_COMPLETED",
+            target_id=pseudonym_id,
+            payload={
+                "erasure_id": erasure_id,
+                "reason": req.reason.strip(),
+                "anonymized_vault_rows": scrubbed_count,
+            },
+        )
+        await db.commit()
+        return DpdpErasureResponse(
+            erasure_id=erasure_id,
+            pseudonym_id=pseudonym_id,
+            status="COMPLETED",
+            requested_at=now,
+            executed_at=now,
+            anonymized_vault_rows=scrubbed_count,
         )
 
     async def clear_vault_for_reseed(self, db: AsyncSession) -> None:

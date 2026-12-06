@@ -83,6 +83,7 @@ def _concrete_path(template: str) -> str:
         .replace("{consent_id}", "CNS-MATRIX-01")
         .replace("{token}", "ack-token-matrix-01")
         .replace("{batch_id}", "BATCH-MATRIX-01")
+        .replace("{sig8}", "DEAD1234")
     )
 
 
@@ -176,6 +177,10 @@ async def _send_probe(
 ):
     if method == "GET":
         return await client.get(path, headers=headers)
+    if method == "DELETE":
+        return await client.delete(path, headers=headers)
+    if method == "PATCH":
+        return await client.patch(path, headers=headers, json={})
     if path == "/api/v1/ingest/poshan-csv":
         return await client.post(
             path,
@@ -199,7 +204,7 @@ async def test_complete_94_route_role_matrix_and_anon_401(
     openapi_paths = set(demo_app.openapi()["paths"].keys())
     walked_paths = {p for p, _, _ in walked}
     assert walked_paths == openapi_paths
-    assert len(walked) == 103
+    assert len(walked) == 116
 
     # Check central policy table includes every role set used across routers
     all_policy_sets = {frozenset(v or Role) for v in ROUTE_ROLE_POLICY.values()}
@@ -275,7 +280,7 @@ async def test_complete_94_route_role_matrix_and_anon_401(
                                 f"Forbidden role {role.value} allowed/wrong ({res.status_code}) on {method} {path_tmpl}"
                             )
 
-            assert checked_protected == 93
+            assert checked_protected == 103
     finally:
         await _cleanup(user_ids=user_ids)
 

@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.handovers.models import QrBatch
+from app.handovers.models import ChildQrCard, QrBatch
 from app.handovers.qr import (
     is_yymm_expired,
     sign_child_card_qr,
@@ -117,6 +117,7 @@ class QrService:
         req: QrChildCardSignRequest,
     ) -> QrChildCardSignResponse:
         await apply_rls_context(db, principal)
+        now = clock.get_now()
         ben = await db.scalar(
             select(Beneficiary).where(Beneficiary.pseudonym_id == req.pseudonym_id)
         )
@@ -125,10 +126,87 @@ class QrService:
         awc_id = (req.awc_id or ben.awc_id).strip()
         if awc_id != ben.awc_id:
             raise HTTPException(status_code=400, detail="awc_id does not match beneficiary's AWC")
-        qr_payload, sig8 = sign_child_card_qr(ben.pseudonym_id, awc_id)
-        return QrChildCardSignResponse(
+
+        existing_cards = (
+            await db.scalars(
+                select(ChildQrCard)
+                .where(ChildQrCard.pseudonym_id == ben.pseudonym_id)
+                .order_by(ChildQrCard.card_version.desc())
+            )
+        ).all()
+        active_cards = [c for c in existing_cards if c.status == "ACTIVE"]
+
+        if not req.reissue and active_cards and active_cards[0].awc_id == awc_id:
+            active_card = active_cards[0]
+            qr_payload, sig8 = sign_child_card_qr(
+                ben.pseudonym_id, awc_id, card_version=active_card.card_version
+            )
+            return QrChildCardSignResponse(
+                card_id=active_card.card_id,
+                pseudonym_id=ben.pseudonym_id,
+                awc_id=awc_id,
+                card_version=active_card.card_version,
+                status=active_card.status,
+                qr_sig8=sig8,
+                qr_payload=qr_payload,
+            )
+
+        revoked_ids: list[str] = []
+        revoke_reason = (req.reason or ("CARD_REISSUE" if req.reissue else "AWC_CHANGED")).strip()
+        for prev in active_cards:
+            prev.status = "REVOKED_LOST"
+            prev.revoked_reason = revoke_reason
+            prev.revoked_at = now
+            revoked_ids.append(prev.card_id)
+            await log_audit_event(
+                db,
+                actor_id=principal.user_id,
+                action="CHILD_QR_REVOKED",
+                target_id=prev.card_id,
+                payload={
+                    "pseudonym_id": ben.pseudonym_id,
+                    "awc_id": prev.awc_id,
+                    "card_version": prev.card_version,
+                    "reason": revoke_reason,
+                },
+            )
+
+        next_version = (existing_cards[0].card_version + 1) if existing_cards else 1
+        qr_payload, sig8 = sign_child_card_qr(ben.pseudonym_id, awc_id, card_version=next_version)
+        card = ChildQrCard(
+            card_id=f"CQR-{uuid4().hex[:10].upper()}",
             pseudonym_id=ben.pseudonym_id,
             awc_id=awc_id,
+            card_version=next_version,
+            qr_sig8=sig8,
+            status="ACTIVE",
+            revoked_reason=None,
+            issued_by=principal.user_id,
+            issued_at=now,
+            revoked_at=None,
+        )
+        db.add(card)
+        await db.flush()
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CHILD_QR_ISSUED",
+            target_id=card.card_id,
+            payload={
+                "pseudonym_id": ben.pseudonym_id,
+                "awc_id": awc_id,
+                "card_version": next_version,
+                "reissue": req.reissue,
+                "revoked_card_ids": revoked_ids,
+            },
+        )
+        await db.commit()
+        return QrChildCardSignResponse(
+            card_id=card.card_id,
+            pseudonym_id=ben.pseudonym_id,
+            awc_id=awc_id,
+            card_version=card.card_version,
+            status=card.status,
             qr_sig8=sig8,
             qr_payload=qr_payload,
         )

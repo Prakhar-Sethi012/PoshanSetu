@@ -15,6 +15,7 @@ from app.cases.schemas import (
     CasePseudonymisedListItem,
     CasePseudonymisedResponse,
 )
+from app.consent.service import active_consent_filters
 from app.identity.crypto import decrypt_pii
 from app.identity.models import BeneficiaryPii, ConsentGrant
 from app.shared.auth_stub import Principal, apply_rls_context
@@ -49,8 +50,8 @@ async def get_active_phc_consent(
             )
             .where(
                 BeneficiaryPii.pseudonym_id == pseudonym_id,
-                ConsentGrant.status == "ACTIVE",
                 ConsentGrant.phc_referral_sharing.is_(True),
+                *active_consent_filters(),
             )
             .order_by(ConsentGrant.granted_at.desc())
             .limit(1)

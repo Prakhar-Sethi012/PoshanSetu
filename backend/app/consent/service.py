@@ -1,6 +1,7 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 import hashlib
 import secrets
+from typing import Any
 from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import select, update
@@ -35,7 +36,27 @@ from app.shared.notify_stub import NotificationDispatcherProtocol
 _RETENTION_DAYS = 365 * 3
 
 
-def _to_grant_response(grant: ConsentGrant) -> ConsentGrantResponse:
+def active_consent_filters(now: datetime | None = None) -> tuple[Any, ...]:
+    """SQLAlchemy filters enforcing active, non-revoked, non-erased, non-expired DPDP grants."""
+    current = now or get_now()
+    return (
+        ConsentGrant.status == "ACTIVE",
+        ConsentGrant.revoked_at.is_(None),
+        ConsentGrant.dpdp_erased_at.is_(None),
+        ConsentGrant.retention_expires_at > current,
+    )
+
+
+def _to_grant_response(grant: ConsentGrant, *, now: datetime | None = None) -> ConsentGrantResponse:
+    current = now or get_now()
+    effective_status = grant.status
+    if (
+        effective_status == "ACTIVE"
+        and grant.dpdp_erased_at is None
+        and grant.revoked_at is None
+        and grant.retention_expires_at <= current
+    ):
+        effective_status = "EXPIRED"
     return ConsentGrantResponse(
         consent_id=grant.consent_id,
         pseudonym_id=grant.pseudonym_id,
@@ -45,7 +66,7 @@ def _to_grant_response(grant: ConsentGrant) -> ConsentGrantResponse:
         channel=grant.channel,
         notice_version=grant.notice_version,
         locale=grant.locale,
-        status=grant.status,
+        status=effective_status,
         granted_at=grant.granted_at,
         retention_expires_at=grant.retention_expires_at,
         revoked_at=grant.revoked_at,
@@ -306,6 +327,40 @@ class ConsentService:
         await db.commit()
         return _to_grant_response(grant)
 
+    async def renew_consent(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        consent_id: str,
+    ) -> ConsentGrantResponse:
+        await apply_rls_context(db, principal)
+        grant = await db.scalar(
+            select(ConsentGrant).where(ConsentGrant.consent_id == consent_id)
+        )
+        if grant is None:
+            raise HTTPException(status_code=404, detail="Consent grant not found")
+        if grant.dpdp_erased_at is not None or grant.status == "REVOKED" or grant.revoked_at is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot renew a revoked or DPDP-erased consent grant",
+            )
+
+        now = get_now()
+        grant.status = "ACTIVE"
+        grant.retention_expires_at = now + timedelta(days=_RETENTION_DAYS)
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CONSENT_RENEWED",
+            target_id=grant.consent_id,
+            payload={
+                "pseudonym_id": grant.pseudonym_id,
+                "retention_expires_at": grant.retention_expires_at.isoformat(),
+            },
+        )
+        await db.commit()
+        return _to_grant_response(grant, now=now)
+
     async def get_consent_history(
         self,
         db: AsyncSession,
@@ -326,7 +381,8 @@ class ConsentService:
                 .order_by(ConsentGrant.granted_at.desc())
             )
         ).all()
-        history = [_to_grant_response(row) for row in rows]
+        now = get_now()
+        history = [_to_grant_response(row, now=now) for row in rows]
         active = next((g for g in history if g.status == "ACTIVE"), None)
         return ConsentHistoryResponse(
             pseudonym_id=pseudonym_id,
@@ -336,13 +392,13 @@ class ConsentService:
 
 
 async def has_active_phc_consent(db: AsyncSession, pseudonym_id: str) -> bool:
-    """Return True if beneficiary holds an ACTIVE consent grant with phc_referral_sharing=True."""
+    """Return True if beneficiary holds an ACTIVE, non-expired consent grant with phc_referral_sharing=True."""
     grant_id = await db.scalar(
         select(ConsentGrant.consent_id)
         .where(
             ConsentGrant.pseudonym_id == pseudonym_id,
-            ConsentGrant.status == "ACTIVE",
             ConsentGrant.phc_referral_sharing.is_(True),
+            *active_consent_filters(),
         )
         .limit(1)
     )
@@ -352,7 +408,7 @@ async def has_active_phc_consent(db: AsyncSession, pseudonym_id: str) -> bool:
 async def get_active_phc_consent_map(
     db: AsyncSession, pseudonym_ids: list[str]
 ) -> set[str]:
-    """Return subset of pseudonym_ids with an ACTIVE phc_referral_sharing consent grant."""
+    """Return subset of pseudonym_ids with an ACTIVE, non-expired phc_referral_sharing consent grant."""
     if not pseudonym_ids:
         return set()
     rows = (
@@ -360,8 +416,8 @@ async def get_active_phc_consent_map(
             select(ConsentGrant.pseudonym_id)
             .where(
                 ConsentGrant.pseudonym_id.in_(pseudonym_ids),
-                ConsentGrant.status == "ACTIVE",
                 ConsentGrant.phc_referral_sharing.is_(True),
+                *active_consent_filters(),
             )
             .distinct()
         )

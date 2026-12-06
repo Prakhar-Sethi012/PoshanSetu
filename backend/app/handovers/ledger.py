@@ -5,14 +5,20 @@ import hashlib
 import secrets
 
 from fastapi import HTTPException
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.handovers.models import HandoverEvent
+from app.handovers.models import (
+    ChildQrCard,
+    HandoverAnticollusionAlert,
+    HandoverEvent,
+)
 from app.handovers.otp_store import HandoverOtpStore
 from app.handovers.qr import verify_qr_payload
 from app.handovers.schemas import (
+    AntiCollusionIndicatorSchema,
+    BeneficiaryAckRecordSchema,
     HandoverAshaCosignRequest,
     HandoverEventResponse,
     HandoverInitiateRequest,
@@ -20,6 +26,7 @@ from app.handovers.schemas import (
     HandoverKpiResponse,
     HandoverListResponse,
     HandoverOfflineConfirmRequest,
+    StockMovementRecordSchema,
 )
 from app.identity.models import Beneficiary, GuardianContact
 from app.shared import clock
@@ -66,12 +73,33 @@ def encode_no_qr_marker(reason: str | None) -> str | None:
 
 
 def decode_qr_metadata(event: HandoverEvent) -> tuple[bool, str | None, bool]:
+    if not event.child_qr_present:
+        reason = event.no_qr_reason
+        if not reason and (event.signature_hash or "").startswith(_NO_QR_MARKER_PREFIX):
+            reason = (event.signature_hash or "")[len(_NO_QR_MARKER_PREFIX) :] or None
+        reissue = reason in {"CARD_LOST", "NOT_ISSUED_YET"}
+        return False, reason, reissue
     marker = event.signature_hash or ""
     if marker.startswith(_NO_QR_MARKER_PREFIX):
-        reason = marker[len(_NO_QR_MARKER_PREFIX) :] or None
+        reason = event.no_qr_reason or marker[len(_NO_QR_MARKER_PREFIX) :] or None
         reissue = reason in {"CARD_LOST", "NOT_ISSUED_YET"}
         return False, reason, reissue
     return True, None, False
+
+
+def _derive_ack_fields(event: HandoverEvent) -> tuple[str, str]:
+    if event.acknowledgement_method and event.assurance_level:
+        return event.acknowledgement_method, event.assurance_level
+    vp = event.verification_path or ""
+    if vp == "ASHA_COSIGN":
+        return "INDEPENDENT_ASHA_CORROBORATION", "MEDIUM_ASHA_CORROBORATION"
+    if vp == "OFFLINE_CANVAS":
+        return "OFFLINE_CANVAS_LOW_ASSURANCE", "LOW_OFFLINE_CANVAS"
+    if vp in {"ONE_TAP_ACK", "ONE_TAP_DISPUTE"}:
+        return "ONE_TAP_SMS", "HIGH_ONE_TAP_SMS"
+    if vp == "OTP":
+        return "MOTHER_OTP", "HIGH_MOTHER_OTP"
+    return "PENDING", "NONE"
 
 
 def allowed_verification_paths_for(child_qr_present: bool) -> list[str]:
@@ -82,6 +110,25 @@ def allowed_verification_paths_for(child_qr_present: bool) -> list[str]:
 
 def to_event_response(event: HandoverEvent) -> HandoverEventResponse:
     child_qr_present, no_qr_reason, qr_reissue_recommended = decode_qr_metadata(event)
+    ack_method, assurance = _derive_ack_fields(event)
+    ack_device = event.asha_device_id if event.verification_path == "ASHA_COSIGN" else None
+    stock_rec = StockMovementRecordSchema(
+        handover_id=event.handover_id,
+        awc_id=event.awc_id,
+        batch_id=event.batch_id,
+        item_type=event.item_type,
+        deducted_by_user_id=event.aww_user_id,
+        device_id=event.aww_device_id,
+        deducted_at=event.initiated_at,
+    )
+    ack_rec = BeneficiaryAckRecordSchema(
+        acknowledged=event.verified_at is not None,
+        acknowledgement_method=ack_method,
+        assurance_level=assurance,
+        verified_by_user_id=event.verified_by_user_id,
+        device_id=ack_device,
+        acknowledged_at=event.verified_at,
+    )
     return HandoverEventResponse(
         handover_id=event.handover_id,
         pseudonym_id=event.pseudonym_id,
@@ -100,7 +147,61 @@ def to_event_response(event: HandoverEvent) -> HandoverEventResponse:
         no_qr_reason=no_qr_reason,
         qr_reissue_recommended=qr_reissue_recommended,
         allowed_verification_paths=allowed_verification_paths_for(child_qr_present),
+        flagged_for_review=bool(event.flagged_for_review),
+        aww_device_id=event.aww_device_id,
+        asha_user_id=event.asha_user_id,
+        asha_device_id=event.asha_device_id,
+        cosigned_at=event.cosigned_at,
+        acknowledgement_method=ack_method,
+        assurance_level=assurance,
+        dispatched_stock_moved=bool(event.dispatched_stock_moved),
+        stock_movement_record=stock_rec,
+        beneficiary_ack_record=ack_rec,
     )
+
+
+async def _assert_child_qr_active(
+    db: AsyncSession,
+    *,
+    pseudonym_id: str,
+    qr_sig8: str,
+    card_version: int | None,
+    actor_id: str,
+) -> None:
+    cards = (
+        await db.scalars(
+            select(ChildQrCard).where(ChildQrCard.pseudonym_id == pseudonym_id)
+        )
+    ).all()
+    if not cards:
+        return
+    matched = [c for c in cards if c.qr_sig8.upper() == qr_sig8.upper()]
+    revoked_match = any(c.status != "ACTIVE" for c in matched)
+    active_versions = [c.card_version for c in cards if c.status == "ACTIVE"]
+    superseded_legacy = (
+        not matched
+        and card_version is not None
+        and active_versions
+        and card_version < max(active_versions)
+    )
+    if revoked_match or superseded_legacy:
+        await log_audit_event(
+            db,
+            actor_id=actor_id,
+            action="QR_CARD_REVOKED_ATTEMPT",
+            target_id=pseudonym_id,
+            payload={
+                "qr_sig8": qr_sig8,
+                "card_version": card_version,
+                "active_versions": active_versions,
+            },
+        )
+        await db.commit()
+        raise HTTPException(
+            status_code=409,
+            detail="Child QR card has been revoked; scan active replacement or use No-QR fallback",
+            headers={"X-Error-Code": "QR_CARD_REVOKED"},
+        )
 
 
 def assert_pending_handover(event: HandoverEvent) -> None:
@@ -125,6 +226,8 @@ class HandoverLedgerService:
         db: AsyncSession,
         principal: Principal,
         req: HandoverInitiateRequest,
+        *,
+        device_id: str | None = None,
     ) -> HandoverInitiateResponse:
         await apply_rls_context(db, principal)
         now = clock.get_now()
@@ -156,6 +259,13 @@ class HandoverLedgerService:
                     status_code=400,
                     detail="Scanned Child QR does not match requested pseudonym_id",
                 )
+            await _assert_child_qr_active(
+                db,
+                pseudonym_id=req.pseudonym_id,
+                qr_sig8=child_qr.sig8,
+                card_version=child_qr.card_version,
+                actor_id=principal.user_id,
+            )
             verified_child_awc = child_qr.awc_id
 
         ben = await db.scalar(
@@ -182,6 +292,7 @@ class HandoverLedgerService:
         captured_at = req.captured_at_device_utc or now
         stock_lot = (req.batch_id or "").strip() or _DEFAULT_STOCK_LOT
         signature_marker = None if req.child_qr_present else encode_no_qr_marker(req.no_qr_reason)
+        aww_device = (device_id or req.device_id or "").strip() or None
 
         event = HandoverEvent(
             handover_id=handover_id,
@@ -199,6 +310,13 @@ class HandoverLedgerService:
             initiated_at=now,
             verified_at=None,
             verified_by_user_id=None,
+            child_qr_present=req.child_qr_present,
+            no_qr_reason=req.no_qr_reason,
+            aww_device_id=aww_device,
+            acknowledgement_method="PENDING",
+            assurance_level="NONE",
+            flagged_for_review=False,
+            dispatched_stock_moved=True,
         )
         db.add(event)
         await db.flush()
@@ -267,6 +385,7 @@ class HandoverLedgerService:
                                 [
                                     HandoverStatus.VERIFIED_COMPLETED.value,
                                     HandoverStatus.VERIFIED_BY_ASHA_COSIGN.value,
+                                    HandoverStatus.FALLBACK_COMPLETED.value,
                                 ]
                             ),
                             1,
@@ -309,12 +428,48 @@ class HandoverLedgerService:
                 ),
                 0,
             ).label("expired"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            or_(
+                                HandoverEvent.flagged_for_review.is_(True),
+                                HandoverEvent.status == HandoverStatus.FLAGGED_FOR_REVIEW.value,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("flagged_count"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (HandoverEvent.status == HandoverStatus.FALLBACK_COMPLETED.value, 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("fallback_count"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (HandoverEvent.verification_path == "OFFLINE_CANVAS", 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("low_canvas_count"),
             func.count(HandoverEvent.handover_id).label("total"),
             func.coalesce(
                 func.sum(
                     case(
                         (
-                            HandoverEvent.signature_hash.like(f"{_NO_QR_MARKER_PREFIX}%"),
+                            or_(
+                                HandoverEvent.child_qr_present.is_(False),
+                                HandoverEvent.signature_hash.like(f"{_NO_QR_MARKER_PREFIX}%"),
+                            ),
                             1,
                         ),
                         else_=0,
@@ -334,7 +489,10 @@ class HandoverLedgerService:
                         func.sum(
                             case(
                                 (
-                                    HandoverEvent.signature_hash.like(f"{_NO_QR_MARKER_PREFIX}%"),
+                                    or_(
+                                        HandoverEvent.child_qr_present.is_(False),
+                                        HandoverEvent.signature_hash.like(f"{_NO_QR_MARKER_PREFIX}%"),
+                                    ),
                                     1,
                                 ),
                                 else_=0,
@@ -356,6 +514,47 @@ class HandoverLedgerService:
             for r in awc_30d_rows
         )
 
+        # Scope anti-collusion alerts dynamically via caller's RLS-filtered AWC/handover set
+        scoped_awcs = [r.awc_id for r in awc_30d_rows if r.awc_id]
+        indicators: list[AntiCollusionIndicatorSchema] = []
+        if scoped_awcs:
+            alert_rows = (
+                await db.scalars(
+                    select(HandoverAnticollusionAlert)
+                    .where(
+                        HandoverAnticollusionAlert.awc_id.in_(scoped_awcs),
+                        HandoverAnticollusionAlert.status == "OPEN",
+                    )
+                    .order_by(HandoverAnticollusionAlert.created_at.desc())
+                    .limit(50)
+                )
+            ).all()
+            for alert in alert_rows:
+                det = alert.details_json or {}
+                indicators.append(
+                    AntiCollusionIndicatorSchema(
+                        indicator=alert.indicator_code,
+                        severity="HIGH" if alert.severity == "HIGH" else "MEDIUM",
+                        action=str(det.get("action") or "SUPERVISOR_REVIEW"),
+                        detail=str(det.get("detail")) if det.get("detail") else None,
+                        subject_id=alert.pseudonym_id or alert.aww_user_id or alert.awc_id,
+                        value=float(det["value"]) if det.get("value") is not None else None,
+                    )
+                )
+
+        if no_qr_anomaly_alert and not any(
+            ind.indicator == "QR_LESS_RATE_EXCEEDED" for ind in indicators
+        ):
+            indicators.append(
+                AntiCollusionIndicatorSchema(
+                    indicator="QR_LESS_RATE_EXCEEDED",
+                    severity="HIGH",
+                    action="SUPERVISOR_ALERT",
+                    detail=f"30-day QR-less handover rate {no_qr_rate_pct}% exceeds 20% threshold",
+                    value=no_qr_rate_pct,
+                )
+            )
+
         return HandoverKpiResponse(
             verified_deliveries=int(row.verified or 0),
             pending_ack=int(row.pending or 0),
@@ -365,6 +564,10 @@ class HandoverLedgerService:
             no_qr_handovers=int(row.no_qr_total or 0),
             no_qr_rate_pct=no_qr_rate_pct,
             no_qr_anomaly_alert=no_qr_anomaly_alert,
+            flagged_for_review_count=int(row.flagged_count or 0),
+            fallback_completed_count=int(row.fallback_count or 0),
+            low_assurance_canvas_count=int(row.low_canvas_count or 0),
+            anti_collusion_indicators=indicators,
         )
 
     async def record_offline_confirm(
@@ -374,6 +577,7 @@ class HandoverLedgerService:
         req: HandoverOfflineConfirmRequest,
         *,
         auto_commit: bool = True,
+        device_id: str | None = None,
     ) -> HandoverEventResponse:
         await apply_rls_context(db, principal)
         now = clock.get_now()
@@ -448,6 +652,13 @@ class HandoverLedgerService:
             event.captured_at_device_utc = captured_at
             event.verified_at = now
             event.verified_by_user_id = principal.user_id
+            event.child_qr_present = True
+            event.no_qr_reason = None
+            event.acknowledgement_method = "OFFLINE_CANVAS_LOW_ASSURANCE"
+            event.assurance_level = "LOW_OFFLINE_CANVAS"
+            event.dispatched_stock_moved = True
+            if device_id or req.device_id:
+                event.aww_device_id = (device_id or req.device_id or "").strip() or event.aww_device_id
             await self._otp_store.delete_otp(event.handover_id)
         else:
             supplied_qr = (req.child_qr_payload or "").strip()
@@ -522,6 +733,13 @@ class HandoverLedgerService:
                 initiated_at=captured_at,
                 verified_at=now,
                 verified_by_user_id=principal.user_id,
+                child_qr_present=True,
+                no_qr_reason=None,
+                aww_device_id=(device_id or req.device_id or "").strip() or None,
+                acknowledgement_method="OFFLINE_CANVAS_LOW_ASSURANCE",
+                assurance_level="LOW_OFFLINE_CANVAS",
+                flagged_for_review=False,
+                dispatched_stock_moved=True,
             )
             db.add(event)
             await db.flush()
@@ -549,6 +767,8 @@ class HandoverLedgerService:
         db: AsyncSession,
         principal: Principal,
         req: HandoverAshaCosignRequest,
+        *,
+        device_id: str | None = None,
     ) -> HandoverEventResponse:
         await apply_rls_context(db, principal)
         now = clock.get_now()
@@ -559,6 +779,50 @@ class HandoverLedgerService:
         if event is None:
             raise HTTPException(status_code=404, detail="Handover event not found or outside RLS scope")
         assert_pending_handover(event)
+
+        effective_asha_device = (device_id or req.device_id or "").strip() or None
+        if (
+            effective_asha_device
+            and event.aww_device_id
+            and effective_asha_device.lower() == event.aww_device_id.strip().lower()
+        ):
+            event.flagged_for_review = True
+            alert = HandoverAnticollusionAlert(
+                alert_id=f"HCA-{uuid4().hex[:10].upper()}",
+                handover_id=event.handover_id,
+                aww_user_id=event.aww_user_id,
+                pseudonym_id=event.pseudonym_id,
+                awc_id=event.awc_id,
+                indicator_code="SAME_DEVICE_FALLBACK_CONCENTRATION",
+                severity="HIGH",
+                details_json={
+                    "action": "DEVICE_RISK_FLAG",
+                    "detail": "ASHA co-sign attempted from the same device_id used by AWW to initiate handover",
+                    "aww_device_id": event.aww_device_id,
+                    "asha_device_id": effective_asha_device,
+                },
+                status="OPEN",
+                created_at=now,
+            )
+            db.add(alert)
+            await log_audit_event(
+                db,
+                actor_id=principal.user_id,
+                action="HANDOVER_SAME_DEVICE_COLLUSION_BLOCKED",
+                target_id=event.handover_id,
+                payload={
+                    "alert_id": alert.alert_id,
+                    "aww_user_id": event.aww_user_id,
+                    "asha_user_id": principal.user_id,
+                    "device_id": effective_asha_device,
+                },
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=409,
+                detail="ASHA co-sign must come from ASHA's own authenticated device, not the initiating AWW's device.",
+                headers={"X-Error-Code": "SAME_DEVICE_COLLUSION"},
+            )
 
         if req.child_qr_present:
             assert req.child_qr_payload is not None
@@ -595,6 +859,13 @@ class HandoverLedgerService:
         event.verification_path = "ASHA_COSIGN"
         event.verified_at = now
         event.verified_by_user_id = principal.user_id
+        event.asha_user_id = principal.user_id
+        event.asha_device_id = effective_asha_device
+        event.cosigned_at = now
+        event.acknowledgement_method = "INDEPENDENT_ASHA_CORROBORATION"
+        event.assurance_level = "MEDIUM_ASHA_CORROBORATION"
+        event.child_qr_present = req.child_qr_present
+        event.no_qr_reason = req.no_qr_reason
         await self._otp_store.delete_otp(event.handover_id)
 
         await log_audit_event(
@@ -607,6 +878,7 @@ class HandoverLedgerService:
                 "batch_id": event.batch_id,
                 "child_qr_present": req.child_qr_present,
                 "no_qr_reason": req.no_qr_reason,
+                "asha_device_id": effective_asha_device,
                 "notes": req.notes,
             },
         )

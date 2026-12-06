@@ -86,6 +86,17 @@ function parseChildQrPayload(raw: string): { pseudonym_id: string; awc_id: strin
   if (parts.length === 5 && parts[0] === "PS" && parts[1] === "C" && parts[2] && parts[3]) {
     return { pseudonym_id: parts[2], awc_id: parts[3] };
   }
+  if (
+    parts.length === 6 &&
+    parts[0] === "PS" &&
+    parts[1] === "C" &&
+    parts[2] &&
+    parts[3] &&
+    /^v[1-9]\d*$/.test(parts[4]) &&
+    parts[5].length === 8
+  ) {
+    return { pseudonym_id: parts[2], awc_id: parts[3] };
+  }
   return null;
 }
 

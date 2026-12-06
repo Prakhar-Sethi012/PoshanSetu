@@ -12,6 +12,7 @@ from app.shared.audit_stub import log_audit_event
 from app.shared.enums import QrPayloadType
 
 _YYMM_RE = re.compile(r"^\d{4}$")
+_CHILD_VERSION_RE = re.compile(r"^v([1-9]\d*)$")
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class VerifiedQrPayload:
     item_type: str | None = None
     exp_yymm: str | None = None
     case_id: str | None = None
+    card_version: int | None = None
 
 
 def _get_qr_secret() -> bytes:
@@ -67,10 +69,19 @@ def compute_qr_sig8(unsigned_body: str) -> str:
     return digest[:8].upper()
 
 
-def sign_child_card_qr(pseudonym_id: str, awc_id: str) -> tuple[str, str]:
+def sign_child_card_qr(
+    pseudonym_id: str,
+    awc_id: str,
+    card_version: int | None = None,
+) -> tuple[str, str]:
     pid = _validate_token_part(pseudonym_id, "pseudonym_id")
     awc = _validate_token_part(awc_id, "awc_id")
-    unsigned = f"PS:{QrPayloadType.CHILD_CARD.value}:{pid}:{awc}"
+    if card_version is not None:
+        if card_version < 1:
+            raise HTTPException(status_code=400, detail="card_version must be >= 1")
+        unsigned = f"PS:{QrPayloadType.CHILD_CARD.value}:{pid}:{awc}:v{card_version}"
+    else:
+        unsigned = f"PS:{QrPayloadType.CHILD_CARD.value}:{pid}:{awc}"
     sig8 = compute_qr_sig8(unsigned)
     return f"{unsigned}:{sig8}", sig8
 
@@ -153,7 +164,25 @@ async def verify_qr_payload(
         )
 
     if qr_type == QrPayloadType.CHILD_CARD:
-        if len(parts) != 5:
+        if len(parts) == 5:
+            pseudonym_id, awc_id, actual_sig8 = parts[2], parts[3], parts[4]
+            card_version = 1
+            unsigned = ":".join(parts[:4])
+        elif len(parts) == 6:
+            v_match = _CHILD_VERSION_RE.match(parts[4])
+            if v_match is None:
+                await _fail_verify(
+                    db,
+                    actor_id,
+                    qr_payload,
+                    "Invalid CHILD_CARD QR version segment",
+                    commit_on_error=commit_on_error,
+                )
+            assert v_match is not None
+            pseudonym_id, awc_id, actual_sig8 = parts[2], parts[3], parts[5]
+            card_version = int(v_match.group(1))
+            unsigned = ":".join(parts[:5])
+        else:
             await _fail_verify(
                 db,
                 actor_id,
@@ -161,7 +190,7 @@ async def verify_qr_payload(
                 "Invalid CHILD_CARD QR segment count",
                 commit_on_error=commit_on_error,
             )
-        pseudonym_id, awc_id, actual_sig8 = parts[2], parts[3], parts[4]
+            raise AssertionError("unreachable")
         if not pseudonym_id or not awc_id or len(actual_sig8) != 8:
             await _fail_verify(
                 db,
@@ -170,7 +199,7 @@ async def verify_qr_payload(
                 "Invalid CHILD_CARD QR fields",
                 commit_on_error=commit_on_error,
             )
-        expected_sig8 = compute_qr_sig8(":".join(parts[:4]))
+        expected_sig8 = compute_qr_sig8(unsigned)
         if not hmac.compare_digest(actual_sig8.upper(), expected_sig8):
             await _fail_verify(
                 db,
@@ -185,6 +214,7 @@ async def verify_qr_payload(
             raw_payload=qr_payload.strip(),
             pseudonym_id=pseudonym_id,
             awc_id=awc_id,
+            card_version=card_version,
         )
 
     if qr_type == QrPayloadType.THR_BATCH:

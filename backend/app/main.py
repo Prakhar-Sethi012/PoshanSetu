@@ -93,6 +93,7 @@ def create_app() -> FastAPI:
         "Content-Type",
         "X-Requested-With",
         "X-Request-ID",
+        "X-Device-Id",
         "Accept",
         "Origin",
     ]
@@ -131,11 +132,12 @@ def create_app() -> FastAPI:
     async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
         req_id = _request_id_for(request)
         headers = dict(exc.headers or {})
+        custom_code = headers.pop("X-Error-Code", None)
         headers["X-Request-ID"] = req_id
         return JSONResponse(
             status_code=exc.status_code,
             content={
-                "code": _HTTP_STATUS_CODES.get(exc.status_code, f"HTTP_{exc.status_code}"),
+                "code": custom_code or _HTTP_STATUS_CODES.get(exc.status_code, f"HTTP_{exc.status_code}"),
                 "detail": exc.detail,
                 "request_id": req_id,
             },

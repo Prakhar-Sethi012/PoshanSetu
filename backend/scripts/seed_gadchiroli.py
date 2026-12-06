@@ -22,6 +22,7 @@ import numpy as np
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.security import hash_mpin
 from app.identity.service import IdentityService
 from app.shared.enums import POST_DISCHARGE_VISIT_DAYS
 from app.quality.who_lms import (
@@ -1076,7 +1077,10 @@ async def seed_database(
                     "DELETE FROM clinical_core.maternal_profiles",
                     "DELETE FROM clinical_core.mother_child_links",
                     "DELETE FROM clinical_core.splink_review_queue",
+                    "DELETE FROM clinical_core.handover_anticollusion_alerts",
                     "DELETE FROM clinical_core.handover_events",
+                    "DELETE FROM clinical_core.child_qr_cards",
+                    "DELETE FROM clinical_core.dpdp_erasure_requests",
                     "UPDATE clinical_core.beneficiaries SET merged_into_pseudonym_id = NULL",
                     "DELETE FROM clinical_core.beneficiaries",
                 )
@@ -1396,6 +1400,79 @@ async def seed_database(
                             "due_at": now_utc + timedelta(days=day_offset),
                         },
                     )
+
+            seed_users = (
+                ("demo-aww-01", "AWW", "Sunita Meshram", "9823011001", "AWC-GDC-001", "538401", "GDC-SEC-01", "GDC-BLK-01", "PHC-GDC-01", "GDC"),
+                ("demo-asha-01", "ASHA", "Kavita Madavi", "9823011002", None, "538401", "GDC-SEC-01", "GDC-BLK-01", "PHC-GDC-01", "GDC"),
+                ("demo-sup-01", "SUPERVISOR", "Rekha Kulmethe", "9823011003", None, None, "GDC-SEC-01", "GDC-BLK-01", None, "GDC"),
+                ("demo-cdpo-01", "CDPO", "Prakash Pawar", "9823011004", None, None, None, "GDC-BLK-01", None, "GDC"),
+                ("demo-phc-01", "PHC_MO", "Dr. Ananya Deshmukh", "9823011005", None, None, None, "GDC-BLK-01", "PHC-GDC-01", "GDC"),
+                ("demo-mo-01", "PHC_MO", "Dr. Ananya Deshmukh", "9823011006", None, None, None, "GDC-BLK-01", "PHC-GDC-01", "GDC"),
+                ("demo-dpo-01", "DPO", "Arvind Kulkarni", "9823011007", None, None, None, None, None, "GDC"),
+            )
+            for (
+                uid,
+                role_name,
+                full_name,
+                mobile_phone,
+                awc_id,
+                village_lgd_code,
+                sector_id,
+                block_id,
+                phc_id,
+                district_id,
+            ) in seed_users:
+                mpin_hash, mpin_salt = hash_mpin("1234")
+                await session.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.users (
+                            user_id, phone_or_login, mpin_hash, mpin_salt, role,
+                            awc_id, village_lgd_code, sector_id, block_id, phc_id, district_id,
+                            full_name, mobile_phone, designation_status, pin_reset_required,
+                            preferred_locale, is_active, updated_at
+                        ) VALUES (
+                            :user_id, :phone_or_login, :mpin_hash, :mpin_salt, :role,
+                            :awc_id, :village_lgd_code, :sector_id, :block_id, :phc_id, :district_id,
+                            :full_name, :mobile_phone, 'ACTIVE', false,
+                            'en', true, :now_utc
+                        )
+                        ON CONFLICT (user_id) DO UPDATE SET
+                            phone_or_login = EXCLUDED.phone_or_login,
+                            mpin_hash = EXCLUDED.mpin_hash,
+                            mpin_salt = EXCLUDED.mpin_salt,
+                            role = EXCLUDED.role,
+                            awc_id = EXCLUDED.awc_id,
+                            village_lgd_code = EXCLUDED.village_lgd_code,
+                            sector_id = EXCLUDED.sector_id,
+                            block_id = EXCLUDED.block_id,
+                            phc_id = EXCLUDED.phc_id,
+                            district_id = EXCLUDED.district_id,
+                            full_name = COALESCE(clinical_core.users.full_name, EXCLUDED.full_name),
+                            mobile_phone = COALESCE(clinical_core.users.mobile_phone, EXCLUDED.mobile_phone),
+                            designation_status = 'ACTIVE',
+                            pin_reset_required = false,
+                            is_active = true,
+                            updated_at = EXCLUDED.updated_at
+                        """
+                    ),
+                    {
+                        "user_id": uid,
+                        "phone_or_login": uid,
+                        "mpin_hash": mpin_hash,
+                        "mpin_salt": mpin_salt,
+                        "role": role_name,
+                        "awc_id": awc_id,
+                        "village_lgd_code": village_lgd_code,
+                        "sector_id": sector_id,
+                        "block_id": block_id,
+                        "phc_id": phc_id,
+                        "district_id": district_id,
+                        "full_name": full_name,
+                        "mobile_phone": mobile_phone,
+                        "now_utc": now_utc,
+                    },
+                )
 
     return dataset
 

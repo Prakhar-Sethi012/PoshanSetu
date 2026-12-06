@@ -30,6 +30,7 @@ class ParsedChildRow(BaseModel):
     muac_cm: float | None = None
     oedema_grade: str = "NONE"
     feeding_difficulty_flag: bool = False
+    temperature_c: float | None = Field(default=None, ge=30.0, le=45.0)
     guardian_phone: str | None = None
     abha_raw: str | None = None
     migration_status: str = "RESIDENT"
@@ -59,6 +60,7 @@ class RegisterBulkRow(BaseModel):
     posture: str | None = Field(default=None, max_length=16)
     muac_cm: float | str | None = None
     oedema_grade: str | None = Field(default=None, max_length=8)
+    temperature_c: float | str | None = None
     school_going_flag: bool | str | None = None
     client_event_id: UUID | None = None
 
@@ -95,6 +97,7 @@ class MeasurementHistoryItem(BaseModel):
     muac_cm: float | None = None
     oedema_grade: str | None = None
     feeding_difficulty_flag: bool
+    temperature_c: float | None = None
     whz: float | None = None
     waz: float | None = None
     haz: float | None = None

@@ -170,3 +170,7 @@ class MeasurementReadOnly(Base):
     client_event_id: Mapped[str | None] = mapped_column(
         PG_UUID(as_uuid=True), nullable=True
     )
+    temperature_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    recorded_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    recorded_by_role: Mapped[str | None] = mapped_column(String, nullable=True)
+    photo_object_id: Mapped[str | None] = mapped_column(String, nullable=True)

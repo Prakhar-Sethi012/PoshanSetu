@@ -66,6 +66,11 @@ class CaseService:
     ) -> CaseDetailProjection:
         return await self._queries.get_case(db, principal, case_id)
 
+    async def get_case_by_referral_code(
+        self, db: AsyncSession, principal: Principal, sig8: str
+    ) -> CaseDetailProjection:
+        return await self._queries.get_case_by_referral_code(db, principal, sig8)
+
     async def list_cases(
         self,
         db: AsyncSession,

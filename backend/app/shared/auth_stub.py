@@ -66,6 +66,55 @@ _DEFAULT_STUB_SCOPES: dict[Role, str] = {
 }
 
 
+def resolve_principal_from_headers(
+    authorization: str | None = None,
+    x_dev_role: str | None = None,
+    x_dev_scope_id: str | None = None,
+) -> Principal:
+    """Resolve authenticated Principal from Bearer JWT or non-production stub headers."""
+    if authorization is not None:
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not token.strip():
+            raise HTTPException(status_code=401, detail="Invalid Authorization header")
+        from app.auth.security import decode_access_token
+
+        claims = decode_access_token(token.strip())
+        try:
+            role = Role(claims["role"])
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=401, detail="Invalid role claim in token") from exc
+        return Principal(
+            user_id=str(claims["sub"]),
+            role=role,
+            awc_id=claims.get("awc_id"),
+            village_lgd_code=claims.get("village_lgd_code"),
+            sector_id=claims.get("sector_id"),
+            block_id=claims.get("block_id"),
+            phc_id=claims.get("phc_id"),
+            district_id=claims.get("district_id"),
+        )
+    if (settings := get_settings()).auth_stub_mode and settings.env in {
+        "development",
+        "demo",
+    }:
+        try:
+            role = Role(x_dev_role) if x_dev_role else Role.AWW
+        except ValueError as exc:
+            raise HTTPException(status_code=401, detail="Invalid X-Dev-Role header") from exc
+        effective_scope = x_dev_scope_id or _DEFAULT_STUB_SCOPES[role]
+        return Principal(
+            user_id=f"stub-{role.lower()}-01",
+            role=role,
+            awc_id=effective_scope if role == Role.AWW else None,
+            village_lgd_code=effective_scope if role == Role.ASHA else None,
+            sector_id=effective_scope if role == Role.SUPERVISOR else None,
+            block_id=effective_scope if role == Role.CDPO else None,
+            phc_id=effective_scope if role == Role.PHC_MO else None,
+            district_id=effective_scope if role == Role.DPO else None,
+        )
+    raise HTTPException(status_code=401, detail="Bearer token required")
+
+
 def require_role(*allowed_roles: Role):
     """Frozen FastAPI dependency signature enforcing JWT auth (with optional stub fallback) + RBAC."""
 
@@ -74,48 +123,7 @@ def require_role(*allowed_roles: Role):
         x_dev_role: str | None = Header(default=None),
         x_dev_scope_id: str | None = Header(default=None),
     ) -> Principal:
-        if authorization is not None:
-            scheme, _, token = authorization.partition(" ")
-            if scheme.lower() != "bearer" or not token.strip():
-                raise HTTPException(status_code=401, detail="Invalid Authorization header")
-            from app.auth.security import decode_access_token
-
-            claims = decode_access_token(token.strip())
-            try:
-                role = Role(claims["role"])
-            except (KeyError, ValueError) as exc:
-                raise HTTPException(status_code=401, detail="Invalid role claim in token") from exc
-            principal = Principal(
-                user_id=str(claims["sub"]),
-                role=role,
-                awc_id=claims.get("awc_id"),
-                village_lgd_code=claims.get("village_lgd_code"),
-                sector_id=claims.get("sector_id"),
-                block_id=claims.get("block_id"),
-                phc_id=claims.get("phc_id"),
-                district_id=claims.get("district_id"),
-            )
-        elif (settings := get_settings()).auth_stub_mode and settings.env in {
-            "development",
-            "demo",
-        }:
-            try:
-                role = Role(x_dev_role) if x_dev_role else Role.AWW
-            except ValueError as exc:
-                raise HTTPException(status_code=401, detail="Invalid X-Dev-Role header") from exc
-            effective_scope = x_dev_scope_id or _DEFAULT_STUB_SCOPES[role]
-            principal = Principal(
-                user_id=f"stub-{role.lower()}-01",
-                role=role,
-                awc_id=effective_scope if role == Role.AWW else None,
-                village_lgd_code=effective_scope if role == Role.ASHA else None,
-                sector_id=effective_scope if role == Role.SUPERVISOR else None,
-                block_id=effective_scope if role == Role.CDPO else None,
-                phc_id=effective_scope if role == Role.PHC_MO else None,
-                district_id=effective_scope if role == Role.DPO else None,
-            )
-        else:
-            raise HTTPException(status_code=401, detail="Bearer token required")
+        principal = resolve_principal_from_headers(authorization, x_dev_role, x_dev_scope_id)
 
         if allowed_roles and principal.role not in allowed_roles:
             raise HTTPException(status_code=403, detail=f"Role {principal.role} not permitted")

@@ -31,6 +31,11 @@ from app.ingestion.parsers import (
     parse_register_dicts,
     sniff_poshan_file_format,
 )
+from app.ingestion.priors import (
+    LongitudinalPriors,
+    load_longitudinal_priors,
+    sync_tier2_ml_mode_from_db,
+)
 from app.ingestion.schemas import IngestionReceiptDTO, ParsedChildRow
 from app.ml_ranker.features import extract_features_from_history
 from app.ml_ranker.scorer import enrich_evaluated_dto_with_ml, get_tier2_mode
@@ -97,6 +102,10 @@ async def _persist_batch_summary(
     db: AsyncSession,
     receipt: IngestionReceiptDTO,
     uploaded_by: str,
+    *,
+    sector_id: str | None = None,
+    block_id: str | None = None,
+    awc_id: str | None = None,
 ) -> None:
     await db.execute(
         text(
@@ -104,11 +113,11 @@ async def _persist_batch_summary(
             INSERT INTO clinical_core.ingestion_batches (
                 batch_id, source_type, uploaded_by, total_rows, new_rows,
                 skipped_duplicates, routed_quality_guardian, routed_splink,
-                row_errors_json, created_at
+                row_errors_json, created_at, sector_id, block_id, awc_id
             ) VALUES (
                 :batch_id, :source_type, :uploaded_by, :total_rows, :new_rows,
                 :skipped_duplicates, :routed_quality_guardian, :routed_splink,
-                CAST(:row_errors_json AS jsonb), :created_at
+                CAST(:row_errors_json AS jsonb), :created_at, :sector_id, :block_id, :awc_id
             )
             """
         ),
@@ -123,6 +132,9 @@ async def _persist_batch_summary(
             "routed_splink": receipt.routed_splink,
             "row_errors_json": json.dumps(receipt.row_errors),
             "created_at": receipt.created_at,
+            "sector_id": sector_id,
+            "block_id": block_id,
+            "awc_id": awc_id,
         },
     )
 
@@ -138,12 +150,17 @@ async def _process_child_rows(
     case_intake: CaseIntakeProtocol,
     registry: InMemoryFingerprintRegistry,
     auto_commit: bool = True,
+    caller_awc_id: str | None = None,
+    caller_sector_id: str | None = None,
+    caller_block_id: str | None = None,
+    recorded_by_role: str | None = None,
 ) -> IngestionReceiptDTO:
     now_utc = get_now()
     batch_id = f"BATCH-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6].upper()}"
 
     if db is not None:
         await set_system_rls_context(db)
+        await sync_tier2_ml_mode_from_db(db)
 
     new_rows = 0
     skipped_duplicates = 0
@@ -187,6 +204,17 @@ async def _process_child_rows(
             ),
         )
 
+        priors = (
+            await load_longitudinal_priors(
+                db,
+                pseudonym_id=minted.pseudonym_id,
+                awc_id=row.awc_id,
+                before_date=row.measurement_date,
+            )
+            if db is not None
+            else LongitudinalPriors()
+        )
+
         measurement_id = f"MEAS-{uuid4().hex[:10].upper()}"
         dto = evaluate_clinical_measurement(
             ClinicalMeasurementRequest(
@@ -205,7 +233,10 @@ async def _process_child_rows(
                 feeding_difficulty_flag=row.feeding_difficulty_flag,
                 source=row.source,
                 danger_signs=row.danger_signs,
+                temperature_c=row.temperature_c,
                 appetite_test_passed=row.appetite_test_passed,
+                prior_visits=priors.prior_visits,
+                post_discharge=priors.post_discharge,
             ),
             reference_today=now_utc.date(),
             ingested_at=now_utc,
@@ -223,7 +254,13 @@ async def _process_child_rows(
                 waz=dto.waz,
                 haz=dto.haz,
                 current_weight_kg=row.weight_kg,
+                prior_weights_and_whz=priors.prior_weights_and_whz,
+                prior_missed_followups=priors.prior_missed_followups,
+                prior_nrc_discharge_flag=priors.prior_nrc_discharge_flag,
+                birth_weight_kg=priors.birth_weight_kg,
+                maternal_hb_g_dl=priors.maternal_hb_g_dl,
                 migration_status=row.migration_status,
+                awc_quality_score=priors.awc_quality_score,
                 village_lgd_code=row.village_lgd_code,
             )
             dto = enrich_evaluated_dto_with_ml(dto, features)
@@ -237,12 +274,16 @@ async def _process_child_rows(
                     INSERT INTO clinical_core.measurements (
                         measurement_id, pseudonym_id, awc_id, measurement_date,
                         poshan_sync_timestamp, ingested_at, weight_kg, height_cm, posture, muac_cm,
-                        oedema_grade, feeding_difficulty_flag, whz, waz, haz, baz,
+                        oedema_grade, feeding_difficulty_flag, temperature_c,
+                        recorded_by_user_id, recorded_by_role,
+                        whz, waz, haz, baz,
                         quality_status, source, client_event_id
                     ) VALUES (
                         :measurement_id, :pseudonym_id, :awc_id, :measurement_date,
                         :poshan_sync_timestamp, :ingested_at, :weight_kg, :height_cm, :posture, :muac_cm,
-                        :oedema_grade, :feeding_difficulty_flag, :whz, :waz, :haz, :baz,
+                        :oedema_grade, :feeding_difficulty_flag, :temperature_c,
+                        :recorded_by_user_id, :recorded_by_role,
+                        :whz, :waz, :haz, :baz,
                         :quality_status, :source, :client_event_id
                     )
                     """
@@ -260,6 +301,9 @@ async def _process_child_rows(
                     "muac_cm": row.muac_cm,
                     "oedema_grade": row.oedema_grade,
                     "feeding_difficulty_flag": row.feeding_difficulty_flag,
+                    "temperature_c": row.temperature_c,
+                    "recorded_by_user_id": uploaded_by,
+                    "recorded_by_role": recorded_by_role,
                     "whz": dto.whz,
                     "waz": dto.waz,
                     "haz": dto.haz,
@@ -369,7 +413,17 @@ async def _process_child_rows(
     )
 
     if db is not None:
-        await _persist_batch_summary(db, receipt, uploaded_by=uploaded_by)
+        batch_awc = next((r.awc_id for r in parsed_rows if r.awc_id), caller_awc_id)
+        batch_sector = next((r.sector_id for r in parsed_rows if r.sector_id), caller_sector_id)
+        batch_block = next((r.block_id for r in parsed_rows if r.block_id), caller_block_id)
+        await _persist_batch_summary(
+            db,
+            receipt,
+            uploaded_by=uploaded_by,
+            sector_id=batch_sector,
+            block_id=batch_block,
+            awc_id=batch_awc,
+        )
         for sha, meas_id in pending_fingerprints:
             await db.execute(
                 text(
@@ -400,6 +454,10 @@ async def ingest_poshan_file(
     case_intake: CaseIntakeProtocol | None = None,
     registry: InMemoryFingerprintRegistry | None = None,
     auto_commit: bool = True,
+    caller_awc_id: str | None = None,
+    caller_sector_id: str | None = None,
+    caller_block_id: str | None = None,
+    recorded_by_role: str | None = None,
 ) -> IngestionReceiptDTO:
     """Ingest a Poshan Tracker CSV or XLSX file through the wired Dev A + Dev B pipeline."""
     fmt = sniff_poshan_file_format(raw_bytes, filename)
@@ -421,6 +479,10 @@ async def ingest_poshan_file(
         case_intake=active_intake,
         registry=registry if registry is not None else DEFAULT_FINGERPRINT_REGISTRY,
         auto_commit=auto_commit,
+        caller_awc_id=caller_awc_id,
+        caller_sector_id=caller_sector_id,
+        caller_block_id=caller_block_id,
+        recorded_by_role=recorded_by_role,
     )
 
 
@@ -433,6 +495,10 @@ async def ingest_register_bulk(
     case_intake: CaseIntakeProtocol | None = None,
     registry: InMemoryFingerprintRegistry | None = None,
     auto_commit: bool = True,
+    caller_awc_id: str | None = None,
+    caller_sector_id: str | None = None,
+    caller_block_id: str | None = None,
+    recorded_by_role: str | None = None,
 ) -> IngestionReceiptDTO:
     """Ingest bulk register rows through the wired Dev A + Dev B pipeline."""
     parsed_rows, row_errors = parse_register_dicts(rows, default_source=MeasurementSource.REGISTER)
@@ -449,6 +515,10 @@ async def ingest_register_bulk(
         case_intake=active_intake,
         registry=registry if registry is not None else DEFAULT_FINGERPRINT_REGISTRY,
         auto_commit=auto_commit,
+        caller_awc_id=caller_awc_id,
+        caller_sector_id=caller_sector_id,
+        caller_block_id=caller_block_id,
+        recorded_by_role=recorded_by_role,
     )
 
 
@@ -463,6 +533,9 @@ async def _process_rch_records(
     case_intake: CaseIntakeProtocol,
     registry: InMemoryFingerprintRegistry,
     auto_commit: bool,
+    caller_awc_id: str | None = None,
+    caller_sector_id: str | None = None,
+    caller_block_id: str | None = None,
 ) -> IngestionReceiptDTO:
     now_utc = get_now()
     prefix = "BATCH-RCHCSV" if source_type == "RCH_CSV" else "BATCH-FHIR"
@@ -643,7 +716,16 @@ async def _process_rch_records(
     )
 
     if db is not None:
-        await _persist_batch_summary(db, receipt, uploaded_by=uploaded_by)
+        first_awc = next((r.awc_id for r in records if getattr(r, "awc_id", None)), caller_awc_id)
+        awc_lookup = {a.awc_id: a for a in load_gadchiroli_awcs()}.get(first_awc) if first_awc else None
+        await _persist_batch_summary(
+            db,
+            receipt,
+            uploaded_by=uploaded_by,
+            sector_id=awc_lookup.sector_id if awc_lookup else caller_sector_id,
+            block_id=awc_lookup.block_id if awc_lookup else caller_block_id,
+            awc_id=first_awc,
+        )
         for sha in pending_fingerprints:
             await db.execute(
                 text(
@@ -674,6 +756,9 @@ async def ingest_rch_fhir_bundle(
     case_intake: CaseIntakeProtocol | None = None,
     registry: InMemoryFingerprintRegistry | None = None,
     auto_commit: bool = True,
+    caller_awc_id: str | None = None,
+    caller_sector_id: str | None = None,
+    caller_block_id: str | None = None,
 ) -> IngestionReceiptDTO:
     """Parse an RCH/U-WIN FHIR Bundle via FhirRchParser and route MATERNAL/BIRTH records."""
     if not isinstance(bundle_json, dict) or bundle_json.get("resourceType") != "Bundle":
@@ -694,6 +779,9 @@ async def ingest_rch_fhir_bundle(
         case_intake=active_intake,
         registry=active_registry,
         auto_commit=auto_commit,
+        caller_awc_id=caller_awc_id,
+        caller_sector_id=caller_sector_id,
+        caller_block_id=caller_block_id,
     )
 
 
@@ -706,6 +794,9 @@ async def ingest_rch_csv(
     case_intake: CaseIntakeProtocol | None = None,
     registry: InMemoryFingerprintRegistry | None = None,
     auto_commit: bool = True,
+    caller_awc_id: str | None = None,
+    caller_sector_id: str | None = None,
+    caller_block_id: str | None = None,
 ) -> IngestionReceiptDTO:
     """Parse RCH/U-WIN CSV rows and persist maternal_profiles + birth_records."""
     records, row_errors = parse_rch_csv_bytes(raw_bytes)
@@ -723,4 +814,7 @@ async def ingest_rch_csv(
         case_intake=active_intake,
         registry=active_registry,
         auto_commit=auto_commit,
+        caller_awc_id=caller_awc_id,
+        caller_sector_id=caller_sector_id,
+        caller_block_id=caller_block_id,
     )

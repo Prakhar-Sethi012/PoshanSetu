@@ -84,6 +84,15 @@ async def list_cases(
     )
 
 
+@router.get("/by-referral-code/{sig8}", response_model=CaseDetailProjection)
+async def get_case_by_referral_code(
+    sig8: str,
+    principal: ClinicalCarePrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> CaseDetailProjection:
+    return await _case_service.get_case_by_referral_code(db, principal, sig8)
+
+
 @router.get("/{case_id}", response_model=CaseDetailProjection)
 async def get_case_detail(
     case_id: str,

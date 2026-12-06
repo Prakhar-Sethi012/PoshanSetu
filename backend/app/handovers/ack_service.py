@@ -62,6 +62,8 @@ class HandoverAckService:
         now = clock.get_now()
         event.status = HandoverStatus.VERIFIED_COMPLETED.value
         event.verification_path = "OTP"
+        event.acknowledgement_method = "MOTHER_OTP"
+        event.assurance_level = "HIGH_MOTHER_OTP"
         event.verified_at = now
         event.verified_by_user_id = principal.user_id
 
@@ -129,10 +131,15 @@ class HandoverAckService:
         if req.choice == "CONFIRMED":
             event.status = HandoverStatus.VERIFIED_COMPLETED.value
             event.verification_path = "ONE_TAP_ACK"
+            event.acknowledgement_method = "ONE_TAP_SMS"
+            event.assurance_level = "HIGH_ONE_TAP_SMS"
             audit_action = "HANDOVER_VERIFIED_ACK"
         else:
             event.status = HandoverStatus.DISPUTED.value
             event.verification_path = "ONE_TAP_DISPUTE"
+            event.acknowledgement_method = "ONE_TAP_SMS"
+            event.assurance_level = "HIGH_ONE_TAP_SMS"
+            event.flagged_for_review = True
             audit_action = "HANDOVER_DISPUTED"
 
         event.verified_at = now

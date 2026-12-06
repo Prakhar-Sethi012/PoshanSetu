@@ -141,7 +141,7 @@ def test_locked_domain_fixes_and_untrimmed_enums() -> None:
         "MIGRATED_OUT",
         "DIED",
     }
-    assert len(HandoverStatus) == 5
+    assert len(HandoverStatus) == 7
     assert [q.value for q in QrPayloadType] == ["C", "B", "R"]
     assert [c.value for c in ConsentPurpose] == [
         "phc_referral_sharing",

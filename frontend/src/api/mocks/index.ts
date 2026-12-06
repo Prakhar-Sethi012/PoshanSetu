@@ -847,7 +847,22 @@ class MockHttpError extends Error {
 function parseMockChildQr(payload: unknown): { pseudonym_id: string; awc_id: string } {
   const raw = typeof payload === "string" ? payload.trim() : "";
   const parts = raw.split(":");
-  if (parts.length !== 5 || parts[0] !== "PS" || parts[1] !== "C" || !parts[2] || !parts[3] || parts[4].length !== 8) {
+  const isV1 =
+    parts.length === 5 &&
+    parts[0] === "PS" &&
+    parts[1] === "C" &&
+    Boolean(parts[2]) &&
+    Boolean(parts[3]) &&
+    parts[4].length === 8;
+  const isVersioned =
+    parts.length === 6 &&
+    parts[0] === "PS" &&
+    parts[1] === "C" &&
+    Boolean(parts[2]) &&
+    Boolean(parts[3]) &&
+    /^v[1-9]\d*$/.test(parts[4]) &&
+    parts[5].length === 8;
+  if (!isV1 && !isVersioned) {
     throw new MockHttpError(400, "Invalid or tampered PS:C child QR payload");
   }
   return { pseudonym_id: parts[2], awc_id: parts[3] };

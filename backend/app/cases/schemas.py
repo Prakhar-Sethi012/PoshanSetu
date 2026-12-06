@@ -252,6 +252,8 @@ class PhcInboxResponse(BaseModel):
     daily_cap_used: int
     daily_cap_limit: int
     batch_triage_active: bool
+    shadow_mode_until: datetime | None = None
+    shadow_mode_active: bool = False
 
 
 class ShadowModeToggleRequest(BaseModel):

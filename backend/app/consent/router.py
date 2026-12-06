@@ -62,6 +62,15 @@ async def revoke_consent(
     return await _consent_service.revoke_consent(db, principal, consent_id)
 
 
+@router.post("/{consent_id}/renew", response_model=ConsentGrantResponse)
+async def renew_consent(
+    consent_id: str,
+    principal: ClinicalCarePrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> ConsentGrantResponse:
+    return await _consent_service.renew_consent(db, principal, consent_id)
+
+
 @router.get("/{pseudonym_id}", response_model=ConsentHistoryResponse)
 async def get_consent_history(
     pseudonym_id: str,

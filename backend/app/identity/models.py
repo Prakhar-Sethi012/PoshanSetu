@@ -28,7 +28,24 @@ class Beneficiary(Base):
     merged_into_pseudonym_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("clinical_core.beneficiaries.pseudonym_id"), nullable=True
     )
+    beneficiary_type: Mapped[str] = mapped_column(
+        String, nullable=False, server_default=text("'CHILD'")
+    )
+    status: Mapped[str] = mapped_column(
+        String, nullable=False, server_default=text("'ACTIVE'")
+    )
+    lactating_since: Mapped[date | None] = mapped_column(Date, nullable=True)
+    baby_pseudonym_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    aged_out_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
 
@@ -46,7 +63,19 @@ class BeneficiaryPii(Base):
     village_lgd_code: Mapped[str] = mapped_column(String, nullable=False)
     phonetic_surname: Mapped[str | None] = mapped_column(String, nullable=True)
     dob_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    aadhaar_hmac_token: Mapped[str | None] = mapped_column(String, nullable=True)
+    aadhaar_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    ekyc_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    frs_enrolled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    frs_embedding_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
 
@@ -120,6 +149,13 @@ class ConsentGrant(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    dpdp_erasure_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    dpdp_erased_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    sms_prefs_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
 
 class MotherChildLink(Base):
@@ -193,4 +229,28 @@ class BirthRecord(Base):
     uwin_rch_ref_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class DpdpErasureRequest(Base):
+    __tablename__ = "dpdp_erasure_requests"
+    __table_args__ = {"schema": "clinical_core"}
+
+    erasure_id: Mapped[str] = mapped_column(String, primary_key=True)
+    pseudonym_id: Mapped[str] = mapped_column(
+        String,
+        ForeignKey("clinical_core.beneficiaries.pseudonym_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    requested_by: Mapped[str] = mapped_column(String, nullable=False)
+    requested_role: Mapped[str] = mapped_column(String, nullable=False)
+    reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String, nullable=False, server_default=text("'REQUESTED'")
+    )
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    executed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )

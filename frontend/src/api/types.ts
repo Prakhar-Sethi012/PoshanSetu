@@ -448,6 +448,8 @@ export interface PhcInboxResponse {
   daily_cap_used: number;
   daily_cap_limit: number;
   batch_triage_active: boolean;
+  shadow_mode_until?: string | null;
+  shadow_mode_active?: boolean;
 }
 
 export interface BlockTriageStateResponse {

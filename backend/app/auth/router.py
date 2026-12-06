@@ -1,13 +1,23 @@
-from fastapi import APIRouter, Body, Cookie, Depends, Request, Response
+from fastapi import APIRouter, Body, Cookie, Depends, Header, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.schemas import (
+    ForgotMpinInitiateRequest,
+    ForgotMpinInitiateResponse,
     LoginRequest,
     LogoutRequest,
+    MobileUpdateInitiateRequest,
+    MobileUpdateInitiateResponse,
+    MobileUpdateVerifyRequest,
     OutboxBatchRequest,
     OutboxBatchResponse,
     PrincipalWithPrefs,
+    ProfileUpdateRequest,
     RefreshRequest,
+    ResendOtpRequest,
+    ResendOtpResponse,
+    ResetMpinRequest,
+    ResetMpinResponse,
     TokenResponse,
 )
 from app.auth.service import (
@@ -20,7 +30,9 @@ from app.core.rate_limit import get_client_ip
 from app.shared.auth_stub import (
     AnyAuthenticatedPrincipal,
     ClinicalCarePrincipal,
+    Principal,
     RequireAnyAuthenticated,
+    resolve_principal_from_headers,
 )
 from app.shared.db import get_db
 
@@ -108,6 +120,69 @@ async def me(
     db: AsyncSession = Depends(get_db),
 ) -> PrincipalWithPrefs:
     return await _auth_service.get_me(db, principal)
+
+
+@router.patch("/me", response_model=PrincipalWithPrefs)
+async def update_me(
+    payload: ProfileUpdateRequest,
+    principal: AnyAuthenticatedPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> PrincipalWithPrefs:
+    return await _auth_service.update_profile(db, principal, payload)
+
+
+@router.post("/me/mobile/initiate", response_model=MobileUpdateInitiateResponse)
+async def initiate_mobile_update(
+    payload: MobileUpdateInitiateRequest,
+    principal: AnyAuthenticatedPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> MobileUpdateInitiateResponse:
+    return await _auth_service.initiate_mobile_update(db, principal, payload)
+
+
+@router.post("/me/mobile/verify", response_model=PrincipalWithPrefs)
+async def verify_mobile_update(
+    payload: MobileUpdateVerifyRequest,
+    principal: AnyAuthenticatedPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> PrincipalWithPrefs:
+    return await _auth_service.verify_mobile_update(db, principal, payload)
+
+
+@router.post("/forgot-mpin/initiate", response_model=ForgotMpinInitiateResponse)
+async def forgot_mpin_initiate(
+    request: Request,
+    payload: ForgotMpinInitiateRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ForgotMpinInitiateResponse:
+    return await _auth_service.forgot_mpin_initiate(
+        db, payload, client_ip=get_client_ip(request)
+    )
+
+
+@router.post("/reset-mpin", response_model=ResetMpinResponse)
+async def reset_mpin(
+    request: Request,
+    payload: ResetMpinRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ResetMpinResponse:
+    return await _auth_service.reset_mpin(
+        db, payload, client_ip=get_client_ip(request)
+    )
+
+
+@router.post("/resend-otp", response_model=ResendOtpResponse)
+async def resend_otp(
+    payload: ResendOtpRequest,
+    authorization: str | None = Header(default=None),
+    x_dev_role: str | None = Header(default=None),
+    x_dev_scope_id: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> ResendOtpResponse:
+    principal: Principal | None = None
+    if payload.purpose != "reset_mpin" or authorization is not None:
+        principal = resolve_principal_from_headers(authorization, x_dev_role, x_dev_scope_id)
+    return await _auth_service.resend_otp(db, principal, payload)
 
 
 @sync_router.get("/status", dependencies=[RequireAnyAuthenticated])
