@@ -17,6 +17,12 @@ import { whoIs } from "./CasePages";
 import { useDateText } from "./ChildPages";
 import { dueState, flagTone, matchesTab, namesOf } from "./people";
 
+/** Days until the next home visit after the last one: sooner for very ill children. */
+function visitGapDays(flag: string): number {
+  if (/^SAM|URGENT|SEVERE|DAY1/.test(flag)) return 7;
+  if (/MAM|MUW|SUW|FALTERING|STAGNANT/.test(flag)) return 14;
+  return 30;
+}
 
 // "Saw the child" is not asked: the photo with the child already proves it.
 const CHECKS = ["weighed", "feeding", "danger", "ration"];
@@ -54,6 +60,10 @@ export function HomeVisitsPage() {
               const { name, mother } = namesOf(item);
               const due = dueState(item.sla_due_at, now);
               const last = done.find((visit) => visit.case_id === item.case_id);
+              // Next visit: the gap after the last visit, or the case's own due date before the first visit.
+              const nextDue = last
+                ? new Date(Date.parse(last.visited_at) + visitGapDays(item.tier1_primary_flag) * 86_400_000).toISOString()
+                : item.sla_due_at;
               return (
                 <article key={item.case_id} className="card flex items-center gap-3 p-3">
                   <span className="min-w-0 flex-1">

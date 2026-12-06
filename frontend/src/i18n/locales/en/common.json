@@ -1718,5 +1718,5 @@
     "selected": "{{count}} issues selected",
     "selected_one": "{{count}} issue selected"
   },
-"unknown": "Something went wrong. Please try again."
+  "unknown": "Something went wrong. Please try again."
 }
