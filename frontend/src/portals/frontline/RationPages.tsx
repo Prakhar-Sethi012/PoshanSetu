@@ -21,6 +21,7 @@ import { Icon } from "../../core/ui/Icon";
 import { Empty, FieldError, Header, LanguageSelect, Main, Screen, SectionTitle } from "../../core/ui/layout";
 import { HoldButton } from "../../core/ui/proof";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
+import { namesOf } from "./people";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
 import { useDateText } from "./ChildPages";
@@ -378,15 +379,22 @@ export function GiveRationPage() {
 
         <SectionTitle icon="box">{t("ration.list")}</SectionTitle>
         <LoadView result={result} reload={reload}>
-          {({ handovers }) => (
+          {({ handovers, cases }) => {
+            // The child's name from their case, when there is one; the ID is always shown.
+            const names = new Map(cases.items.map((one) => [one.pseudonym_id, namesOf(one).name]));
+            return (
             <>
               {handovers.items.length === 0 && <Empty>{t("ration.none")}</Empty>}
               {handovers.items.map((item) => {
+                const name = names.get(item.pseudonym_id);
                 const body = (
                   <>
                     <span className="min-w-0 flex-1">
-                      <span className="block break-words font-bold">{item.pseudonym_id}</span>
-                      <span className="text-sm text-muted">{dateText(item.initiated_at)}</span>
+                      <span className="block break-words font-bold">{name && name !== item.pseudonym_id ? name : item.pseudonym_id}</span>
+                      <span className="text-sm text-muted">
+                        {name && name !== item.pseudonym_id ? `${item.pseudonym_id} · ` : ""}
+                        {dateText(item.initiated_at)}
+                      </span>
                     </span>
                     {!item.child_qr_present && <Tag tone="warn">{t("ration.no_qr_tag")}</Tag>}
                     <Tag tone={TONE[item.status]}>{t(`ration.${item.status}`)}</Tag>
@@ -417,7 +425,8 @@ export function GiveRationPage() {
                 );
               })}
             </>
-          )}
+            );
+          }}
         </LoadView>
       </Main>
     </Screen>

@@ -19,6 +19,14 @@ import type {
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { downloadQrPdf, QrImage } from "../../../core/ui/capture";
 import { AskBox, Choices, Notice, Row, Tag, TextField, type Tone } from "../../../core/ui/forms";
+import infantArt from "../../../assets/art/cat-infant.jpg";
+import lactatingArt from "../../../assets/art/cat-lactating.jpg";
+import pregnantArt from "../../../assets/art/cat-pregnant.jpg";
+import preschoolArt from "../../../assets/art/cat-preschool.jpg";
+import toddlerArt from "../../../assets/art/cat-toddler.jpg";
+import beneficiaryArt from "../../../assets/art/role-beneficiary.jpg";
+import supervisorArt from "../../../assets/art/role-supervisor.jpg";
+import workerArt from "../../../assets/art/role-worker.jpg";
 import { Icon, type IconName } from "../../../core/ui/Icon";
 import { Empty, FieldError, Header, LanguageSelect, Main, OnlinePill, Screen, SectionTitle } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
@@ -34,7 +42,7 @@ import { expiryCode, OfficerScreen, Tile } from "../shared";
 const WEAK_SCORE = 70;
 
 /** The supervisor's main jobs as big picture tiles, laid out like the worker's home page. */
-type Tile = { to: string; icon: IconName; key: string; colour: string; count?: "urgent" | "weak" | "same" };
+type Tile = { to: string; icon: IconName; key: string; colour: string; art: string; count?: "urgent" | "weak" | "same" };
 
 /** The supervisor's tools, grouped by what they are about. */
 const SUP_GROUPS: Array<{ key: string; icon: IconName; tiles: Tile[] }> = [
@@ -42,26 +50,26 @@ const SUP_GROUPS: Array<{ key: string; icon: IconName; tiles: Tile[] }> = [
     key: "supgroup.children",
     icon: "calendar",
     tiles: [
-      { to: "/emergency", icon: "warning", key: "glance.emergency", colour: "bg-[#FDECEC] text-[#B42318]", count: "urgent" },
-      { to: "/same-child", icon: "people", key: "same.title", colour: "bg-[#F3E8FF] text-[#6D28D9]", count: "same" },
-      { to: "/quality", icon: "scale", key: "quality.title", colour: "bg-[#ECFDF5] text-[#047857]", count: "weak" },
+      { to: "/emergency", icon: "warning", key: "glance.emergency", colour: "bg-[#FDECEC] text-[#B42318]", art: infantArt, count: "urgent" },
+      { to: "/same-child", icon: "people", key: "same.title", colour: "bg-[#F3E8FF] text-[#6D28D9]", art: preschoolArt, count: "same" },
+      { to: "/quality", icon: "scale", key: "quality.title", colour: "bg-[#ECFDF5] text-[#047857]", art: toddlerArt, count: "weak" },
     ],
   },
   {
     key: "supgroup.centres",
     icon: "home",
     tiles: [
-      { to: "/centre-report", icon: "calendar", key: "creport.title", colour: "bg-[#EFF6FF] text-[#1D4ED8]" },
-      { to: "/centre-compare", icon: "list", key: "compare.title", colour: "bg-[#E6F7F8] text-[#0B7F8A]" },
-      { to: "/stock", icon: "box", key: "stock.title", colour: "bg-[#FEF9E7] text-[#B45309]" },
+      { to: "/centre-report", icon: "calendar", key: "creport.title", colour: "bg-[#EFF6FF] text-[#1D4ED8]", art: workerArt },
+      { to: "/centre-compare", icon: "list", key: "compare.title", colour: "bg-[#E6F7F8] text-[#0B7F8A]", art: supervisorArt },
+      { to: "/stock", icon: "box", key: "stock.title", colour: "bg-[#FEF9E7] text-[#B45309]", art: lactatingArt },
     ],
   },
   {
     key: "supgroup.records",
     icon: "cloud",
     tiles: [
-      { to: "/ration-report", icon: "box", key: "report.title", colour: "bg-[#FEF9E7] text-[#B45309]" },
-      { to: "/upload", icon: "cloud", key: "upload.title", colour: "bg-[#ECFDF5] text-[#047857]" },
+      { to: "/ration-report", icon: "box", key: "report.title", colour: "bg-[#FEF9E7] text-[#B45309]", art: beneficiaryArt },
+      { to: "/upload", icon: "cloud", key: "upload.title", colour: "bg-[#ECFDF5] text-[#047857]", art: pregnantArt },
     ],
   },
 ];
@@ -106,8 +114,9 @@ export function SupervisorHome() {
                             to={item.to}
                             className="card relative flex min-h-[124px] flex-col items-center justify-center gap-2 p-2 text-center font-bold leading-tight transition-transform active:scale-95"
                           >
-                            <span className={`flex h-14 w-14 items-center justify-center rounded-2xl ${item.colour}`}>
-                              <Icon name={item.icon} size={30} />
+                            <img src={item.art} alt="" className="h-14 w-14 rounded-full bg-white object-cover" />
+                            <span className={`absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full ${item.colour}`}>
+                              <Icon name={item.icon} size={16} />
                             </span>
                             {badge > 0 && (
                               <span className="absolute left-2 top-2 min-w-[26px] rounded-full bg-coral px-2 py-0.5 text-sm font-bold text-white">

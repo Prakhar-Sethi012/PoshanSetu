@@ -151,6 +151,12 @@ function Change({ pid, current, reload }: { pid: string; current: ConsentGrantsP
   const [otp, setOtp] = useState("");
   const phone = familyPhone();
   const anyChosen = PURPOSES.some((item) => choice[item]);
+  // Opens like a dropdown; the OTP step opens only after a switch is changed.
+  const [open, setOpen] = useState(false);
+  const start: Choices = current
+    ? { phc_referral_sharing: current.phc_referral_sharing, abdm_record_sync: current.abdm_record_sync, sms_notifications: current.sms_notifications }
+    : NONE;
+  const changed = PURPOSES.some((item) => choice[item] !== start[item]);
 
   const toggle = (item: Purpose) => {
     setChoice({ ...choice, [item]: !choice[item] });
@@ -186,8 +192,16 @@ function Change({ pid, current, reload }: { pid: string; current: ConsentGrantsP
 
   return (
     <section className="card flex flex-col gap-3 p-4">
-      <h2 className="font-bold">{t(current ? "fconsent.change" : "fconsent.give")}</h2>
-      {PURPOSES.map((item) => (
+      <button
+        type="button"
+        aria-expanded={open}
+        className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left font-bold"
+        onClick={() => setOpen(!open)}
+      >
+        {t(current ? "fconsent.change" : "fconsent.give")}
+        <Icon name="down" size={20} />
+      </button>
+      {open && PURPOSES.map((item) => (
         <button
           key={item}
           type="button"
@@ -209,8 +223,8 @@ function Change({ pid, current, reload }: { pid: string; current: ConsentGrantsP
           </span>
         </button>
       ))}
-      {!sent ? (
-        <button type="button" className="btn-primary" disabled={step.busy || !anyChosen} onClick={sendOtp}>
+      {open && (!sent ? (
+        <button type="button" className="btn-primary" disabled={step.busy || !anyChosen || !changed} onClick={sendOtp}>
           <Icon name="phone" />
           {t(step.busy ? "ui.loading" : "fconsent.send_otp")}
         </button>
@@ -231,13 +245,14 @@ function Change({ pid, current, reload }: { pid: string; current: ConsentGrantsP
               onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))}
             />
           </label>
-          <button type="button" className="btn-primary" disabled={step.busy} onClick={confirm}>
+          <button type="button" className="btn-primary" disabled={step.busy || otp.length !== 6} onClick={confirm}>
             <Icon name="check" />
             {t(step.busy ? "ui.loading" : "fconsent.confirm")}
           </button>
         </div>
-      )}
-      {!anyChosen && <p className="text-sm text-muted">{t("fconsent.choose_one")}</p>}
+      ))}
+      {open && !anyChosen && <p className="text-sm text-muted">{t("fconsent.choose_one")}</p>}
+      {open && anyChosen && !changed && !sent && <p className="text-sm text-muted">{t("fconsent.change_first")}</p>}
       <FieldError id="family-consent-error">{step.error}</FieldError>
     </section>
   );

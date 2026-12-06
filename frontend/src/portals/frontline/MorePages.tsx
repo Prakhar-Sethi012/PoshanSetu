@@ -42,6 +42,7 @@ export function OutboxPage() {
             {t("outbox.offline")}
           </Notice>
         )}
+        <OfflineReport items={items} />
         {items.length === 0 && <Empty>{t("outbox.none")}</Empty>}
         {items.map((item) => (
           <div key={item.client_event_id} className="card flex min-h-[68px] items-center gap-3 px-4">
@@ -63,6 +64,62 @@ export function OutboxPage() {
         </button>
       </Main>
     </Screen>
+  );
+}
+
+/** A short report of the work saved on the phone that is still waiting to be sent, by kind. */
+function OfflineReport({ items }: { items: ReturnType<typeof readOutbox> }) {
+  const { t } = useTranslation("common");
+  const waiting = items.filter((item) => item.state === "waiting" || item.state === "problem");
+  if (waiting.length === 0) return null;
+  const kinds = new Map<string, number>();
+  for (const item of waiting) kinds.set(item.event_type, (kinds.get(item.event_type) ?? 0) + 1);
+  return (
+    <section className="card flex flex-col gap-2 p-4">
+      <h2 className="font-bold">{t("outbox.report", { count: waiting.length })}</h2>
+      <ul className="flex flex-col divide-y divide-line">
+        {[...kinds.entries()].map(([kind, count]) => (
+          <li key={kind} className="flex min-h-[40px] items-center justify-between gap-2">
+            <span>{t(`outbox.${kind}`)}</span>
+            <span className="font-bold">{count}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** On the home page: a reminder to sync when work is waiting on the phone. */
+export function SyncReminder() {
+  const { t } = useTranslation("common");
+  const principal = usePrincipal();
+  const online = useOnline();
+  const toast = useToast();
+  const [count, setCount] = useState(() => readOutbox(principal).filter((item) => item.state !== "sent" && item.state !== "already").length);
+  const [busy, setBusy] = useState(false);
+  if (count === 0) return null;
+  const sync = async () => {
+    setBusy(true);
+    await flushOutbox(principal, true);
+    const left = readOutbox(principal).filter((item) => item.state !== "sent" && item.state !== "already").length;
+    setCount(left);
+    setBusy(false);
+    toast(t(left === 0 ? "outbox.synced" : "outbox.still_waiting", { count: left }));
+  };
+  return (
+    <div className="flex items-center gap-3 rounded-2xl border-2 border-amber-500 bg-warn-soft p-3">
+      <Icon name="cloud" />
+      <span className="min-w-0 flex-1 text-sm font-semibold text-warn">{t("outbox.reminder", { count })}</span>
+      {online ? (
+        <button type="button" className="shrink-0 rounded-xl bg-brand-dark px-3 py-2 text-sm font-bold text-white" disabled={busy} onClick={() => void sync()}>
+          {t(busy ? "ui.loading" : "outbox.sync_now")}
+        </button>
+      ) : (
+        <Link to="/outbox" className="shrink-0 text-sm font-bold underline">
+          {t("outbox.title")}
+        </Link>
+      )}
+    </div>
   );
 }
 

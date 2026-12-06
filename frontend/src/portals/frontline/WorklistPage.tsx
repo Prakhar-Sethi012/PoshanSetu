@@ -20,7 +20,8 @@ export default function WorklistPage({ asha = false }: { asha?: boolean }) {
   const [params] = useSearchParams();
   const tabs = asha ? ASHA_TABS : AWW_TABS;
   const wanted = params.get("tab") as WorkTab | null;
-  const [tab, setTab] = useState<WorkTab>(wanted && tabs.includes(wanted) ? wanted : "all");
+  const [tab] = useState<WorkTab>(wanted && tabs.includes(wanted) ? wanted : "all");
+  const [onlyDue, setOnlyDue] = useState(false);
   const [result, reload] = useLoad(principal.user_id, async () => {
     const [cases, kpi] = await Promise.all([
       apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
@@ -42,16 +43,26 @@ export default function WorklistPage({ asha = false }: { asha?: boolean }) {
           {({ cases, kpi }) => {
             const open = cases.items.filter((item) => matchesTab(item, "all"));
             const now = new Date();
-            const due = open.filter((item) =>
-              ["overdue", "today"].includes(dueState(item.sla_due_at, now)),
-            ).length;
-            const shown = open.filter((item) => matchesTab(item, tab));
+            const isDue = (item: CaseWorklistItem) => ["overdue", "today"].includes(dueState(item.sla_due_at, now));
+            const due = open.filter(isDue).length;
+            const shown = open.filter((item) => matchesTab(item, tab) && (!onlyDue || isDue(item)));
             return (
               <>
                 <div className="grid grid-cols-3 gap-2">
                   <Tile value={kpi.verified_deliveries} label={t("work.verified")} tone="text-ok" />
-                  <Tile value={kpi.pending_ack} label={t("work.waiting")} tone="text-warn" />
-                  <Tile value={due} label={t("work.due")} tone="text-danger" />
+                  <Link to={asha ? "/ration-check" : "/ration"} className="card flex flex-col items-center p-2 text-center active:scale-95">
+                    <span className="text-xl font-bold text-warn">{kpi.pending_ack}</span>
+                    <span className="text-xs font-semibold leading-tight">{t("work.waiting")}</span>
+                  </Link>
+                  <button
+                    type="button"
+                    aria-pressed={onlyDue}
+                    className={`card flex flex-col items-center p-2 text-center active:scale-95 ${onlyDue ? "ring-2 ring-[var(--brand-dark)]" : ""}`}
+                    onClick={() => setOnlyDue(!onlyDue)}
+                  >
+                    <span className="text-xl font-bold text-danger">{due}</span>
+                    <span className="text-xs font-semibold leading-tight">{t("work.due")}</span>
+                  </button>
                 </div>
                 <div className={`grid gap-2 ${asha ? "grid-cols-2" : "grid-cols-3"}`}>
                   {asha ? (
@@ -66,22 +77,6 @@ export default function WorklistPage({ asha = false }: { asha?: boolean }) {
                       <Action to="/ration" icon="qr" label={t("cap.scan")} />
                     </>
                   )}
-                </div>
-                <div className="grid grid-cols-4 gap-1" role="tablist">
-                  {tabs.map((item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      role="tab"
-                      aria-selected={tab === item}
-                      className={`min-h-[48px] rounded-full border-2 px-1 text-sm font-semibold leading-tight ${
-                        tab === item ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
-                      }`}
-                      onClick={() => setTab(item)}
-                    >
-                      {t(`work.tab_${item}`)}
-                    </button>
-                  ))}
                 </div>
                 {shown.length === 0 && <Empty>{t("work.none")}</Empty>}
                 {shown.map((item) => (
@@ -99,9 +94,9 @@ export default function WorklistPage({ asha = false }: { asha?: boolean }) {
 
 function Tile({ value, label, tone }: { value: number; label: string; tone: string }) {
   return (
-    <div className="card flex flex-col items-center p-3 text-center">
-      <span className={`text-2xl font-bold ${tone}`}>{value}</span>
-      <span className="text-sm leading-tight">{label}</span>
+    <div className="card flex flex-col items-center p-2 text-center">
+      <span className={`text-xl font-bold ${tone}`}>{value}</span>
+      <span className="text-xs font-semibold leading-tight">{label}</span>
     </div>
   );
 }

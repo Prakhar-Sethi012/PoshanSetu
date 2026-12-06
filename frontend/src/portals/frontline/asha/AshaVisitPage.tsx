@@ -6,7 +6,7 @@ import { completeAshaVisit, usePortalState } from "../../../api/mocks/portalStat
 import type { EvaluatedMeasurement } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { newEventId } from "../../../core/outbox";
-import { CheckRow, Checks, Choices, Notice, PersonCard, readNumber, Tag, TextField } from "../../../core/ui/forms";
+import { CheckRow, DangerSigns, Choices, Notice, PersonCard, readNumber, Tag, TextField } from "../../../core/ui/forms";
 import { Icon } from "../../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
 import { useSubmit } from "../../../core/ui/request";
@@ -227,7 +227,7 @@ export default function AshaVisitPage() {
               />
             </>
           )}
-          <Checks
+          <DangerSigns
             label={t("asha.danger_signs")}
             options={NB_DANGER_KEYS.map((key) => ({ value: key, label: t(`asha.nb_${key}`) }))}
             values={dangerSigns}
@@ -237,7 +237,7 @@ export default function AshaVisitPage() {
 
         <section className="card flex flex-col gap-4 p-4">
           <h2 className="font-bold">{t("asha.pnc_ifa_title")}</h2>
-          <Checks
+          <DangerSigns
             label={t("asha.pnc_danger_signs")}
             options={PNC_DANGER_KEYS.map((key) => ({ value: key, label: t(`asha.pnc_${key}`) }))}
             values={pncDanger}

@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { SyncReminder } from "../MorePages";
 import { useTranslation } from "react-i18next";
+import beneficiaryArt from "../../../assets/art/role-beneficiary.jpg";
+import preschoolArt from "../../../assets/art/cat-preschool.jpg";
+import lactatingArt from "../../../assets/art/cat-lactating.jpg";
+import workerArt from "../../../assets/art/role-worker.jpg";
+import toddlerArt from "../../../assets/art/cat-toddler.jpg";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import type {
@@ -43,12 +49,12 @@ interface CentreDay {
 }
 
 /** The five main jobs of the worker, always on top of the home page. */
-const MAIN: Array<{ to: string; icon: IconName; key: string; colour: string }> = [
-  { to: "/beneficiaries", icon: "people", key: "nav.beneficiaries", colour: "bg-[#E6F7F8] text-[#0B7F8A]" },
-  { to: "/daily-track", icon: "list", key: "nav.daily", colour: "bg-[#EFF6FF] text-[#1D4ED8]" },
-  { to: "/ration", icon: "box", key: "dash.ration_short", colour: "bg-[#FEF9E7] text-[#B45309]" },
-  { to: "/visits", icon: "home", key: "dash.visits_short", colour: "bg-[#F3E8FF] text-[#6D28D9]" },
-  { to: "/growth", icon: "scale", key: "dash.growth_short", colour: "bg-[#ECFDF5] text-[#047857]" },
+const MAIN: Array<{ to: string; icon: IconName; key: string; colour: string; art: string }> = [
+  { to: "/beneficiaries", icon: "people", key: "nav.beneficiaries", colour: "bg-[#E6F7F8] text-[#0B7F8A]", art: beneficiaryArt },
+  { to: "/daily-track", icon: "list", key: "nav.daily", colour: "bg-[#EFF6FF] text-[#1D4ED8]", art: preschoolArt },
+  { to: "/ration", icon: "box", key: "dash.ration_short", colour: "bg-[#FEF9E7] text-[#B45309]", art: lactatingArt },
+  { to: "/visits", icon: "home", key: "dash.visits_short", colour: "bg-[#F3E8FF] text-[#6D28D9]", art: workerArt },
+  { to: "/growth", icon: "scale", key: "dash.growth_short", colour: "bg-[#ECFDF5] text-[#047857]", art: toddlerArt },
 ];
 
 const KIND_ICON: Record<string, IconName> = { attendance: "check", snack: "cookie", meal: "bowl" };
@@ -110,6 +116,7 @@ export default function DashboardPage() {
         action={<LanguageSelect />}
       />
       <Main>
+        <SyncReminder />
         {load.state === "ok" && load.work.urgent > 0 && (
           <div className="flex items-center gap-3 rounded-2xl border border-warn bg-warn-soft p-3 text-warn">
             <Icon name="warning" />
@@ -135,8 +142,9 @@ export default function DashboardPage() {
                 index < 3 ? "col-span-2" : "col-span-3"
               }`}
             >
-              <span className={`flex h-16 w-16 items-center justify-center rounded-2xl ${item.colour}`}>
-                <Icon name={item.icon} size={34} />
+              <img src={item.art} alt="" className="h-16 w-16 rounded-full bg-white object-cover" />
+              <span className={`absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full ${item.colour}`}>
+                <Icon name={item.icon} size={18} />
               </span>
               <span className="break-words">{t(item.key)}</span>
             </Link>

@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from "react";
+import { MEMBER_ART } from "./familyArt";
+import { useLocalName } from "../../i18n/names";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import infantArt from "../../assets/art/cat-infant.jpg";
@@ -138,6 +140,8 @@ export function FamilyNav({ active }: { active: (typeof FAMILY_TABS)[number]["ke
 
 /** The family's profile, laid out like the staff profile page: who they are, details, and account. */
 export function FamilyProfilePage() {
+  const x = useWords();
+  const local = useLocalName();
   const { t } = useTranslation("common");
   const { navigate, toast } = useStitch();
   const phone = familyPhone()?.replace(/^\+?91/, "") ?? "";
@@ -150,9 +154,40 @@ export function FamilyProfilePage() {
     <div className="mx-auto w-full max-w-[480px] bg-canvas flex flex-col min-h-screen">
       <FamilyHeader />
       <Main>
+        {/* Stitch "Changes 2.0" — Profile: QR pass and household details. */}
+        <article className="flex items-center justify-between gap-2 rounded-[12px] border-2 border-[#0E9AA7] bg-white p-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] bg-[#E6F5F6] text-[#004F56]">
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">qr_code_2</span>
+            </span>
+            <div className="flex min-w-0 flex-col">
+              <h2 className="text-[16px] font-semibold">{x("Beneficiary QR Pass")}</h2>
+              <span className="font-mono text-[12px] text-[#5C5F60]">{FAMILY_MEMBERS[0].pid}</span>
+            </div>
+          </div>
+          <Link to="/family/qr" className="inline-flex min-h-12 shrink-0 items-center rounded-[10px] bg-[#0B7F8A] px-3 text-[12px] font-bold text-white">
+            {x("Show QR")}
+          </Link>
+        </article>
+        <article className="flex flex-col gap-3 rounded-[12px] border border-[#E5E7EB] bg-white p-4">
+          <h3 className="text-[14px] font-semibold">{x("HOUSEHOLD DETAILS")}</h3>
+          <ul className="flex flex-col gap-2 border-t border-[#E5E7EB] pt-1">
+            {[
+              ["Primary Member", local(FAMILY_MEMBERS[0].name)],
+              ["Linked Members", `${FAMILY_MEMBERS.length - 1} ${x("Beneficiaries")}`],
+              ["Anganwadi Centre", FAMILY_AWC],
+              ["ASHA / AWW", `${local("Shanti")} ${x("Tai")}`],
+            ].map(([label, value], index) => (
+              <li key={label} className={`flex items-center justify-between py-1 ${index ? "border-t border-[#E5E7EB]" : ""}`}>
+                <span className="text-[14px] text-[#5C5F60]">{x(label)}</span>
+                <span className="text-[14px] font-semibold">{value}</span>
+              </li>
+            ))}
+          </ul>
+        </article>
         <section className="card flex flex-col items-center gap-2 p-5 text-center">
           <img src={beneficiaryArt} alt="" className="h-24 w-24 rounded-full border-4 border-brand-soft bg-white object-cover" />
-          <p className="break-words text-xl font-bold">{children[0] ? t("fprofile.family_of", { name: children[0].name }) : t("roles.beneficiary")}</p>
+          <p className="break-words text-xl font-bold">{children[0] ? t("fprofile.family_of", { name: local(children[0].name) }) : t("roles.beneficiary")}</p>
           <p className="font-semibold text-muted">{t("roles.beneficiary")}</p>
         </section>
 
@@ -180,9 +215,9 @@ export function FamilyProfilePage() {
         <div className="card divide-y divide-line">
           {FAMILY_MEMBERS.map((member) => (
             <Link key={member.pid} to={`/family/services?member=${encodeURIComponent(member.pid)}`} className={row}>
-              <Icon name="user" />
+              <img src={MEMBER_ART[member.category]} alt="" className="h-11 w-11 shrink-0 rounded-full bg-white object-cover" />
               <span className="min-w-0 flex-1">
-                <span className="block">{member.name}</span>
+                <span className="block">{local(member.name)}</span>
                 <span className="block text-sm font-normal text-muted">{t(`fdash.cat_${member.category}`)}</span>
               </span>
               <Icon name="right" size={20} />

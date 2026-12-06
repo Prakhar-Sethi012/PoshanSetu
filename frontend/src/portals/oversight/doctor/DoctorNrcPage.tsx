@@ -250,6 +250,10 @@ export default function DoctorNrcPage() {
                   {timelines.map(({ caseItem, timeline }) => {
                     const { name, mother } = namesOf(caseItem);
                     const careNote = portal.counterReferrals[caseItem.case_id];
+                    // Which day of the 60-day watch the child is on, counted from discharge (Day 15 visit minus 15 days).
+                    const first = timeline?.tasks[0];
+                    const sentHome = first ? Date.parse(first.due_at) - first.day_offset * 86_400_000 : NaN;
+                    const watchDay = Number.isNaN(sentHome) ? null : Math.min(60, Math.max(1, Math.floor((Date.now() - sentHome) / 86_400_000) + 1));
                     return (
                       <article key={caseItem.case_id} className="card flex flex-col gap-3 p-4">
                         <div className="flex items-start justify-between gap-2">
@@ -259,7 +263,14 @@ export default function DoctorNrcPage() {
                               <p className="text-sm text-muted">{t("person.mother", { name: mother })}</p>
                             )}
                           </div>
-                          <Tag tone="ok">{t("doctor.tab_watch")}</Tag>
+                          <span className="flex shrink-0 flex-col items-end gap-1">
+                            {watchDay !== null && (
+                              <span className="rounded-full bg-brand-dark px-3 py-1 text-sm font-bold text-white">
+                                {t("doctor.watch_day", { day: watchDay })}
+                              </span>
+                            )}
+                            <Tag tone="ok">{t("doctor.tab_watch")}</Tag>
+                          </span>
                         </div>
 
                         {timeline?.discharge_weight_kg && (
