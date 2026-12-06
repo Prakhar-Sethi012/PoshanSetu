@@ -167,6 +167,7 @@ export function FamilyProfilePage() {
               className="btn-outline border-danger text-danger"
               onClick={() => {
                 familySignOut();
+                apiClient.clearSession();
                 navigate("/family/login", { replace: true });
               }}
             >

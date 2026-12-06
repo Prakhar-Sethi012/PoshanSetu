@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
+import { listDueImmunizations } from "../../../api/phase4Client";
 import { phase3Client } from "../../../api/phase3Client";
+import type { DueImmunizationItem } from "../../../api/phase4Types";
 import type {
   AwwRegistrationRequestItem,
   CentreStatusResponse,
@@ -59,6 +61,27 @@ export default function DashboardPage() {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [dailyTrack, setDailyTrack] = useState<DailyTrackResponse | null>(null);
   const [pendingRegs, setPendingRegs] = useState<AwwRegistrationRequestItem[]>([]);
+  const [dueVaccines, setDueVaccines] = useState<DueImmunizationItem[]>([]);
+  const [dueVaccineError, setDueVaccineError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void listDueImmunizations({ awc_id: principal.awc_id ?? undefined, days_ahead: 14 })
+      .then((items) => {
+        if (active) {
+          setDueVaccines(items);
+          setDueVaccineError("");
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setDueVaccineError(error instanceof Error ? error.message : "Could not load due vaccines.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [principal.awc_id]);
 
   const fetchWork = useCallback(async () => {
     setLoad({ state: "loading" });
@@ -180,6 +203,27 @@ export default function DashboardPage() {
             </Link>
           ))}
         </nav>
+
+        <section className="card flex flex-col gap-3 p-4">
+          <h2 className="flex items-center justify-between gap-2 font-bold">
+            <span>Due vaccines · next 14 days</span>
+            <span className="rounded-full bg-brand-soft px-3 py-1 text-sm">{dueVaccines.length}</span>
+          </h2>
+          {dueVaccineError && <p role="alert" className="text-sm text-danger">{dueVaccineError}</p>}
+          {dueVaccines.slice(0, 5).map((item) => (
+            <Link key={item.immunization_id} to={`/child/${encodeURIComponent(item.pseudonym_id)}`}
+              className="flex min-h-[48px] items-center justify-between gap-2 border-t border-line pt-2 text-sm">
+              <span className="min-w-0">
+                <span className="block font-bold">{item.vaccine_code} · {item.awc_id}</span>
+                <span className="text-muted">{item.due_date} · {item.pseudonym_id}</span>
+              </span>
+              <span className={`shrink-0 rounded-full px-2 py-1 text-xs font-bold ${item.is_overdue ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900"}`}>
+                {item.is_overdue ? "Overdue" : item.status}
+              </span>
+            </Link>
+          ))}
+          {dueVaccines.length === 0 && !dueVaccineError && <p className="text-sm text-muted">No vaccines are due in this period.</p>}
+        </section>
 
         <section className="card flex flex-col gap-3 p-4">
           <h2 className="flex flex-wrap items-center gap-2 font-bold">

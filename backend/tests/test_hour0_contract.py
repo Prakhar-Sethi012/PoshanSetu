@@ -93,6 +93,7 @@ def test_locked_domain_fixes_and_untrimmed_enums() -> None:
         "CDPO",
         "PHC_MO",
         "DPO",
+        "BENEFICIARY",
     ]
     assert [q.value for q in QualityStatus] == [
         "VALID",
@@ -171,7 +172,7 @@ def test_locked_domain_fixes_and_untrimmed_enums() -> None:
         "PW_EXPRESS_PHC",
     ]
 
-    assert HBNC_VISIT_DAYS == (3, 7, 14, 21, 28, 42)
+    assert HBNC_VISIT_DAYS == (1, 3, 7, 14, 21, 28, 42)
     assert POST_DISCHARGE_VISIT_DAYS == (15, 30, 45, 60)
     assert LBW_THRESHOLD_KG == 2.5
     assert FACILITY_CARE_LBW_KG == 1.8

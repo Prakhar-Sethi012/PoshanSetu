@@ -2,6 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { phase3Client } from "../../../api/phase3Client";
+import {
+  recordMaternalExit,
+} from "../../../api/phase4Client";
+import type {
+  MaternalExitOutcome,
+} from "../../../api/phase4Types";
 import type {
   AdolescentAssessmentResponse,
   WomanAdolescentRecord,
@@ -11,7 +17,7 @@ import { Icon } from "../../../core/ui/Icon";
 import { Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
 import { HoldButton } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
-import { useDateText } from "../ChildPages";
+import { ImmunizationPanel, useDateText } from "../ChildPages";
 import { toDateKey } from "./dates";
 import { ageYears } from "./women";
 
@@ -40,6 +46,12 @@ export default function WomanPage() {
   const [schoolGoing, setSchoolGoing] = useState(true);
   const [savingAssess, setSavingAssess] = useState(false);
   const [lastAssess, setLastAssess] = useState<AdolescentAssessmentResponse | null>(null);
+  const [outcomeOpen, setOutcomeOpen] = useState(false);
+  const [outcome, setOutcome] = useState<MaternalExitOutcome>("MISCARRIAGE");
+  const [eventDate, setEventDate] = useState("");
+  const [outcomeNotes, setOutcomeNotes] = useState("");
+  const [outcomeError, setOutcomeError] = useState("");
+  const [savingOutcome, setSavingOutcome] = useState(false);
 
   const loadWoman = useCallback(async () => {
     setLoading(true);
@@ -134,6 +146,35 @@ export default function WomanPage() {
     }
   };
 
+  const submitOutcome = async () => {
+    if (!eventDate || eventDate > today) {
+      setOutcomeError("Select an event date that is not in the future.");
+      return;
+    }
+    if (!outcomeNotes.trim()) {
+      setOutcomeError("Outcome notes are required.");
+      return;
+    }
+    setSavingOutcome(true);
+    setOutcomeError("");
+    try {
+      const saved = await recordMaternalExit(woman.pseudonym_id, {
+        outcome,
+        event_date: eventDate,
+        outcome_notes: outcomeNotes.trim(),
+      });
+      setOutcomeOpen(false);
+      setEventDate("");
+      setOutcomeNotes("");
+      toast(`${saved.status} recorded. ${saved.cancelled_followups} follow-up tasks closed.`);
+      await loadWoman();
+    } catch (error) {
+      setOutcomeError(error instanceof Error ? error.message : "Could not record the outcome.");
+    } finally {
+      setSavingOutcome(false);
+    }
+  };
+
   return (
     <Screen nav>
       <Header
@@ -189,25 +230,58 @@ export default function WomanPage() {
         </section>
 
         {woman.category === "PREGNANT" && (
-          <div className="grid grid-cols-2 gap-2">
-            <Link
-              to={`/pregnant?woman=${encodeURIComponent(woman.pseudonym_id)}`}
-              className="btn-primary px-2"
-            >
-              <Icon name="heart" size={20} />
-              {t("preg.title")}
-            </Link>
-            <button
-              type="button"
-              className="btn-outline px-2"
-              aria-expanded={moving}
-              onClick={() => setMoving(!moving)}
-            >
-              <Icon name="right" size={20} />
-              {t("ben.move_lactating")}
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <Link
+                to={`/pregnant?woman=${encodeURIComponent(woman.pseudonym_id)}`}
+                className="btn-primary px-2"
+              >
+                <Icon name="heart" size={20} />
+                {t("preg.title")}
+              </Link>
+              <button
+                type="button"
+                className="btn-outline px-2"
+                aria-expanded={moving}
+                onClick={() => setMoving(!moving)}
+              >
+                <Icon name="right" size={20} />
+                {t("ben.move_lactating")}
+              </button>
+            </div>
+            <button type="button" className="btn-outline w-full" aria-expanded={outcomeOpen}
+              onClick={() => setOutcomeOpen(!outcomeOpen)}>
+              Record Outcome / Exit
             </button>
-          </div>
+            {outcomeOpen && (
+              <section className="card flex flex-col gap-3 p-4">
+                <h2 className="font-bold">Confirm maternal outcome</h2>
+                <label className="text-sm font-semibold">Outcome
+                  <select className="mt-1 w-full rounded-lg border border-line bg-card p-3" value={outcome}
+                    onChange={(event) => setOutcome(event.currentTarget.value as MaternalExitOutcome)}>
+                    <option value="MISCARRIAGE">MISCARRIAGE</option>
+                    <option value="STILLBIRTH">STILLBIRTH</option>
+                    <option value="MATERNAL_DEATH">MATERNAL_DEATH</option>
+                  </select>
+                </label>
+                <TextField label="Event date" type="date" max={today} value={eventDate}
+                  onChange={(event) => setEventDate(event.currentTarget.value)} />
+                <label className="text-sm font-semibold">Outcome notes (required)
+                  <textarea className="mt-1 w-full rounded-lg border border-line bg-card p-3" rows={3}
+                    value={outcomeNotes} onChange={(event) => setOutcomeNotes(event.currentTarget.value)} />
+                </label>
+                {outcomeError && <p role="alert" className="text-sm text-danger">{outcomeError}</p>}
+                <div className="flex gap-2">
+                  <button type="button" className="btn-outline flex-1" onClick={() => setOutcomeOpen(false)}>Cancel</button>
+                  <HoldButton label={savingOutcome ? "Saving…" : "Confirm outcome and exit"} icon="check"
+                    disabled={savingOutcome} onDone={() => void submitOutcome()} />
+                </div>
+              </section>
+            )}
+          </>
         )}
+
+        {woman.category === "PREGNANT" && <ImmunizationPanel pseudonymId={woman.pseudonym_id} />}
 
         {moving && (
           <section className="card flex flex-col gap-3 p-4">

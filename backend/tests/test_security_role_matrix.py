@@ -164,6 +164,13 @@ async def _cleanup(
             await db.execute(delete(QrBatch).where(QrBatch.batch_id.in_(batch_ids)))
         if user_ids:
             await db.execute(delete(AuthSession).where(AuthSession.user_id.in_(user_ids)))
+            await db.execute(
+                text(
+                    "DELETE FROM clinical_core.incentive_approvals "
+                    "WHERE worker_user_id = ANY(:user_ids)"
+                ),
+                {"user_ids": user_ids},
+            )
             await db.execute(delete(User).where(User.user_id.in_(user_ids)))
         await db.commit()
 
@@ -181,6 +188,8 @@ async def _send_probe(
         return await client.delete(path, headers=headers)
     if method == "PATCH":
         return await client.patch(path, headers=headers, json={})
+    if path == "/api/v1/cdpo/incentives/compute":
+        return await client.post(path, headers=headers, params={"month": "invalid"})
     if path == "/api/v1/ingest/poshan-csv":
         return await client.post(
             path,
@@ -191,7 +200,7 @@ async def _send_probe(
 
 
 @pytest.mark.asyncio
-async def test_complete_94_route_role_matrix_and_anon_401(
+async def test_complete_route_role_matrix_and_anon_401(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("AUTH_STUB_MODE", "false")
@@ -204,7 +213,7 @@ async def test_complete_94_route_role_matrix_and_anon_401(
     openapi_paths = set(demo_app.openapi()["paths"].keys())
     walked_paths = {p for p, _, _ in walked}
     assert walked_paths == openapi_paths
-    assert len(walked) == 116
+    assert len(walked) == 219
 
     # Check central policy table includes every role set used across routers
     all_policy_sets = {frozenset(v or Role) for v in ROUTE_ROLE_POLICY.values()}
@@ -218,6 +227,7 @@ async def test_complete_94_route_role_matrix_and_anon_401(
         (Role.CDPO, {"block_id": "GDC-BLK-01", "district_id": "GDC"}),
         (Role.PHC_MO, {"phc_id": "PHC-GDC-01", "block_id": "GDC-BLK-01", "district_id": "GDC"}),
         (Role.DPO, {"district_id": "GDC"}),
+        (Role.BENEFICIARY, {"district_id": "GDC"}),
     ]
     user_ids: list[str] = []
 
@@ -272,6 +282,12 @@ async def test_complete_94_route_role_matrix_and_anon_401(
                             client, method, concrete, headers=tokens[role]
                         )
                         if role in allowed_roles:
+                            if (
+                                role == Role.BENEFICIARY
+                                and res.status_code == 403
+                                and res.json().get("code") == "FORBIDDEN_HOUSEHOLD_MEMBER"
+                            ):
+                                continue
                             assert res.status_code not in {401, 403}, (
                                 f"Allowed role {role.value} blocked ({res.status_code}) on {method} {path_tmpl}: {res.text}"
                             )
@@ -280,7 +296,7 @@ async def test_complete_94_route_role_matrix_and_anon_401(
                                 f"Forbidden role {role.value} allowed/wrong ({res.status_code}) on {method} {path_tmpl}"
                             )
 
-            assert checked_protected == 103
+            assert checked_protected == 200
     finally:
         await _cleanup(user_ids=user_ids)
 

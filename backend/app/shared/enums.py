@@ -151,6 +151,33 @@ class RegistrationRequestStatus(StrEnum):
     REJECTED = "REJECTED"
 
 
+class CdpoActionType(StrEnum):
+    ISSUE_NOTICE = "ISSUE_NOTICE"
+    APPROVE_RATION_OVERRIDE = "APPROVE_RATION_OVERRIDE"
+    ASSIGN_RELIEF_WORKER = "ASSIGN_RELIEF_WORKER"
+    ROUTE_TO_NRC_MO = "ROUTE_TO_NRC_MO"
+    PAUSE_AUTO_ROUTING = "PAUSE_AUTO_ROUTING"
+
+
+class IncentiveStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    HELD = "HELD"
+
+
+class SecurityIncidentStatus(StrEnum):
+    OPEN = "OPEN"
+    INVESTIGATING = "INVESTIGATING"
+    RESOLVED = "RESOLVED"
+
+
+class ImmunizationStatus(StrEnum):
+    DUE = "DUE"
+    ADMINISTERED = "ADMINISTERED"
+    MISSED = "MISSED"
+    CONTRAINDICATED = "CONTRAINDICATED"
+
+
 # Locked Clinical & Gadchiroli Calibration Constants
 HBNC_VISIT_DAYS: tuple[int, ...] = (1, 3, 7, 14, 21, 28, 42)
 POST_DISCHARGE_VISIT_DAYS: tuple[int, ...] = (15, 30, 45, 60)

@@ -9,9 +9,9 @@ from app.analytics.convergence import (
     CrossPortalConvergenceResponse,
     CrossPortalReconcileRequest,
     detect_cross_portal_dropoffs,
-    query_live_cross_portal_dropoffs,
     run_gadchiroli_convergence_demo,
 )
+from app.analytics.live_convergence import query_live_cross_portal_dropoffs
 from app.analytics.district_summary import DistrictSummaryKPI
 from app.analytics.live_queries import (
     query_centre_scorecards,

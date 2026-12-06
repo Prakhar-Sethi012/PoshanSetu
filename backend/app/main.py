@@ -18,6 +18,7 @@ from app.shared.clock import get_now
 from app.shared.db import AsyncSessionLocal, engine
 from app.auth.router import router as auth_router, sync_router
 from app.identity.router import router as identity_router, splink_router
+from app.immunizations.router import router as immunizations_router
 from app.consent.router import router as consent_router
 from app.fhir.router import router as fhir_router
 from app.cases.router import router as cases_router, phc_router, cdpo_router
@@ -41,6 +42,7 @@ from app.notifications.router import (
     router as webhooks_router,
 )
 from app.analytics.router import router as analytics_router
+from app.cdpo.router import router as phase4_cdpo_router
 
 _http_logger = logging.getLogger("poshan_setu.http")
 
@@ -217,6 +219,7 @@ def create_app() -> FastAPI:
     application.include_router(qr_router, prefix="/api/v1/qr")
     application.include_router(phc_router, prefix="/api/v1/phc")
     application.include_router(cdpo_router, prefix="/api/v1/cdpo")
+    application.include_router(phase4_cdpo_router, prefix="/api/v1/cdpo")
     application.include_router(audit_router, prefix="/api/v1/audit")
     application.include_router(governance_router, prefix="/api/v1/governance")
 
@@ -225,6 +228,7 @@ def create_app() -> FastAPI:
     application.include_router(measurements_router, prefix="/api/v1/measurements")
     application.include_router(quality_router, prefix="/api/v1/quality")
     application.include_router(clinical_router, prefix="/api/v1/clinical")
+    application.include_router(immunizations_router, prefix="/api/v1/immunizations")
     application.include_router(ml_router, prefix="/api/v1/ml")
     application.include_router(voice_router, prefix="/api/v1/voice")
     application.include_router(webhooks_router, prefix="/api/v1/webhooks")

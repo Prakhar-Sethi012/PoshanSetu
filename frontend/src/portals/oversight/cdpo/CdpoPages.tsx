@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiClient } from "../../../api/client";
+import { getCdpoBlockSummary } from "../../../api/phase4Client";
 import { phase3Client } from "../../../api/phase3Client";
 import type { StockItemType, StockSummaryResponse } from "../../../api/phase3Types";
 import type {
@@ -24,17 +25,34 @@ export function CdpoHome() {
   const { t } = useTranslation("common");
   const { user_id } = usePrincipal();
   const [result, reload] = useLoad(user_id, async () => {
-    const [inbox, kpi] = await Promise.all([
+    const month = new Date().toISOString().slice(0, 7);
+    const [inbox, kpi, summary] = await Promise.all([
       apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
       apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
+      getCdpoBlockSummary(month),
     ]);
-    return { inbox, kpi };
+    return { inbox, kpi, summary };
   });
   return (
     <OfficerScreen title={t("app_name")}>
       <LoadView result={result} reload={reload}>
-        {({ inbox, kpi }) => (
+        {({ inbox, kpi, summary }) => (
           <>
+            <section className="card flex flex-col gap-3 p-4">
+              <h2 className="font-bold">Block governance · {new Date().toISOString().slice(0, 7)}</h2>
+              <div className="grid grid-cols-2 gap-2">
+                <Tile value={summary.active_awcs} label="Active AWCs" />
+                <Tile
+                  value={summary.active_aww + summary.active_asha + summary.active_supervisors}
+                  label="Active Staff"
+                />
+                <Tile value={summary.open_sam_nrc_cases} label="Open SAM/NRC Cases" tone="danger" />
+                <Tile value={summary.open_fraud_alerts} label="Open Fraud Alerts" tone="danger" />
+                <Tile value={summary.open_grievances} label="Open Grievances" tone="warn" />
+                <Tile value={summary.pending_pli_incentives} label="Pending PLI Incentives" />
+                <Tile value={summary.recent_watch_actions} label="Recent Watch Actions" />
+              </div>
+            </section>
             <div className="grid grid-cols-3 gap-2">
               <Tile value={inbox.express_lane.length} label={t("work.tab_urgent")} tone="danger" />
               <Tile value={inbox.same_day_overflow.length} label={t("inbox.today")} tone="warn" />

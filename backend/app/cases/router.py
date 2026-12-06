@@ -32,6 +32,7 @@ from app.shared.auth_stub import (
     AshaPrincipal,
     CdpoPrincipal,
     ClinicalCarePrincipal,
+    EscortBarrierPrincipal,
     FieldAndPhcMoPrincipal,
     LinkageOversightPrincipal,
     PhcOversightPrincipal,
@@ -96,14 +97,9 @@ async def list_cases(
 
 @router.get("/escort-barriers", response_model=list[EscortBarrierItem])
 async def list_escort_barriers(
-    principal: ClinicalCarePrincipal,
+    principal: EscortBarrierPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> list[EscortBarrierItem]:
-    if principal.role not in {Role.SUPERVISOR, Role.CDPO, Role.ASHA}:
-        raise HTTPException(
-            status_code=403,
-            detail="Only SUPERVISOR, CDPO, or ASHA can inspect escort barriers",
-        )
     await apply_rls_context(db, principal)
     rows = (
         await db.scalars(

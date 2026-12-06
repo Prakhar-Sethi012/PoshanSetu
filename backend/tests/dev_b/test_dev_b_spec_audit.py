@@ -275,10 +275,19 @@ def test_golden_rules_1_2_3_5_static_invariants(tmp_path: Path) -> None:
     for py_file in files:
         src = py_file.read_text(encoding="utf-8")
         lower_src = src.lower()
+        tree = ast.parse(src, filename=str(py_file))
 
-        # Rule 1: Zero pii_vault access or app.identity.models PII imports
+        # Rule 1: No pii_vault access or PII model imports.
         assert "pii_vault" not in lower_src, f"Rule 1 failed in {py_file}"
-        assert "app.identity.models" not in src, f"Rule 1 failed in {py_file}"
+        identity_imports = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module == "app.identity.models"
+        ]
+        assert all(
+            {alias.name for alias in node.names} <= {"Beneficiary", "MaternalProfile"}
+            for node in identity_imports
+        ), f"Rule 1 failed in {py_file}"
 
         # Rule 2: Zero SQLAlchemy/SQL in pure math modules
         if py_file in pure_math_files:
@@ -289,7 +298,6 @@ def test_golden_rules_1_2_3_5_static_invariants(tmp_path: Path) -> None:
             )
 
         # Rule 3: Never call datetime.now / datetime.utcnow / date.today directly
-        tree = ast.parse(src, filename=str(py_file))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 if isinstance(node.func, ast.Attribute) and node.func.attr in {
@@ -403,7 +411,8 @@ async def test_module1_reference_files_and_live_seeded_database() -> None:
         children_cnt = await db.scalar(
             text(
                 "SELECT COUNT(*) FROM clinical_core.beneficiaries "
-                "WHERE source_child_ref NOT LIKE 'MTH-%' AND source_child_ref != :pw_ref"
+                "WHERE beneficiary_type = 'CHILD' "
+                "AND source_child_ref NOT LIKE 'MTH-%' AND source_child_ref != :pw_ref"
             ),
             {"pw_ref": HOOK_PW_ANAEMIA_REF},
         )

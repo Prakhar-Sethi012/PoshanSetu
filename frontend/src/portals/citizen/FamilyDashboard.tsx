@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
+import { getBeneficiaryImmunizations } from "../../api/phase4Client";
+import type { BeneficiaryImmunizationsResponse } from "../../api/phase4Types";
 import { phase3Client } from "../../api/phase3Client";
 import type {
   BeneficiaryDashboardResponse,
@@ -304,6 +306,58 @@ function MemberServices({ member }: { member: MemberDashboardCard }) {
           </section>
         </>
       )}
+      <MemberImmunizationTimeline pseudonymId={member.pseudonym_id} />
+    </>
+  );
+}
+
+function MemberImmunizationTimeline({ pseudonymId }: { pseudonymId: string }) {
+  const [data, setData] = useState<BeneficiaryImmunizationsResponse | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    setData(null);
+    setError("");
+    void getBeneficiaryImmunizations(pseudonymId)
+      .then((response) => {
+        if (active) setData(response);
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setError(loadError instanceof Error ? loadError.message : "Could not load vaccine records.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [pseudonymId]);
+
+  if (error) return <p role="alert" className="card p-4 text-sm text-danger">{error}</p>;
+  if (!data) return <p role="status" className="card p-4 text-sm text-muted">Loading vaccination timeline…</p>;
+
+  return (
+    <>
+      <SectionTitle icon="check">Vaccination progress</SectionTitle>
+      <section className="card flex flex-col gap-3 p-4">
+        <div className="flex flex-wrap gap-2 text-sm">
+          <Tag tone="ok">Administered: {data.summary.administered}</Tag>
+          <Tag tone="warn">Due: {data.summary.due}</Tag>
+          <Tag tone={data.summary.overdue > 0 ? "danger" : "grey"}>Overdue: {data.summary.overdue}</Tag>
+        </div>
+        {data.records.map((record) => (
+          <div key={record.immunization_id} className="flex items-center justify-between gap-2 border-t border-line pt-2 text-sm">
+            <span className="min-w-0">
+              <span className="block font-bold">{record.vaccine_code} · dose {record.dose_number}</span>
+              <span className="text-muted">Due {record.due_date}{record.administered_date ? ` · Given ${record.administered_date}` : ""}</span>
+            </span>
+            <Tag tone={record.is_overdue ? "danger" : record.status === "ADMINISTERED" ? "ok" : "warn"}>
+              {record.is_overdue ? "Overdue" : record.status}
+            </Tag>
+          </div>
+        ))}
+        {data.records.length === 0 && <p className="text-sm text-muted">No vaccination records are available.</p>}
+      </section>
     </>
   );
 }

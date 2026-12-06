@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 import json
+import re
 from typing import Any
 from uuid import uuid4
 
@@ -40,6 +41,7 @@ from app.ingestion.schemas import IngestionReceiptDTO, ParsedChildRow
 from app.ml_ranker.features import extract_features_from_history
 from app.ml_ranker.scorer import enrich_evaluated_dto_with_ml, get_tier2_mode
 from app.quality.validators import compute_age_months
+from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import set_system_rls_context
 from app.shared.clinical_dto import CaseIntakeProtocol, EvaluatedMeasurementDTO, StubCaseIntakeService
 from app.shared.clock import get_now
@@ -769,7 +771,7 @@ async def ingest_rch_fhir_bundle(
     active_registry = registry if registry is not None else DEFAULT_FINGERPRINT_REGISTRY
 
     records = active_parser.parse_rch_bundle(bundle_json)
-    return await _process_rch_records(
+    receipt = await _process_rch_records(
         source_type="RCH_FHIR",
         records=records,
         row_errors=[],
@@ -783,6 +785,233 @@ async def ingest_rch_fhir_bundle(
         caller_sector_id=caller_sector_id,
         caller_block_id=caller_block_id,
     )
+    if db is not None:
+        immunization_errors, imported_count = await _persist_fhir_immunizations(
+            bundle_json, db, uploaded_by
+        )
+        if immunization_errors:
+            receipt.row_errors.extend(immunization_errors)
+        receipt.total_rows += imported_count + len(immunization_errors)
+        receipt.new_rows += imported_count
+        if imported_count:
+            await log_audit_event(
+                db,
+                uploaded_by,
+                "FHIR_IMMUNIZATION_IMPORT",
+                receipt.batch_id,
+                {"imported_count": imported_count},
+            )
+        if auto_commit:
+            await db.commit()
+    return receipt
+
+
+_FHIR_UIP_CODES = {
+    "BCG",
+    "OPV_0",
+    "HEP_B_BIRTH",
+    "OPV_1",
+    "PENTA_1",
+    "ROTA_1",
+    "IPV_1",
+    "PENTA_2",
+    "ROTA_2",
+    "PENTA_3",
+    "IPV_2",
+    "MR_1",
+    "MR_2",
+    "DPT_BOOSTER",
+    "TD_1",
+    "TD_2",
+}
+
+
+def _fhir_immunization_vaccine_code(resource: dict[str, Any]) -> tuple[str | None, int]:
+    protocol = resource.get("protocolApplied") or []
+    dose_number = 1
+    if protocol and isinstance(protocol[0], dict):
+        protocol_dose = protocol[0].get("doseNumberPositiveInt") or protocol[0].get(
+            "doseNumberString"
+        )
+        if protocol_dose is not None:
+            match = re.search(r"\d+", str(protocol_dose))
+            if match:
+                dose_number = max(1, int(match.group()))
+
+    vaccine_code = resource.get("vaccineCode") or {}
+    codings = vaccine_code.get("coding") or []
+    candidates = [
+        value
+        for coding in codings
+        if isinstance(coding, dict)
+        for value in (coding.get("code"), coding.get("display"))
+        if value
+    ]
+    if vaccine_code.get("text"):
+        candidates.append(vaccine_code["text"])
+    aliases = {
+        "HEPATITIS_B": "HEP_B_BIRTH",
+        "HEPATITIS_B_BIRTH_DOSE": "HEP_B_BIRTH",
+        "HEP_B": "HEP_B_BIRTH",
+        "PENTAVALENT": f"PENTA_{dose_number}",
+        "PENTAVALENT_VACCINE": f"PENTA_{dose_number}",
+        "ROTAVIRUS": f"ROTA_{dose_number}",
+        "ROTAVIRUS_VACCINE": f"ROTA_{dose_number}",
+        "IPV": f"IPV_{dose_number}",
+        "INACTIVATED_POLIO_VACCINE": f"IPV_{dose_number}",
+        "OPV": f"OPV_{dose_number}",
+        "OPV_BIRTH_DOSE": "OPV_0",
+        "ORAL_POLIO_VACCINE_BIRTH_DOSE": "OPV_0",
+        "ORAL_POLIO_VACCINE": f"OPV_{dose_number}",
+        "MEASLES_RUBELLA": f"MR_{dose_number}",
+        "MR": f"MR_{dose_number}",
+        "DPT": "DPT_BOOSTER",
+        "DPT_BOOSTER": "DPT_BOOSTER",
+        "TETANUS_DIPHTHERIA": f"TD_{dose_number}",
+        "TD": f"TD_{dose_number}",
+    }
+    for candidate in candidates:
+        normalized = re.sub(r"[^A-Z0-9]+", "_", str(candidate).upper()).strip("_")
+        if normalized in _FHIR_UIP_CODES:
+            return normalized, dose_number
+        if normalized in aliases and aliases[normalized] in _FHIR_UIP_CODES:
+            return aliases[normalized], dose_number
+    return None, dose_number
+
+
+async def _persist_fhir_immunizations(
+    bundle_json: dict[str, Any], db: AsyncSession, uploaded_by: str
+) -> tuple[list[dict[str, Any]], int]:
+    await set_system_rls_context(db)
+    entries = bundle_json.get("entry") or []
+    patient_candidates: dict[str, list[str]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        resource = entry.get("resource") or {}
+        if not isinstance(resource, dict) or resource.get("resourceType") != "Patient":
+            continue
+        candidates = [
+            str(identifier["value"])
+            for identifier in resource.get("identifier") or []
+            if isinstance(identifier, dict) and identifier.get("value")
+        ]
+        if resource.get("id"):
+            candidates.append(str(resource["id"]))
+        for reference in (
+            entry.get("fullUrl"),
+            f"Patient/{resource['id']}" if resource.get("id") else None,
+            str(resource["id"]) if resource.get("id") else None,
+        ):
+            if reference:
+                patient_candidates[str(reference)] = candidates
+
+    errors: list[dict[str, Any]] = []
+    imported_count = 0
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            continue
+        resource = entry.get("resource") or {}
+        if not isinstance(resource, dict) or resource.get("resourceType") != "Immunization":
+            continue
+        patient = resource.get("patient") or resource.get("subject") or {}
+        reference = patient.get("reference") if isinstance(patient, dict) else None
+        candidates = list(patient_candidates.get(str(reference), []))
+        identifier = patient.get("identifier") if isinstance(patient, dict) else None
+        if isinstance(identifier, dict) and identifier.get("value"):
+            candidates.append(str(identifier["value"]))
+        if reference:
+            candidates.append(str(reference).split("/")[-1])
+
+        beneficiary = None
+        for candidate in dict.fromkeys(candidates):
+            beneficiary = (
+                await db.execute(
+                    text(
+                        """
+                        SELECT pseudonym_id, awc_id
+                        FROM clinical_core.beneficiaries
+                        WHERE source_child_ref = :candidate OR pseudonym_id = :candidate
+                        LIMIT 1
+                        """
+                    ),
+                    {"candidate": candidate},
+                )
+            ).mappings().first()
+            if beneficiary is not None:
+                break
+        if beneficiary is None:
+            errors.append({"row": index, "error": "IMMUNIZATION_PATIENT_NOT_MAPPED"})
+            continue
+
+        normalized_code, dose_number = _fhir_immunization_vaccine_code(resource)
+        if normalized_code is None:
+            errors.append({"row": index, "error": "UNSUPPORTED_IMMUNIZATION_VACCINE"})
+            continue
+        occurrence = resource.get("occurrenceDateTime")
+        if not isinstance(occurrence, str) or len(occurrence) < 10:
+            errors.append({"row": index, "error": "IMMUNIZATION_OCCURRENCE_DATE_REQUIRED"})
+            continue
+        try:
+            occurrence_date = date.fromisoformat(occurrence[:10])
+        except ValueError:
+            errors.append({"row": index, "error": "INVALID_IMMUNIZATION_OCCURRENCE_DATE"})
+            continue
+
+        fhir_status = str(resource.get("status", "")).lower()
+        if fhir_status == "completed":
+            status = "ADMINISTERED"
+            administered_date = occurrence_date
+        elif fhir_status == "not-done":
+            status = "MISSED"
+            administered_date = None
+        else:
+            errors.append({"row": index, "error": "UNSUPPORTED_FHIR_IMMUNIZATION_STATUS"})
+            continue
+
+        location = resource.get("location") or {}
+        location_ref = location.get("reference") if isinstance(location, dict) else None
+        facility_id = str(location_ref).split("/")[-1] if location_ref else None
+        await db.execute(
+            text(
+                """
+                INSERT INTO clinical_core.immunization_records (
+                    immunization_id, pseudonym_id, awc_id, vaccine_code, dose_number,
+                    due_date, administered_date, status, facility_or_awc_id,
+                    batch_number, source, recorded_by, recorded_role, created_at, updated_at
+                ) VALUES (
+                    :immunization_id, :pseudonym_id, :awc_id, :vaccine_code, :dose_number,
+                    :due_date, :administered_date, :status, :facility_or_awc_id,
+                    :batch_number, 'FHIR_RCH', :recorded_by, 'SYSTEM', now(), now()
+                )
+                ON CONFLICT (pseudonym_id, vaccine_code, dose_number) DO UPDATE SET
+                    due_date = EXCLUDED.due_date,
+                    administered_date = EXCLUDED.administered_date,
+                    status = EXCLUDED.status,
+                    facility_or_awc_id = EXCLUDED.facility_or_awc_id,
+                    batch_number = EXCLUDED.batch_number,
+                    source = 'FHIR_RCH',
+                    recorded_by = EXCLUDED.recorded_by,
+                    recorded_role = 'SYSTEM',
+                    updated_at = now()
+                """
+            ),
+            {
+                "immunization_id": uuid4().hex,
+                "pseudonym_id": beneficiary["pseudonym_id"],
+                "awc_id": beneficiary["awc_id"],
+                "vaccine_code": normalized_code,
+                "dose_number": dose_number,
+                "due_date": occurrence_date,
+                "administered_date": administered_date,
+                "status": status,
+                "facility_or_awc_id": facility_id or beneficiary["awc_id"],
+                "batch_number": resource.get("lotNumber"),
+                "recorded_by": uploaded_by,
+            },
+        )
+        imported_count += 1
+    return errors, imported_count
 
 
 async def ingest_rch_csv(

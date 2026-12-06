@@ -57,6 +57,7 @@ async def test_ndgfp_export_json_csv_suppression_and_zero_pii(
     monkeypatch.setenv("DEMO_TIME_WARP", "false")
     prefix = f"ndgfp-{uuid4().hex[:6]}"
     block_id = f"BLK-{prefix.upper()}"
+    district_id = f"DIST-{prefix.upper()}"
     sector_id = f"SEC-{prefix.upper()}"
     v_small = f"{prefix}-V1"
     v_medium = f"{prefix}-V2"
@@ -66,7 +67,7 @@ async def test_ndgfp_export_json_csv_suppression_and_zero_pii(
     specs = [
         ("aww", Role.AWW, "AWC-GDC-001", None, None),
         ("cdpo", Role.CDPO, None, block_id, None),
-        ("dpo", Role.DPO, None, None, "GDC"),
+        ("dpo", Role.DPO, None, None, district_id),
     ]
     users: dict[str, dict[str, str]] = {}
     pseudonym_ids: list[str] = []
@@ -108,7 +109,7 @@ async def test_ndgfp_export_json_csv_suppression_and_zero_pii(
                             village_lgd_code=village_code,
                             sector_id=sector_id,
                             block_id=block_id,
-                            district_id="GDC",
+                            district_id=district_id,
                             sex="F",
                             dob=date(2024, 5, 1),
                         )

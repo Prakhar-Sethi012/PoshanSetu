@@ -728,7 +728,7 @@ async def query_centre_scorecards(
                 SELECT DISTINCT ON (q.awc_id) q.awc_id, q.quality_score
                 FROM clinical_core.awc_quality_scores q
                 WHERE q.awc_id = ANY(:awc_ids)
-                ORDER BY q.awc_id, q.computed_at DESC
+                ORDER BY q.awc_id, q.computed_date DESC
                 """
             ),
             qparams,

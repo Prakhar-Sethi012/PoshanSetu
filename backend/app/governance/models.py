@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Any
-from sqlalchemy import BigInteger, DateTime, String, text
+from sqlalchemy import BigInteger, Boolean, DateTime, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from app.shared.db import Base
@@ -36,3 +36,26 @@ class SystemRuntimeConfig(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
+
+
+class SecurityIncident(Base):
+    """Security incident response record (clinical_core.security_incidents)."""
+
+    __tablename__ = "security_incidents"
+    __table_args__ = {"schema": "clinical_core"}
+
+    incident_id: Mapped[str] = mapped_column(String, primary_key=True)
+    district_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    incident_type: Mapped[str] = mapped_column(String, nullable=False)
+    audit_seq_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    expected_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    actual_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    severity: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'CRITICAL'"))
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'OPEN'"))
+    exports_frozen: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    reported_by: Mapped[str] = mapped_column(String, nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolution_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

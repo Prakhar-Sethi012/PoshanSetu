@@ -6,11 +6,13 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cases.intake import _load_awc_hierarchy_map
 from app.cases.models import CaseRecord
+from app.asha.models import AshaVisit
+from app.cdpo.models import AwcDirectory
 from app.clinical.engine import (
     ClinicalEvaluateApiRequest,
     evaluate_clinical_measurement,
@@ -28,16 +30,25 @@ from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import (
     ClinicalCarePrincipal,
     PhcOversightPrincipal,
+    Principal,
     RequireAnyAuthenticated,
     RequireClinicalCare,
     apply_rls_context,
+    require_role,
     set_system_rls_context,
 )
 from app.shared.clinical_dto import EvaluatedMeasurementDTO
 from app.shared.clock import get_now
 from app.shared.db import get_db
+from app.shared.enums import Role
 
 router = APIRouter(tags=["clinical"])
+
+
+class MaternalExitRequest(BaseModel):
+    outcome: Literal["MISCARRIAGE", "STILLBIRTH", "MATERNAL_DEATH"]
+    event_date: date
+    outcome_notes: str | None = Field(default=None, max_length=4000)
 
 
 def _parse_hypertension(bp_mmhg: str | None, danger_signs: list[str]) -> bool:
@@ -394,3 +405,90 @@ async def log_anc_intervention(
         note=row.note,
         updated_at=row.updated_at.isoformat(),
     )
+
+
+@router.post("/maternal/{mother_pseudonym_id}/exit")
+async def maternal_lifecycle_exit(
+    mother_pseudonym_id: str,
+    payload: MaternalExitRequest,
+    principal: Principal = Depends(
+        require_role(Role.PHC_MO, Role.AWW, Role.SUPERVISOR)
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    await apply_rls_context(db, principal)
+    profile = await db.scalar(
+        select(MaternalProfile)
+        .where(MaternalProfile.mother_pseudonym_id == mother_pseudonym_id)
+        .with_for_update()
+    )
+    beneficiary = await db.scalar(
+        select(Beneficiary)
+        .where(Beneficiary.pseudonym_id == mother_pseudonym_id)
+        .with_for_update()
+    )
+    if profile is None or beneficiary is None:
+        raise HTTPException(status_code=404, detail="Maternal profile not found")
+    if payload.event_date > get_now().date():
+        raise HTTPException(status_code=422, detail="event_date cannot be in the future")
+
+    in_scope = False
+    if principal.role == Role.AWW:
+        in_scope = bool(principal.awc_id and beneficiary.awc_id == principal.awc_id)
+    elif principal.role == Role.SUPERVISOR:
+        in_scope = bool(principal.sector_id and beneficiary.sector_id == principal.sector_id)
+    elif principal.role == Role.PHC_MO and principal.phc_id:
+        assigned_phc = await db.scalar(
+            select(AwcDirectory.phc_id).where(
+                AwcDirectory.awc_id == beneficiary.awc_id
+            )
+        )
+        in_scope = assigned_phc == principal.phc_id
+    if not in_scope:
+        raise HTTPException(status_code=404, detail="Maternal profile not found")
+
+    now = get_now()
+    profile.status = payload.outcome
+    profile.outcome_notes = payload.outcome_notes.strip() if payload.outcome_notes else None
+    if payload.outcome == "MISCARRIAGE":
+        profile.miscarriage_date = payload.event_date
+    elif payload.outcome == "STILLBIRTH":
+        profile.delivery_date = payload.event_date
+    profile.updated_at = now
+
+    cancelled_followups = 0
+    if payload.outcome == "MATERNAL_DEATH":
+        beneficiary.status = "DECEASED"
+        beneficiary.updated_at = now
+        cancelled_followups = (
+            await db.execute(
+                update(AshaVisit)
+                .where(
+                    AshaVisit.pseudonym_id == mother_pseudonym_id,
+                    AshaVisit.status.in_(("DUE", "PENDING", "SCHEDULED")),
+                )
+                .values(status="CANCELLED", completed_at=now)
+            )
+        ).rowcount or 0
+
+    await log_audit_event(
+        db,
+        principal.user_id,
+        "MATERNAL_LIFECYCLE_EXIT",
+        mother_pseudonym_id,
+        {
+            "outcome": payload.outcome,
+            "event_date": payload.event_date,
+            "cancelled_followups": cancelled_followups,
+        },
+    )
+    await db.commit()
+    return {
+        "mother_pseudonym_id": profile.mother_pseudonym_id,
+        "status": profile.status,
+        "event_date": payload.event_date,
+        "delivery_date": profile.delivery_date,
+        "miscarriage_date": profile.miscarriage_date,
+        "beneficiary_status": beneficiary.status,
+        "cancelled_followups": cancelled_followups,
+    }

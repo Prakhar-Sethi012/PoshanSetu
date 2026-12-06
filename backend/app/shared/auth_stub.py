@@ -168,6 +168,7 @@ ROUTE_ROLE_POLICY: dict[str, tuple[Role, ...]] = {
     "cdpo_only": (Role.CDPO,),
     "district_executive": (Role.CDPO, Role.DPO),
     "beneficiary_only": (Role.BENEFICIARY,),
+    "escort_barrier_review": (Role.ASHA, Role.SUPERVISOR, Role.CDPO),
     "consent_access": (
         Role.AWW,
         Role.ASHA,
@@ -195,6 +196,9 @@ FieldAndPhcMoPrincipal = Annotated[
 ]
 ClinicalCarePrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["clinical_care"]))
+]
+EscortBarrierPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["escort_barrier_review"]))
 ]
 IngestWritePrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["ingest_write"]))

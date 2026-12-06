@@ -1,4 +1,36 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  computeCdpoIncentives,
+  createCdpoAwc,
+  createCdpoStaff,
+  createCdpoWatchAction,
+  decideCdpoIncentive,
+  listCdpoAwcs,
+  listCdpoIncentives,
+  listCdpoStaff,
+  listCdpoSyncLogs,
+  listCdpoVisitLogs,
+  listCdpoWatchActions,
+  resetCdpoStaffMpin,
+  updateCdpoAwc,
+  updateCdpoStaff,
+  getCdpoWatchList,
+} from "../../../api/phase4Client";
+import type {
+  AwcCreateInput,
+  AwcDirectoryItem,
+  AwcUpdateInput,
+  CdpoStaffCreateInput,
+  CdpoStaffItem,
+  CdpoStaffUpdateInput,
+  CdpoSyncLogsResponse,
+  CdpoVisitLogItem,
+  CdpoWatchAction,
+  CdpoWatchActionCreate,
+  CdpoWatchActionType,
+  CdpoWatchListItem,
+  IncentiveApprovalItem,
+} from "../../../api/phase4Types";
 import { BottomNav, Header, LanguageSelect } from "../../../core/ui/layout";
 import { useTranslation } from "react-i18next";
 import { writeJson, readJson } from "../../../core/storage";
@@ -260,7 +292,7 @@ export function FieldVisitPage() {
   );
 }
 
-export function WatchPage() {
+export function LegacyWatchPage() {
   const { t } = useTranslation("common");
   const x = useWords();
   const { toast, navigate } = useStitch();
@@ -488,7 +520,7 @@ export function WatchPage() {
   );
 }
 
-export function IncentivesPage() {
+export function LegacyIncentivesPage() {
   const x = useWords();
   const { t } = useTranslation("common");
   const { toast } = useStitch();
@@ -746,7 +778,7 @@ export function IncentivesPage() {
   );
 }
 
-export function VisitLogsPage() {
+export function LegacyVisitLogsPage() {
   const { t } = useTranslation("common");
   const x = useWords();
   const { toast } = useStitch();
@@ -1380,7 +1412,7 @@ export function OversightPage() {
   );
 }
 
-export function StaffPage() {
+export function LegacyStaffPage() {
   const x = useWords();
   const { t } = useTranslation("common");
   const { toast } = useStitch();
@@ -1607,6 +1639,506 @@ export function StaffPage() {
             {x("Save & Issue One-Time PIN")}
           </button>
         </div>
+      </main>
+      <BottomNav />
+    </div>
+  );
+}
+
+const CDPO_ACTION_TYPES: CdpoWatchActionType[] = [
+  "ISSUE_NOTICE",
+  "APPROVE_RATION_OVERRIDE",
+  "ASSIGN_RELIEF_WORKER",
+  "ROUTE_TO_NRC_MO",
+  "PAUSE_AUTO_ROUTING",
+];
+
+function requestError(error: unknown): string {
+  return error instanceof Error ? error.message : "The request could not be completed.";
+}
+
+export function WatchPage() {
+  const [watchList, setWatchList] = useState<CdpoWatchListItem[]>([]);
+  const [actions, setActions] = useState<CdpoWatchAction[]>([]);
+  const [showForm, setShowForm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [form, setForm] = useState<CdpoWatchActionCreate>({
+    action_type: "ISSUE_NOTICE",
+    reason: "",
+  });
+
+  const refresh = async () => {
+    setError("");
+    try {
+      const [list, actionRows] = await Promise.all([
+        getCdpoWatchList(),
+        listCdpoWatchActions(),
+      ]);
+      setWatchList(list);
+      setActions(actionRows);
+    } catch (loadError) {
+      setError(requestError(loadError));
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const submitAction = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (form.reason.trim().length < 5) {
+      setError("Enter a reason with at least 5 characters.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await createCdpoWatchAction({
+        ...form,
+        reason: form.reason.trim(),
+        awc_id: form.awc_id?.trim() || undefined,
+        case_id: form.case_id?.trim() || undefined,
+        handover_id: form.handover_id?.trim() || undefined,
+        target_user_id: form.target_user_id?.trim() || undefined,
+      });
+      setForm({ action_type: "ISSUE_NOTICE", reason: "" });
+      setShowForm(false);
+      await refresh();
+    } catch (submitError) {
+      setError(requestError(submitError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="font-outfit mx-auto flex min-h-screen w-full max-w-[480px] flex-col bg-[#F6F7F9] text-[#1E293B]">
+      <Header title="Watch list & interventions" backTo="/home" action={<LanguageSelect />} />
+      <main className="flex-1 space-y-4 p-4">
+        <button type="button" className="btn-primary w-full" onClick={() => setShowForm(true)}>
+          Take Action
+        </button>
+        {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+        <section className="space-y-3">
+          <h2 className="font-bold">AWCs requiring intervention ({watchList.length})</h2>
+          {watchList.length === 0 && <p className="card p-4 text-sm text-muted">No AWCs are currently flagged.</p>}
+          {watchList.map((item) => (
+            <article key={item.awc_id} className="card space-y-2 p-4">
+              <h3 className="font-bold">{item.awc_name} · {item.awc_id}</h3>
+              <div className="flex flex-wrap gap-2">
+                {item.risk_tags.map((tag) => (
+                  <span key={tag} className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">{tag}</span>
+                ))}
+              </div>
+              {item.recent_watch_actions.map((action) => (
+                <p key={action.action_id} className="border-t border-line pt-2 text-sm">
+                  {action.action_type}: {action.reason}
+                </p>
+              ))}
+            </article>
+          ))}
+        </section>
+        <section className="space-y-3">
+          <h2 className="font-bold">Recent action log</h2>
+          {actions.map((action) => (
+            <article key={action.action_id} className="card p-3 text-sm">
+              <p className="font-bold">{action.action_type} · {action.awc_id ?? "Block-wide"}</p>
+              <p>{action.reason}</p>
+              <p className="text-muted">{new Date(action.created_at).toLocaleString()}</p>
+            </article>
+          ))}
+        </section>
+      </main>
+      <BottomNav />
+      {showForm && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center">
+          <form onSubmit={(event) => void submitAction(event)} className="card w-full max-w-lg space-y-3 p-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold">Take Action</h2>
+              <button type="button" className="btn-outline" onClick={() => setShowForm(false)}>Close</button>
+            </div>
+            <label className="block text-sm font-semibold">Action type
+              <select className="mt-1 w-full rounded-lg border border-line bg-card p-3" value={form.action_type}
+                onChange={(event) => setForm({ ...form, action_type: event.currentTarget.value as CdpoWatchActionType })}>
+                {CDPO_ACTION_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+              </select>
+            </label>
+            {([
+              ["awc_id", "AWC ID"],
+              ["case_id", "Case ID"],
+              ["handover_id", "Handover ID"],
+              ["target_user_id", "Target user ID"],
+            ] as const).map(([field, label]) => (
+              <label key={field} className="block text-sm font-semibold">{label}
+                <input className="mt-1 w-full rounded-lg border border-line bg-card p-3" value={form[field] ?? ""}
+                  onChange={(event) => setForm({ ...form, [field]: event.currentTarget.value })} />
+              </label>
+            ))}
+            <label className="block text-sm font-semibold">Reason (minimum 5 characters)
+              <textarea className="mt-1 w-full rounded-lg border border-line bg-card p-3" rows={3} value={form.reason}
+                onChange={(event) => setForm({ ...form, reason: event.currentTarget.value })} />
+            </label>
+            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+            <button type="submit" className="btn-primary w-full" disabled={busy}>
+              {busy ? "Saving…" : "Submit action"}
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function IncentivesPage() {
+  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [items, setItems] = useState<IncentiveApprovalItem[]>([]);
+  const [holdNotes, setHoldNotes] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const refresh = async () => {
+    setError("");
+    try {
+      setItems(await listCdpoIncentives({ month }));
+    } catch (loadError) {
+      setError(requestError(loadError));
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, [month]);
+
+  const recompute = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await computeCdpoIncentives(month);
+      await refresh();
+    } catch (computeError) {
+      setError(requestError(computeError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const decide = async (item: IncentiveApprovalItem, status: "APPROVED" | "HELD") => {
+    const notes = holdNotes[item.approval_id]?.trim() ?? "";
+    if (status === "HELD" && !notes) {
+      setError("A reason note is required to hold an incentive.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await decideCdpoIncentive(item.approval_id, { status, notes: notes || undefined });
+      await refresh();
+    } catch (decisionError) {
+      setError(requestError(decisionError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="font-outfit mx-auto flex min-h-screen w-full max-w-[480px] flex-col bg-surface text-ink">
+      <Header title="Performance-linked incentives" backTo="/home" action={<LanguageSelect />} />
+      <main className="flex-1 space-y-4 p-4">
+        <section className="card flex flex-wrap items-end gap-3 p-4">
+          <label className="flex-1 text-sm font-semibold">Cycle month
+            <input type="month" className="mt-1 w-full rounded-lg border border-line bg-card p-3" value={month}
+              onChange={(event) => setMonth(event.currentTarget.value)} />
+          </label>
+          <button type="button" className="btn-primary" disabled={busy} onClick={() => void recompute()}>
+            Recompute Eligibility
+          </button>
+        </section>
+        {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+        {items.map((item) => (
+          <article key={item.approval_id} className="card space-y-3 p-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="font-bold">{item.worker_name ?? item.worker_user_id}</h2>
+                <p className="text-sm text-muted">{item.worker_role} · {item.awc_id}</p>
+              </div>
+              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold">{item.status}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-sm">
+              <p>Growth coverage: <strong>{item.growth_coverage_pct}%</strong></p>
+              <p>Home visits: <strong>{item.home_visit_pct}%</strong></p>
+              <p>Eligibility: <strong>{item.eligible ? "Eligible" : "Not eligible"}</strong></p>
+              <p>Amount: <strong>₹{item.amount_inr}</strong></p>
+            </div>
+            {item.status === "PENDING" && (
+              <>
+                <label className="block text-sm font-semibold">Hold reason
+                  <input className="mt-1 w-full rounded-lg border border-line bg-card p-3"
+                    value={holdNotes[item.approval_id] ?? ""}
+                    onChange={(event) => setHoldNotes({ ...holdNotes, [item.approval_id]: event.currentTarget.value })} />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" className="btn-primary" disabled={busy} onClick={() => void decide(item, "APPROVED")}>Approve</button>
+                  <button type="button" className="btn-outline" disabled={busy || !(holdNotes[item.approval_id] ?? "").trim()}
+                    onClick={() => void decide(item, "HELD")}>Hold</button>
+                </div>
+              </>
+            )}
+          </article>
+        ))}
+        {items.length === 0 && !error && <p className="card p-4 text-sm text-muted">No incentive approvals for this cycle.</p>}
+      </main>
+      <BottomNav />
+    </div>
+  );
+}
+
+export function VisitLogsPage() {
+  const [visits, setVisits] = useState<CdpoVisitLogItem[]>([]);
+  const [sync, setSync] = useState<CdpoSyncLogsResponse | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    void Promise.all([listCdpoVisitLogs(), listCdpoSyncLogs({ limit: 50 })])
+      .then(([visitRows, syncData]) => {
+        setVisits(visitRows);
+        setSync(syncData);
+      })
+      .catch((loadError: unknown) => setError(requestError(loadError)));
+  }, []);
+
+  return (
+    <div className="font-outfit mx-auto flex min-h-screen w-full max-w-[480px] flex-col bg-surface text-ink">
+      <Header title="Supervision visits & field sync" backTo="/home" action={<LanguageSelect />} />
+      <main className="flex-1 space-y-4 p-4">
+        {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+        {sync && (
+          <section className="card space-y-3 p-4">
+            <h2 className="font-bold">Field sync health</h2>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div><strong className="block text-xl">{sync.total_events}</strong><span className="text-xs">Events</span></div>
+              <div><strong className="block text-xl text-red-700">{sync.conflict_count}</strong><span className="text-xs">Conflicts</span></div>
+              <div><strong className="block text-xl text-amber-700">{sync.retryable_count}</strong><span className="text-xs">Retryable</span></div>
+            </div>
+            <h3 className="font-semibold">Recent sync and conflict events</h3>
+            {sync.recent_events.map((event, index) => (
+              <article key={event.event_id ?? event.client_event_id ?? `${event.user_id ?? "sync"}-${index}`} className="border-t border-line pt-2 text-sm">
+                <p className="font-semibold">{event.event_type ?? "Sync event"} · {event.status ?? event.result ?? "Received"}</p>
+                <p>{event.awc_id ?? "AWC unavailable"}{event.error_code ? ` · ${event.error_code}` : ""}</p>
+                <p className="text-muted">{event.created_at ?? event.received_at ?? ""}</p>
+              </article>
+            ))}
+          </section>
+        )}
+        <section className="space-y-3">
+          <h2 className="font-bold">Block supervision visits</h2>
+          {visits.map((visit) => (
+            <article key={visit.visit_id} className="card p-4">
+              <p className="font-bold">{visit.awc_id} · {visit.inspector_name ?? visit.inspector_user_id}</p>
+              <p className="text-sm">{visit.inspector_role} · {new Date(visit.visited_at).toLocaleString()}</p>
+              <p className="text-sm">Score: {visit.score_pct}%</p>
+            </article>
+          ))}
+          {visits.length === 0 && !error && <p className="card p-4 text-sm text-muted">No supervision visits found.</p>}
+        </section>
+      </main>
+      <BottomNav />
+    </div>
+  );
+}
+
+export function StaffPage() {
+  const [awcs, setAwcs] = useState<AwcDirectoryItem[]>([]);
+  const [staff, setStaff] = useState<CdpoStaffItem[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [awcForm, setAwcForm] = useState<AwcCreateInput>({
+    awc_id: "",
+    awc_name: "",
+    village_lgd_code: "",
+    sector_id: "",
+  });
+  const [staffForm, setStaffForm] = useState<CdpoStaffCreateInput>({
+    user_id: "",
+    role: "AWW",
+    mobile: "",
+    initial_mpin: "",
+  });
+  const [awcDrafts, setAwcDrafts] = useState<Record<string, { sector_id: string; phc_id: string }>>({});
+  const [staffDrafts, setStaffDrafts] = useState<Record<string, string>>({});
+  const [pinDrafts, setPinDrafts] = useState<Record<string, string>>({});
+
+  const refresh = async () => {
+    setError("");
+    try {
+      const [awcRows, staffRows] = await Promise.all([
+        listCdpoAwcs(),
+        listCdpoStaff({ active_only: false }),
+      ]);
+      setAwcs(awcRows);
+      setStaff(staffRows);
+    } catch (loadError) {
+      setError(requestError(loadError));
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const addAwc = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await createCdpoAwc(awcForm);
+      setAwcForm({ awc_id: "", awc_name: "", village_lgd_code: "", sector_id: "" });
+      await refresh();
+    } catch (submitError) {
+      setError(requestError(submitError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addStaff = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!/^\d{4}$/.test(staffForm.initial_mpin)) {
+      setError("Initial MPIN must contain exactly 4 digits.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await createCdpoStaff(staffForm);
+      setStaffForm({ user_id: "", role: "AWW", mobile: "", initial_mpin: "" });
+      await refresh();
+    } catch (submitError) {
+      setError(requestError(submitError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateAwc = async (awc: AwcDirectoryItem, changes: AwcUpdateInput) => {
+    setBusy(true);
+    setError("");
+    try {
+      await updateCdpoAwc(awc.awc_id, changes);
+      await refresh();
+    } catch (updateError) {
+      setError(requestError(updateError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateStaff = async (person: CdpoStaffItem, changes: CdpoStaffUpdateInput) => {
+    setBusy(true);
+    setError("");
+    try {
+      await updateCdpoStaff(person.user_id, changes);
+      await refresh();
+    } catch (updateError) {
+      setError(requestError(updateError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetPin = async (person: CdpoStaffItem) => {
+    const pin = pinDrafts[person.user_id] ?? "";
+    if (!/^\d{4}$/.test(pin)) {
+      setError("New MPIN must contain exactly 4 digits.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await resetCdpoStaffMpin(person.user_id, pin);
+      setPinDrafts({ ...pinDrafts, [person.user_id]: "" });
+    } catch (resetError) {
+      setError(requestError(resetError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="font-outfit mx-auto flex min-h-screen w-full max-w-[480px] flex-col bg-[#F6F7F9] text-[#1E293B]">
+      <Header title="AWC directory & staff administration" backTo="/home" action={<LanguageSelect />} />
+      <main className="flex-1 space-y-4 p-4">
+        {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+        <form onSubmit={(event) => void addAwc(event)} className="card space-y-3 p-4">
+          <h2 className="font-bold">Register AWC</h2>
+          <input required aria-label="AWC ID" placeholder="AWC ID" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.awc_id} onChange={(event) => setAwcForm({ ...awcForm, awc_id: event.currentTarget.value })} />
+          <input required aria-label="AWC name" placeholder="AWC name" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.awc_name} onChange={(event) => setAwcForm({ ...awcForm, awc_name: event.currentTarget.value })} />
+          <input required aria-label="Village LGD code" placeholder="Village LGD code" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.village_lgd_code} onChange={(event) => setAwcForm({ ...awcForm, village_lgd_code: event.currentTarget.value })} />
+          <input required aria-label="Sector ID" placeholder="Sector ID" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.sector_id} onChange={(event) => setAwcForm({ ...awcForm, sector_id: event.currentTarget.value })} />
+          <input aria-label="PHC ID" placeholder="PHC ID (optional)" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.phc_id ?? ""} onChange={(event) => setAwcForm({ ...awcForm, phc_id: event.currentTarget.value || null })} />
+          <button className="btn-primary w-full" disabled={busy}>Add AWC</button>
+        </form>
+        <section className="space-y-3">
+          <h2 className="font-bold">AWC directory ({awcs.length})</h2>
+          {awcs.map((awc) => {
+            const draft = awcDrafts[awc.awc_id] ?? { sector_id: awc.sector_id, phc_id: awc.phc_id ?? "" };
+            return (
+              <article key={awc.awc_id} className="card space-y-2 p-4">
+                <p className="font-bold">{awc.awc_name} · {awc.awc_id}</p>
+                <p className="text-sm text-muted">Active staff: {awc.active_staff_count ?? 0}</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <input aria-label={`${awc.awc_id} sector`} className="rounded-lg border border-line bg-card p-2" value={draft.sector_id}
+                    onChange={(event) => setAwcDrafts({ ...awcDrafts, [awc.awc_id]: { ...draft, sector_id: event.currentTarget.value } })} />
+                  <input aria-label={`${awc.awc_id} PHC`} className="rounded-lg border border-line bg-card p-2" value={draft.phc_id}
+                    onChange={(event) => setAwcDrafts({ ...awcDrafts, [awc.awc_id]: { ...draft, phc_id: event.currentTarget.value } })} />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" className="btn-outline" disabled={busy} onClick={() => void updateAwc(awc, { sector_id: draft.sector_id, phc_id: draft.phc_id || null })}>Save mapping</button>
+                  <button type="button" className="btn-outline" disabled={busy} onClick={() => void updateAwc(awc, { is_active: !awc.is_active })}>{awc.is_active ? "Deactivate" : "Activate"}</button>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+        <form onSubmit={(event) => void addStaff(event)} className="card space-y-3 p-4">
+          <h2 className="font-bold">Register staff member</h2>
+          <input required aria-label="User ID" placeholder="User ID" className="w-full rounded-lg border border-line bg-card p-3" value={staffForm.user_id} onChange={(event) => setStaffForm({ ...staffForm, user_id: event.currentTarget.value })} />
+          <input aria-label="Full name" placeholder="Full name" className="w-full rounded-lg border border-line bg-card p-3" value={staffForm.full_name ?? ""} onChange={(event) => setStaffForm({ ...staffForm, full_name: event.currentTarget.value || null })} />
+          <input required aria-label="Mobile" placeholder="Mobile" className="w-full rounded-lg border border-line bg-card p-3" value={staffForm.mobile} onChange={(event) => setStaffForm({ ...staffForm, mobile: event.currentTarget.value })} />
+          <select aria-label="Role" className="w-full rounded-lg border border-line bg-card p-3" value={staffForm.role} onChange={(event) => setStaffForm({ ...staffForm, role: event.currentTarget.value as CdpoStaffCreateInput["role"] })}>
+            <option value="AWW">AWW</option><option value="ASHA">ASHA</option><option value="SUPERVISOR">SUPERVISOR</option>
+          </select>
+          <select aria-label="AWC assignment" className="w-full rounded-lg border border-line bg-card p-3" value={staffForm.awc_id ?? ""} onChange={(event) => setStaffForm({ ...staffForm, awc_id: event.currentTarget.value || null })}>
+            <option value="">No AWC assigned</option>{awcs.map((awc) => <option key={awc.awc_id} value={awc.awc_id}>{awc.awc_name} · {awc.awc_id}</option>)}
+          </select>
+          <input required inputMode="numeric" maxLength={4} pattern="[0-9]{4}" aria-label="Initial 4-digit MPIN" placeholder="Initial 4-digit MPIN" className="w-full rounded-lg border border-line bg-card p-3" value={staffForm.initial_mpin} onChange={(event) => setStaffForm({ ...staffForm, initial_mpin: event.currentTarget.value })} />
+          <button className="btn-primary w-full" disabled={busy}>Create staff account</button>
+        </form>
+        <section className="space-y-3">
+          <h2 className="font-bold">Staff directory ({staff.length})</h2>
+          {staff.map((person) => (
+            <article key={person.user_id} className="card space-y-2 p-4">
+              <p className="font-bold">{person.full_name ?? person.user_id} · {person.role}</p>
+              <p className="text-sm text-muted">{person.mobile ?? "No mobile"} · {person.is_active ? "Active" : "Inactive"}</p>
+              <select aria-label={`${person.user_id} AWC mapping`} className="w-full rounded-lg border border-line bg-card p-3"
+                value={staffDrafts[person.user_id] ?? person.awc_id ?? ""}
+                onChange={(event) => setStaffDrafts({ ...staffDrafts, [person.user_id]: event.currentTarget.value })}>
+                <option value="">No AWC assigned</option>{awcs.map((awc) => <option key={awc.awc_id} value={awc.awc_id}>{awc.awc_name} · {awc.awc_id}</option>)}
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" className="btn-outline" disabled={busy} onClick={() => void updateStaff(person, { awc_id: staffDrafts[person.user_id] || null })}>Save AWC</button>
+                <button type="button" className="btn-outline" disabled={busy} onClick={() => void updateStaff(person, { is_active: !person.is_active })}>{person.is_active ? "Deactivate" : "Activate"}</button>
+              </div>
+              <div className="flex gap-2">
+                <input aria-label={`${person.user_id} new MPIN`} inputMode="numeric" maxLength={4} pattern="[0-9]{4}" placeholder="New 4-digit MPIN"
+                  className="min-w-0 flex-1 rounded-lg border border-line bg-card p-3" value={pinDrafts[person.user_id] ?? ""}
+                  onChange={(event) => setPinDrafts({ ...pinDrafts, [person.user_id]: event.currentTarget.value })} />
+                <button type="button" className="btn-outline" disabled={busy} onClick={() => void resetPin(person)}>Reset MPIN</button>
+              </div>
+            </article>
+          ))}
+        </section>
       </main>
       <BottomNav />
     </div>

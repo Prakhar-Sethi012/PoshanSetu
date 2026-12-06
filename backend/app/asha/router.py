@@ -23,6 +23,7 @@ from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import (
     AshaPrincipal,
     ClinicalCarePrincipal,
+    FieldAndCdpoPrincipal,
     RequireAnyAuthenticated,
     apply_rls_context,
     set_system_rls_context,
@@ -636,11 +637,9 @@ async def create_frontline_flag(
 @router.post("/flags/{flag_id}/acknowledge", response_model=FrontlineFlagResponse)
 async def acknowledge_frontline_flag(
     flag_id: str,
-    principal: ClinicalCarePrincipal,
+    principal: FieldAndCdpoPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> FrontlineFlagResponse:
-    if principal.role not in {Role.AWW, Role.SUPERVISOR, Role.ASHA, Role.CDPO}:
-        raise HTTPException(status_code=403, detail="Role cannot acknowledge frontline flags")
     await apply_rls_context(db, principal)
     row = await db.scalar(select(FrontlineFlag).where(FrontlineFlag.flag_id == flag_id))
     if row is None:
