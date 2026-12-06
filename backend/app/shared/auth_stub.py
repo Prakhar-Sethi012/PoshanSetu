@@ -28,6 +28,7 @@ def get_scope_id(principal: Principal) -> str:
         Role.CDPO: principal.block_id,
         Role.PHC_MO: principal.phc_id,
         Role.DPO: principal.district_id,
+        Role.BENEFICIARY: principal.user_id,
     }
     return mapping.get(principal.role) or ""
 
@@ -44,6 +45,9 @@ async def apply_rls_context(db: AsyncSession, principal: Principal) -> None:
             "scope_id": get_scope_id(principal),
         },
     )
+
+
+apply_principal_rls_context = apply_rls_context
 
 
 async def set_system_rls_context(db: AsyncSession) -> None:
@@ -63,7 +67,57 @@ _DEFAULT_STUB_SCOPES: dict[Role, str] = {
     Role.CDPO: "GDC-BLK-01",
     Role.PHC_MO: "PHC-GDC-01",
     Role.DPO: "GDC",
+    Role.BENEFICIARY: "ACC-STUB-01",
 }
+
+
+def resolve_principal_from_headers(
+    authorization: str | None = None,
+    x_dev_role: str | None = None,
+    x_dev_scope_id: str | None = None,
+) -> Principal:
+    """Resolve authenticated Principal from Bearer JWT or non-production stub headers."""
+    if authorization is not None:
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not token.strip():
+            raise HTTPException(status_code=401, detail="Invalid Authorization header")
+        from app.auth.security import decode_access_token
+
+        claims = decode_access_token(token.strip())
+        try:
+            role = Role(claims["role"])
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=401, detail="Invalid role claim in token") from exc
+        return Principal(
+            user_id=str(claims["sub"]),
+            role=role,
+            awc_id=claims.get("awc_id"),
+            village_lgd_code=claims.get("village_lgd_code"),
+            sector_id=claims.get("sector_id"),
+            block_id=claims.get("block_id"),
+            phc_id=claims.get("phc_id"),
+            district_id=claims.get("district_id"),
+        )
+    if (settings := get_settings()).auth_stub_mode and settings.env in {
+        "development",
+        "demo",
+    }:
+        try:
+            role = Role(x_dev_role) if x_dev_role else Role.AWW
+        except ValueError as exc:
+            raise HTTPException(status_code=401, detail="Invalid X-Dev-Role header") from exc
+        effective_scope = x_dev_scope_id or _DEFAULT_STUB_SCOPES[role]
+        return Principal(
+            user_id=effective_scope if role == Role.BENEFICIARY else f"stub-{role.lower()}-01",
+            role=role,
+            awc_id=effective_scope if role == Role.AWW else None,
+            village_lgd_code=effective_scope if role == Role.ASHA else None,
+            sector_id=effective_scope if role == Role.SUPERVISOR else None,
+            block_id=effective_scope if role == Role.CDPO else None,
+            phc_id=effective_scope if role == Role.PHC_MO else None,
+            district_id=effective_scope if role == Role.DPO else None,
+        )
+    raise HTTPException(status_code=401, detail="Bearer token required")
 
 
 def require_role(*allowed_roles: Role):
@@ -74,48 +128,7 @@ def require_role(*allowed_roles: Role):
         x_dev_role: str | None = Header(default=None),
         x_dev_scope_id: str | None = Header(default=None),
     ) -> Principal:
-        if authorization is not None:
-            scheme, _, token = authorization.partition(" ")
-            if scheme.lower() != "bearer" or not token.strip():
-                raise HTTPException(status_code=401, detail="Invalid Authorization header")
-            from app.auth.security import decode_access_token
-
-            claims = decode_access_token(token.strip())
-            try:
-                role = Role(claims["role"])
-            except (KeyError, ValueError) as exc:
-                raise HTTPException(status_code=401, detail="Invalid role claim in token") from exc
-            principal = Principal(
-                user_id=str(claims["sub"]),
-                role=role,
-                awc_id=claims.get("awc_id"),
-                village_lgd_code=claims.get("village_lgd_code"),
-                sector_id=claims.get("sector_id"),
-                block_id=claims.get("block_id"),
-                phc_id=claims.get("phc_id"),
-                district_id=claims.get("district_id"),
-            )
-        elif (settings := get_settings()).auth_stub_mode and settings.env in {
-            "development",
-            "demo",
-        }:
-            try:
-                role = Role(x_dev_role) if x_dev_role else Role.AWW
-            except ValueError as exc:
-                raise HTTPException(status_code=401, detail="Invalid X-Dev-Role header") from exc
-            effective_scope = x_dev_scope_id or _DEFAULT_STUB_SCOPES[role]
-            principal = Principal(
-                user_id=f"stub-{role.lower()}-01",
-                role=role,
-                awc_id=effective_scope if role == Role.AWW else None,
-                village_lgd_code=effective_scope if role == Role.ASHA else None,
-                sector_id=effective_scope if role == Role.SUPERVISOR else None,
-                block_id=effective_scope if role == Role.CDPO else None,
-                phc_id=effective_scope if role == Role.PHC_MO else None,
-                district_id=effective_scope if role == Role.DPO else None,
-            )
-        else:
-            raise HTTPException(status_code=401, detail="Bearer token required")
+        principal = resolve_principal_from_headers(authorization, x_dev_role, x_dev_scope_id)
 
         if allowed_roles and principal.role not in allowed_roles:
             raise HTTPException(status_code=403, detail=f"Role {principal.role} not permitted")
@@ -144,13 +157,26 @@ ROUTE_ROLE_POLICY: dict[str, tuple[Role, ...]] = {
     "ingest_read": (Role.AWW, Role.SUPERVISOR, Role.CDPO, Role.DPO),
     "phc_oversight": (Role.PHC_MO, Role.SUPERVISOR, Role.CDPO),
     "phc_verification": (Role.PHC_MO, Role.SUPERVISOR),
+    "asha_only": (Role.ASHA,),
     "asha_oversight": (Role.ASHA, Role.SUPERVISOR),
+    "aww_only": (Role.AWW,),
     "aww_oversight": (Role.AWW, Role.SUPERVISOR),
+    "stock_ops": (Role.AWW, Role.SUPERVISOR, Role.CDPO),
     "linkage_oversight": (Role.SUPERVISOR, Role.CDPO),
     "district_quality_alerts": (Role.SUPERVISOR, Role.CDPO, Role.DPO),
     "quality_dashboard": (Role.AWW, Role.SUPERVISOR, Role.CDPO, Role.DPO),
     "cdpo_only": (Role.CDPO,),
     "district_executive": (Role.CDPO, Role.DPO),
+    "beneficiary_only": (Role.BENEFICIARY,),
+    "escort_barrier_review": (Role.ASHA, Role.SUPERVISOR, Role.CDPO),
+    "consent_access": (
+        Role.AWW,
+        Role.ASHA,
+        Role.SUPERVISOR,
+        Role.CDPO,
+        Role.PHC_MO,
+        Role.BENEFICIARY,
+    ),
 }
 
 AnyAuthenticatedPrincipal = Annotated[
@@ -171,6 +197,9 @@ FieldAndPhcMoPrincipal = Annotated[
 ClinicalCarePrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["clinical_care"]))
 ]
+EscortBarrierPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["escort_barrier_review"]))
+]
 IngestWritePrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["ingest_write"]))
 ]
@@ -183,11 +212,20 @@ PhcOversightPrincipal = Annotated[
 PhcVerificationPrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["phc_verification"]))
 ]
+AshaPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["asha_only"]))
+]
 AshaOversightPrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["asha_oversight"]))
 ]
+AwwPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["aww_only"]))
+]
 AwwOversightPrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["aww_oversight"]))
+]
+StockOpsPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["stock_ops"]))
 ]
 LinkageOversightPrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["linkage_oversight"]))
@@ -203,6 +241,12 @@ CdpoPrincipal = Annotated[
 ]
 DistrictExecutivePrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["district_executive"]))
+]
+BeneficiaryPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["beneficiary_only"]))
+]
+ConsentAccessPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["consent_access"]))
 ]
 
 RequireAnyAuthenticated = Depends(require_role(*ROUTE_ROLE_POLICY["any_authenticated"]))

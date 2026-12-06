@@ -21,6 +21,7 @@ export default function DoctorDischargePage() {
   const submit = useSubmit();
 
   const [admission, setAdmission] = useState("");
+  const [hasLockedAdmission, setHasLockedAdmission] = useState(false);
   const [discharge, setDischarge] = useState("");
   const [target, setTarget] = useState("");
   const [feeding, setFeeding] = useState("Energy-dense local meals 5x/day + RUTF continuation");
@@ -38,8 +39,14 @@ export default function DoctorDischargePage() {
     const admitKg =
       ("admission_weight_kg" in item && item.admission_weight_kg) ||
       triage?.current_weight_kg ||
-      6.1;
-    setAdmission(String(admitKg));
+      null;
+    if (admitKg !== null) {
+      setAdmission(String(admitKg));
+      setHasLockedAdmission(true);
+    } else {
+      setAdmission("");
+      setHasLockedAdmission(false);
+    }
     return item;
   });
 
@@ -61,6 +68,8 @@ export default function DoctorDischargePage() {
           admission_weight_kg: adm,
           discharge_weight_kg: dis,
           target_weight_kg: tgt,
+          counter_referral_note: careNote.trim(),
+          counter_referral_feeding_plan: feeding.trim(),
           notes: `${feeding.trim()} | ${careNote.trim()} | Signed: ${signedBy.trim()}`,
           transition_key: key,
         });
@@ -94,17 +103,29 @@ export default function DoctorDischargePage() {
                   {t("officer.visits")}
                 </Notice>
                 <section className="card flex flex-col gap-4 p-4">
-                  {/* The admission weight was recorded when the child came in; at discharge it is shown, not changed. */}
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-canvas px-4 py-3">
-                    <span>
-                      <span className="block font-semibold">{t("officer.admission_kg")}</span>
-                      <span className="text-sm text-muted">{t("doctor.admission_locked")}</span>
-                    </span>
-                    <span className="flex items-center gap-1 text-xl font-bold">
-                      <Icon name="lock" size={18} />
-                      {admission}
-                    </span>
-                  </div>
+                  {hasLockedAdmission ? (
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-canvas px-4 py-3">
+                      <span>
+                        <span className="block font-semibold">{t("officer.admission_kg")}</span>
+                        <span className="text-sm text-muted">{t("doctor.admission_locked")}</span>
+                      </span>
+                      <span className="flex items-center gap-1 text-xl font-bold">
+                        <Icon name="lock" size={18} />
+                        {admission}
+                      </span>
+                    </div>
+                  ) : (
+                    <TextField
+                      label={t("officer.admission_kg")}
+                      inputMode="decimal"
+                      value={admission}
+                      error={bad === "admission" ? t("number", { ns: "errors" }) : null}
+                      onChange={(e) => {
+                        setAdmission(e.target.value);
+                        setAsking(false);
+                      }}
+                    />
+                  )}
                   <TextField
                     label={t("officer.discharge_kg")}
                     inputMode="decimal"

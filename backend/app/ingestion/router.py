@@ -81,7 +81,7 @@ async def list_measurements(
             ),
         )
     await apply_rls_context(db, principal)
-    base_clauses: list[str] = ["1=1"]
+    base_clauses: list[str] = ["b.deleted_at IS NULL"]
     params: dict[str, Any] = {"fetch_limit": limit + 1}
     if pseudonym_id:
         base_clauses.append("m.pseudonym_id = :pseudonym_id")
@@ -145,6 +145,7 @@ async def list_measurements(
                 SELECT m.measurement_id, m.pseudonym_id, m.awc_id, m.measurement_date,
                        m.poshan_sync_timestamp, m.ingested_at, m.weight_kg, m.height_cm,
                        m.posture, m.muac_cm, m.oedema_grade, m.feeding_difficulty_flag,
+                       m.temperature_c,
                        m.whz, m.waz, m.haz, m.baz, m.quality_status, m.source, m.client_event_id
                 FROM clinical_core.measurements m
                 JOIN clinical_core.beneficiaries b ON b.pseudonym_id = m.pseudonym_id
@@ -198,6 +199,7 @@ async def list_measurements(
                 muac_cm=None if is_masked else r["muac_cm"],
                 oedema_grade=None if is_masked else r["oedema_grade"],
                 feeding_difficulty_flag=bool(r["feeding_difficulty_flag"]),
+                temperature_c=None if is_masked else r["temperature_c"],
                 whz=None if is_masked else r["whz"],
                 waz=None if is_masked else r["waz"],
                 haz=None if is_masked else r["haz"],
@@ -248,6 +250,10 @@ async def upload_poshan_csv(
             filename=file.filename or "poshan_export.csv",
             db=db,
             uploaded_by=principal.user_id,
+            caller_awc_id=principal.awc_id,
+            caller_sector_id=principal.sector_id,
+            caller_block_id=principal.block_id,
+            recorded_by_role=principal.role.value,
         )
     except UploadTooLargeError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
@@ -301,6 +307,9 @@ async def ingest_rch_uwin(
                 raw_bytes=raw_bytes,
                 db=db,
                 uploaded_by=principal.user_id,
+                caller_awc_id=principal.awc_id,
+                caller_sector_id=principal.sector_id,
+                caller_block_id=principal.block_id,
             )
         except (UploadFormatError, ValueError, KeyError, UnicodeDecodeError) as exc:
             raise HTTPException(status_code=400, detail=f"Invalid RCH CSV payload: {exc}") from exc
@@ -319,6 +328,9 @@ async def ingest_rch_uwin(
                 raw_bytes=raw_bytes,
                 db=db,
                 uploaded_by=principal.user_id,
+                caller_awc_id=principal.awc_id,
+                caller_sector_id=principal.sector_id,
+                caller_block_id=principal.block_id,
             )
         except (UploadFormatError, ValueError, KeyError, UnicodeDecodeError) as exc:
             raise HTTPException(status_code=400, detail=f"Invalid RCH CSV payload: {exc}") from exc
@@ -339,6 +351,9 @@ async def ingest_rch_uwin(
             bundle_json=bundle_json,
             db=db,
             uploaded_by=principal.user_id,
+            caller_awc_id=principal.awc_id,
+            caller_sector_id=principal.sector_id,
+            caller_block_id=principal.block_id,
         )
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=f"Invalid FHIR RCH bundle: {exc}") from exc
@@ -355,6 +370,10 @@ async def ingest_register_bulk_endpoint(
         rows=rows,
         db=db,
         uploaded_by=principal.user_id,
+        caller_awc_id=principal.awc_id,
+        caller_sector_id=principal.sector_id,
+        caller_block_id=principal.block_id,
+        recorded_by_role=principal.role.value,
     )
 
 
@@ -396,27 +415,91 @@ def _receipt_from_batch_row(row: Any) -> IngestionReceiptDTO:
     )
 
 
+def _batch_scope_predicate(principal: Any) -> tuple[str, dict[str, Any]]:
+    if principal.role == Role.AWW and principal.awc_id:
+        return (
+            """(
+                b.awc_id = :scope_id
+                OR EXISTS (
+                    SELECT 1
+                    FROM clinical_core.ingestion_fingerprints inf
+                    JOIN clinical_core.measurements m ON m.measurement_id = inf.measurement_id
+                    WHERE inf.batch_id = b.batch_id
+                      AND m.awc_id = :scope_id
+                )
+            )""",
+            {"scope_id": principal.awc_id},
+        )
+    if principal.role == Role.SUPERVISOR and principal.sector_id:
+        return (
+            """(
+                b.sector_id = :scope_id
+                OR EXISTS (
+                    SELECT 1
+                    FROM clinical_core.ingestion_fingerprints inf
+                    JOIN clinical_core.measurements m ON m.measurement_id = inf.measurement_id
+                    JOIN clinical_core.beneficiaries ben ON ben.pseudonym_id = m.pseudonym_id
+                    WHERE inf.batch_id = b.batch_id
+                      AND ben.sector_id = :scope_id
+                )
+            )""",
+            {"scope_id": principal.sector_id},
+        )
+    if principal.role == Role.CDPO and principal.block_id:
+        return (
+            """(
+                b.block_id = :scope_id
+                OR EXISTS (
+                    SELECT 1
+                    FROM clinical_core.ingestion_fingerprints inf
+                    JOIN clinical_core.measurements m ON m.measurement_id = inf.measurement_id
+                    JOIN clinical_core.beneficiaries ben ON ben.pseudonym_id = m.pseudonym_id
+                    WHERE inf.batch_id = b.batch_id
+                      AND ben.block_id = :scope_id
+                )
+            )""",
+            {"scope_id": principal.block_id},
+        )
+    if principal.role == Role.DPO and principal.district_id:
+        return (
+            """(
+                b.block_id LIKE :scope_prefix
+                OR b.sector_id LIKE :scope_prefix
+                OR EXISTS (
+                    SELECT 1
+                    FROM clinical_core.ingestion_fingerprints inf
+                    JOIN clinical_core.measurements m ON m.measurement_id = inf.measurement_id
+                    JOIN clinical_core.beneficiaries ben ON ben.pseudonym_id = m.pseudonym_id
+                    WHERE inf.batch_id = b.batch_id
+                      AND ben.district_id = :scope_id
+                )
+            )""",
+            {"scope_id": principal.district_id, "scope_prefix": f"{principal.district_id}-%"},
+        )
+    return "1=0", {}
+
+
 @router.get("/batches", response_model=list[IngestionReceiptDTO])
 async def list_ingestion_batches(
     principal: IngestReadPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> list[IngestionReceiptDTO]:
-    del principal
-    await set_system_rls_context(db)
+    await apply_rls_context(db, principal)
+    scope_sql, params = _batch_scope_predicate(principal)
     rows = (
         await db.execute(
             text(
                 f"""
                 {_BATCH_RECEIPT_SELECT_SQL}
+                WHERE {scope_sql}
                 ORDER BY b.created_at DESC
                 LIMIT 50
                 """
-            )
+            ),
+            params,
         )
     ).mappings().all()
-    if rows:
-        return [_receipt_from_batch_row(row) for row in rows]
-    return list(reversed(DEFAULT_FINGERPRINT_REGISTRY.batches))
+    return [_receipt_from_batch_row(row) for row in rows]
 
 
 @router.get("/batches/{batch_id}/receipt", response_model=IngestionReceiptDTO)
@@ -425,23 +508,21 @@ async def get_ingestion_batch_receipt(
     principal: LinkageOversightPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> IngestionReceiptDTO:
-    del principal
-    await set_system_rls_context(db)
+    await apply_rls_context(db, principal)
+    scope_sql, params = _batch_scope_predicate(principal)
+    params["batch_id"] = batch_id
     row = (
         await db.execute(
             text(
                 f"""
                 {_BATCH_RECEIPT_SELECT_SQL}
                 WHERE b.batch_id = :batch_id
+                  AND {scope_sql}
                 """
             ),
-            {"batch_id": batch_id},
+            params,
         )
     ).mappings().first()
     if row:
         return _receipt_from_batch_row(row)
-
-    for mem_batch in DEFAULT_FINGERPRINT_REGISTRY.batches:
-        if mem_batch.batch_id == batch_id:
-            return mem_batch
     raise HTTPException(status_code=404, detail="Ingestion batch not found")

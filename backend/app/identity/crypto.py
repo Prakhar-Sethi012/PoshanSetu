@@ -53,6 +53,21 @@ def mask_abha_display(abha_raw: str) -> str:
     return f"XX-XXXX-XXXX-{normalized[-4:]}"
 
 
+def hmac_aadhaar(aadhaar_raw: str) -> str:
+    """Domain-separated salted HMAC-SHA256 over normalized Aadhaar digits (never stores raw ID)."""
+    normalized = re.sub(r"[\s-]+", "", aadhaar_raw.strip())
+    salt = f"aadhaar:{get_settings().abha_hmac_salt}".encode("utf-8")
+    return hmac.new(salt, normalized.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def mask_aadhaar_last4(aadhaar_raw: str) -> str:
+    """Return last 4 digits of an Aadhaar number for masked verification display."""
+    normalized = re.sub(r"[\s-]+", "", aadhaar_raw.strip())
+    if len(normalized) < 4:
+        raise ValueError("Aadhaar input must contain at least 4 digits")
+    return normalized[-4:]
+
+
 def compute_phonetic_surname(full_name: str) -> str:
     """Compute Soundex key over the surname token for Splink phonetic blocking."""
     tokens = [re.sub(r"[^A-Za-z]", "", t).upper() for t in full_name.strip().split()]

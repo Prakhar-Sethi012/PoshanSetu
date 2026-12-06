@@ -2,6 +2,11 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { apiClient } from "../../../api/client";
+import { phase3Client } from "../../../api/phase3Client";
+import type {
+  CentreScorecardItem,
+  GrievanceTicketResponse,
+} from "../../../api/phase3Types";
 import type {
   AntiCollusionIndicator,
   CaseListResponse,
@@ -77,14 +82,19 @@ const SUP_GROUPS: Array<{ key: string; icon: IconName; tiles: Tile[] }> = [
 export function SupervisorHome() {
   const { t } = useTranslation("common");
   const principal = usePrincipal();
+  const toast = useToast();
+  const [grievanceNote, setGrievanceNote] = useState<Record<string, string>>({});
   const [result, reload] = useLoad(principal.user_id, async () => {
-    const [inbox, scores, same, cases] = await Promise.all([
+    const [inbox, scores, same, cases, kpi, scorecards, grievances] = await Promise.all([
       apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
       apiClient.get<QualityScoreRow[]>("/api/v1/quality/awc-scores"),
       apiClient.get<SplinkQueueResponse>("/api/v1/splink/queue?status=PENDING"),
       apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
+      apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
+      phase3Client.getCentreScorecards().catch(() => [] as CentreScorecardItem[]),
+      phase3Client.listOversightGrievances().catch(() => [] as GrievanceTicketResponse[]),
     ]);
-    return { inbox, scores, same, cases };
+    return { inbox, scores, same, cases, kpi, scorecards, grievances };
   });
   return (
     <Screen nav>
@@ -96,9 +106,10 @@ export function SupervisorHome() {
       />
       <Main>
         <LoadView result={result} reload={reload}>
-          {({ scores, same, cases }) => {
+          {({ scores, same, cases, scorecards, grievances }) => {
             // Every open express-lane case in the sector.
             const emergency = cases.items.filter((item) => item.is_express_lane && matchesTab(item, "all"));
+            const openGrievances = grievances.filter((g) => g.status !== "RESOLVED");
             const counts = { urgent: emergency.length, weak: scores.filter(isWeak).length, same: same.total };
             return (
               <>
@@ -130,6 +141,78 @@ export function SupervisorHome() {
                     </nav>
                   </section>
                 ))}
+
+                <SectionTitle icon="warning">
+                  Citizen Grievances ({openGrievances.length} open)
+                </SectionTitle>
+                {grievances.length === 0 ? (
+                  <Empty>No citizen grievances reported.</Empty>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {grievances.slice(0, 6).map((g) => (
+                      <div key={g.ticket_id} className="card flex flex-col gap-2 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold">{g.category}</span>
+                          <Tag tone={g.status === "RESOLVED" ? "ok" : g.status === "IN_PROGRESS" ? "warn" : "danger"}>
+                            {g.status}
+                          </Tag>
+                        </div>
+                        <p className="text-sm text-muted">{g.awc_id} · {g.description}</p>
+                        {g.status !== "RESOLVED" && (
+                          <div className="flex flex-col gap-2 pt-1">
+                            <input
+                              type="text"
+                              className="min-h-[40px] rounded-lg border border-line px-3 text-sm"
+                              placeholder="Resolution note..."
+                              value={grievanceNote[g.ticket_id] ?? ""}
+                              onChange={(e) =>
+                                setGrievanceNote((prev) => ({ ...prev, [g.ticket_id]: e.target.value }))
+                              }
+                            />
+                            <div className="flex gap-2">
+                              {g.status === "OPEN" && (
+                                <button
+                                  type="button"
+                                  className="min-h-[36px] flex-1 rounded-lg border border-brand-dark px-2 text-sm font-bold"
+                                  onClick={() =>
+                                    void phase3Client
+                                      .updateOversightGrievance(g.ticket_id, {
+                                        status: "IN_PROGRESS",
+                                        resolution_notes: grievanceNote[g.ticket_id] || undefined,
+                                      })
+                                      .then(() => {
+                                        toast("Marked In Progress");
+                                        reload();
+                                      })
+                                  }
+                                >
+                                  In Progress
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="min-h-[36px] flex-1 rounded-lg bg-brand-dark px-2 text-sm font-bold text-white"
+                                onClick={() =>
+                                  void phase3Client
+                                    .updateOversightGrievance(g.ticket_id, {
+                                      status: "RESOLVED",
+                                      resolution_notes: grievanceNote[g.ticket_id] || "Resolved by supervisor",
+                                    })
+                                    .then(() => {
+                                      toast("Grievance Resolved");
+                                      reload();
+                                    })
+                                }
+                              >
+                                Resolve
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </>
             );
           }}

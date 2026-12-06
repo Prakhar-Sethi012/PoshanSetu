@@ -732,7 +732,15 @@ async def test_section5_cursor_pagination_role_views_splits_and_pinned_deps(
 
             # Discriminated view projections across AWW, CDPO, PHC_MO
             sample_pid = pids[0]
-            sample_cid = c1["items"][0]["case_id"]
+            sample_cases = (
+                await client.get(
+                    "/api/v1/cases",
+                    headers=aww_hdr,
+                    params={"awc_id": "AWC-GDC-001", "pseudonym_id": sample_pid},
+                )
+            ).json()["items"]
+            assert sample_cases
+            sample_cid = sample_cases[0]["case_id"]
             assert (await client.get(f"/api/v1/cases/{sample_cid}", headers=aww_hdr)).json()["view"] == "named"
             cdpo_case = (await client.get(f"/api/v1/cases/{sample_cid}", headers=cdpo_hdr)).json()
             assert cdpo_case["view"] == "pseudonymised"

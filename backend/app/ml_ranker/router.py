@@ -4,6 +4,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel, ConfigDict
 
+from app.ingestion.priors import persist_tier2_ml_mode, sync_tier2_ml_mode_from_db
 from app.ml_ranker.features import ChildMlFeatures, FEATURE_NAMES
 from app.ml_ranker.scorer import (
     MlRankResult,
@@ -43,7 +44,11 @@ async def ml_status() -> dict[str, str]:
     response_model=MlRankResult,
     dependencies=[RequireMlScoring],
 )
-async def score_beneficiary(payload: ChildMlFeatures) -> MlRankResult:
+async def score_beneficiary(
+    payload: ChildMlFeatures,
+    db: Any = Depends(get_db),
+) -> MlRankResult:
+    await sync_tier2_ml_mode_from_db(db)
     return score_child_ml(payload)
 
 
@@ -54,7 +59,9 @@ async def score_beneficiary(payload: ChildMlFeatures) -> MlRankResult:
 )
 async def batch_score_beneficiaries(
     payload: list[ChildMlFeatures] = Body(..., min_length=1, max_length=500),
+    db: Any = Depends(get_db),
 ) -> list[MlRankResult]:
+    await sync_tier2_ml_mode_from_db(db)
     return score_batch_ml(payload)
 
 
@@ -62,7 +69,10 @@ async def batch_score_beneficiaries(
     "/model-info",
     dependencies=[RequireClinicalLeadership],
 )
-async def model_info() -> dict[str, Any]:
+async def model_info(
+    db: Any = Depends(get_db),
+) -> dict[str, Any]:
+    await sync_tier2_ml_mode_from_db(db)
     bundle = load_or_train_tier2_bundle()
     return {
         "model_version": bundle.get("model_version", MODEL_VERSION),
@@ -77,9 +87,11 @@ async def model_info() -> dict[str, Any]:
 @router.get("/evaluation-metrics")
 async def evaluation_metrics(
     principal: DistrictQualityAlertsPrincipal,
+    db: Any = Depends(get_db),
 ) -> dict[str, Any]:
     """Return Tier 2 LightGBM evaluation metrics vs Tier-1 baseline without exposing artifact paths."""
     del principal
+    await sync_tier2_ml_mode_from_db(db)
     bundle = load_or_train_tier2_bundle()
     return {
         "model_version": bundle.get("model_version", MODEL_VERSION),
@@ -98,9 +110,16 @@ async def toggle_ml_mode(
     principal: DistrictExecutivePrincipal,
     db: Any = Depends(get_db),
 ) -> dict[str, Any]:
-    """Switch Tier 2 ML scoring mode (off / shadow_only / active) with audit logging."""
-    previous_mode = get_tier2_mode()
+    """Switch Tier 2 ML scoring mode (off / shadow_only / active) with durable config & audit logging."""
+    previous_mode = await sync_tier2_ml_mode_from_db(db)
     set_tier2_mode(payload.mode)
+    now_utc = get_now()
+    await persist_tier2_ml_mode(
+        db,
+        mode=payload.mode,
+        updated_by=principal.user_id,
+        updated_at=now_utc,
+    )
     await log_audit_event(
         db,
         actor_id=principal.user_id,
@@ -114,5 +133,5 @@ async def toggle_ml_mode(
         "previous_mode": previous_mode,
         "mode": payload.mode,
         "updated_by": principal.user_id,
-        "updated_at": get_now().isoformat(),
+        "updated_at": now_utc.isoformat(),
     }

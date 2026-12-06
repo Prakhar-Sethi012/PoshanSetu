@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiClient } from "../../../api/client";
+import { getCdpoBlockSummary } from "../../../api/phase4Client";
+import { phase3Client } from "../../../api/phase3Client";
+import type { StockItemType, StockSummaryResponse } from "../../../api/phase3Types";
 import type {
   BlockSupplyForecast,
   BlockTriageStateResponse,
@@ -15,8 +18,6 @@ import { FieldError, SectionTitle, Empty } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { Icon, type IconName } from "../../../core/ui/Icon";
 import { useDateText } from "../../frontline/ChildPages";
-import { readJson, writeJson } from "../../../core/storage";
-import { HoldButton } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
 import { MenuRow, OfficerScreen, Tile } from "../shared";
 
@@ -24,17 +25,34 @@ export function CdpoHome() {
   const { t } = useTranslation("common");
   const { user_id } = usePrincipal();
   const [result, reload] = useLoad(user_id, async () => {
-    const [inbox, kpi] = await Promise.all([
+    const month = new Date().toISOString().slice(0, 7);
+    const [inbox, kpi, summary] = await Promise.all([
       apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
       apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
+      getCdpoBlockSummary(month),
     ]);
-    return { inbox, kpi };
+    return { inbox, kpi, summary };
   });
   return (
     <OfficerScreen title={t("app_name")}>
       <LoadView result={result} reload={reload}>
-        {({ inbox, kpi }) => (
+        {({ inbox, kpi, summary }) => (
           <>
+            <section className="card flex flex-col gap-3 p-4">
+              <h2 className="font-bold">Block governance · {new Date().toISOString().slice(0, 7)}</h2>
+              <div className="grid grid-cols-2 gap-2">
+                <Tile value={summary.active_awcs} label="Active AWCs" />
+                <Tile
+                  value={summary.active_aww + summary.active_asha + summary.active_supervisors}
+                  label="Active Staff"
+                />
+                <Tile value={summary.open_sam_nrc_cases} label="Open SAM/NRC Cases" tone="danger" />
+                <Tile value={summary.open_fraud_alerts} label="Open Fraud Alerts" tone="danger" />
+                <Tile value={summary.open_grievances} label="Open Grievances" tone="warn" />
+                <Tile value={summary.pending_pli_incentives} label="Pending PLI Incentives" />
+                <Tile value={summary.recent_watch_actions} label="Recent Watch Actions" />
+              </div>
+            </section>
             <div className="grid grid-cols-3 gap-2">
               <Tile value={inbox.express_lane.length} label={t("work.tab_urgent")} tone="danger" />
               <Tile value={inbox.same_day_overflow.length} label={t("inbox.today")} tone="warn" />
@@ -150,11 +168,17 @@ export function StockPage() {
   // Only the supervisor route gives plain counts; block and district get small numbers hidden.
   const url =
     role === "SUPERVISOR" ? "/api/v1/analytics/supply-forecast" : "/api/v1/analytics/supply-forecast/suppressed";
-  const [result, reload] = useLoad(user_id, () => apiClient.get<Forecast[]>(url));
+  const [result, reload] = useLoad(user_id, async () => {
+    const [rows, summary] = await Promise.all([
+      apiClient.get<Forecast[]>(url),
+      phase3Client.getStockSummary().catch(() => null as StockSummaryResponse | null),
+    ]);
+    return { rows, summary };
+  });
   return (
     <OfficerScreen title={t("stock.title")} backTo="/home">
       <LoadView result={result} reload={reload}>
-        {(rows) => {
+        {({ rows, summary }) => {
           const low = rows.reduce(
             (sum, row) => sum + (row.rutf_stockout_alert ? 1 : 0) + (row.ifa_stockout_alert ? 1 : 0),
             0,
@@ -164,6 +188,11 @@ export function StockPage() {
               {rows.length > 0 && (
                 <Notice tone={low > 0 ? "danger" : "ok"} icon={low > 0 ? "warning" : "check"}>
                   {low > 0 ? t("stock.summary_low", { count: low }) : t("stock.summary_ok")}
+                </Notice>
+              )}
+              {summary && summary.low_stock_alerts.length > 0 && (
+                <Notice tone="warn" icon="warning">
+                  Low stock: {summary.low_stock_alerts.map((a) => `${a.item_type} (${a.balance}/${a.threshold})`).join(", ")}
                 </Notice>
               )}
               <SectionTitle icon="box">{t("stock.sub")}</SectionTitle>
@@ -187,7 +216,12 @@ export function StockPage() {
                     days={row.rutf_days_of_stock}
                     low={row.rutf_stockout_alert}
                   />
-                  <StockFlow id={`${row.block_id}:rutf`} need={row.rutf_sachets_30d} system={row.current_rutf_stock} />
+                  <StockFlow
+                    itemType="RUTF"
+                    need={row.rutf_sachets_30d}
+                    summary={summary}
+                    onUpdated={reload}
+                  />
                   <Item
                     icon="heart"
                     name={t("stock.ifa")}
@@ -196,7 +230,12 @@ export function StockPage() {
                     days={row.ifa_days_of_stock}
                     low={row.ifa_stockout_alert}
                   />
-                  <StockFlow id={`${row.block_id}:ifa`} need={row.ifa_tablets_30d} system={row.current_ifa_stock} />
+                  <StockFlow
+                    itemType="IFA"
+                    need={row.ifa_tablets_30d}
+                    summary={summary}
+                    onUpdated={reload}
+                  />
                   <div className="flex items-center gap-3 rounded-xl bg-brand-soft p-3">
                     <Icon name="bowl" />
                     <span className="min-w-0 flex-1 font-semibold">{t("stock.milk")}</span>
@@ -212,109 +251,127 @@ export function StockPage() {
   );
 }
 
-interface StockStep {
-  counted?: number;
-  countedAt?: string;
-  ordered?: number;
-  orderedAt?: string;
-  received?: number;
-  receivedAt?: string;
-}
-
-const STOCK_KEY = "ps:shared:stock-flow";
-
 /**
  * The monthly stock check for one item: count what is really in the store, order what is short,
  * then confirm what arrived. Kept on this phone; each step needs a hold to confirm.
  */
-function StockFlow({ id, need, system }: { id: string; need: SuppressedCount; system: SuppressedCount }) {
+function StockFlow({
+  itemType,
+  need,
+  summary,
+  onUpdated,
+}: {
+  itemType: StockItemType;
+  need: SuppressedCount;
+  summary: StockSummaryResponse | null;
+  onUpdated: () => void;
+}) {
   const { t } = useTranslation("common");
-  const dateText = useDateText();
   const toast = useToast();
-  const key = `${new Date().toISOString().slice(0, 7)}:${id}`;
-  const [step, setStep] = useState<StockStep>(() => readJson<Record<string, StockStep>>(STOCK_KEY, {})[key] ?? {});
   const [count, setCount] = useState("");
   const [got, setGot] = useState("");
+  const [busy, setBusy] = useState(false);
+
   if (typeof need !== "number") return null;
-  const save = (next: StockStep, message: string) => {
-    const all = readJson<Record<string, StockStep>>(STOCK_KEY, {});
-    if (!writeJson(STOCK_KEY, { ...all, [key]: next })) return;
-    setStep(next);
-    toast(message);
+  const currentBal = summary?.balances[itemType] ?? 0;
+  const openOrder = summary?.open_orders.find((o) => o.item_type === itemType) ?? null;
+  const short = Math.max(0, need - currentBal);
+
+  const handleCount = async () => {
+    const qty = Number(count);
+    if (!Number.isFinite(qty) || qty < 0) return;
+    setBusy(true);
+    try {
+      const res = await phase3Client.recordStockCount({ item_type: itemType, counted_qty: qty });
+      toast(res.warning ?? t("stock.counted", { count: qty }));
+      setCount("");
+      onUpdated();
+    } catch {
+      toast("Could not save stock count");
+    } finally {
+      setBusy(false);
+    }
   };
-  const short = step.counted === undefined ? 0 : Math.max(0, need - step.counted);
-  const stage = step.receivedAt ? 3 : step.orderedAt ? 2 : step.countedAt ? 1 : 0;
-  const steps = ["stock.step_count", "stock.step_order", "stock.step_receive"];
+
+  const handleOrder = async () => {
+    setBusy(true);
+    try {
+      await phase3Client.createStockOrder({ item_type: itemType, requested_qty: short || need });
+      toast(t("stock.ordered", { count: short || need }));
+      onUpdated();
+    } catch {
+      toast("Could not create stock order");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReceive = async () => {
+    if (!openOrder) return;
+    const qty = Number(got);
+    if (!Number.isFinite(qty) || qty < 0) return;
+    setBusy(true);
+    try {
+      const res = await phase3Client.receiveStockOrder(openOrder.order_id, { received_qty: qty });
+      toast(res.warning ?? t("stock.received", { count: qty }));
+      setGot("");
+      onUpdated();
+    } catch {
+      toast("Could not record stock receipt");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <div className="flex flex-col gap-3 rounded-xl bg-canvas p-3">
-      <ol className="grid grid-cols-3 gap-1 text-center text-xs font-semibold">
-        {steps.map((label, index) => (
-          <li key={label} className="flex flex-col items-center gap-1">
-            <span
-              className={`flex h-7 w-7 items-center justify-center rounded-full text-sm font-bold ${
-                stage > index ? "bg-green-700 text-white" : stage === index ? "bg-brand-dark text-white" : "bg-line text-muted"
-              }`}
-            >
-              {stage > index ? <Icon name="check" size={16} /> : index + 1}
-            </span>
-            {t(label)}
-          </li>
-        ))}
-      </ol>
-      {stage === 0 && (
-        <>
-          <label className="flex flex-col gap-1.5">
-            <span className="font-semibold">{t("stock.counted")}</span>
-            <input className="field" inputMode="numeric" maxLength={6} value={count} onChange={(event) => setCount(event.target.value.replace(/\D/g, ""))} />
-          </label>
-          <HoldButton
-            label={t("stock.confirm_count")}
-            icon="check"
-            disabled={count === ""}
-            onDone={() => save({ counted: Number(count), countedAt: new Date().toISOString() }, t("stock.count_saved"))}
-          />
-        </>
+    <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-3">
+      <div className="flex items-center gap-2">
+        <input
+          type="number"
+          min={0}
+          className="min-h-[40px] flex-1 rounded-lg border border-line bg-card px-3 text-sm"
+          placeholder={`Count ${itemType} (current: ${currentBal})`}
+          value={count}
+          onChange={(e) => setCount(e.target.value)}
+        />
+        <button
+          type="button"
+          disabled={busy || !count}
+          className="min-h-[40px] rounded-lg border border-brand-dark px-3 text-sm font-bold disabled:opacity-50"
+          onClick={() => void handleCount()}
+        >
+          {t("stock.count_btn")}
+        </button>
+      </div>
+      {short > 0 && !openOrder && (
+        <button
+          type="button"
+          disabled={busy}
+          className="min-h-[40px] rounded-lg bg-brand-dark px-3 text-sm font-bold text-white disabled:opacity-50"
+          onClick={() => void handleOrder()}
+        >
+          {t("stock.order_btn", { count: short })}
+        </button>
       )}
-      {stage >= 1 && (
-        <p className="text-sm">
-          {t("stock.counted_on", { count: step.counted, date: dateText(step.countedAt ?? "") })}
-          {typeof system === "number" && step.counted !== system && (
-            <span className="mt-1 block font-semibold text-danger">{t("stock.mismatch", { count: system })}</span>
-          )}
-        </p>
-      )}
-      {stage === 1 &&
-        (short > 0 ? (
-          <HoldButton
-            label={t("stock.order", { count: short })}
-            icon="box"
-            onDone={() => save({ ...step, ordered: short, orderedAt: new Date().toISOString() }, t("stock.order_sent"))}
+      {openOrder && (
+        <div className="flex items-center gap-2">
+          <input
+            type="number"
+            min={0}
+            className="min-h-[40px] flex-1 rounded-lg border border-line bg-card px-3 text-sm"
+            placeholder={`Receive order (${openOrder.requested_qty - openOrder.received_qty} due)`}
+            value={got}
+            onChange={(e) => setGot(e.target.value)}
           />
-        ) : (
-          <p className="font-semibold text-ok">{t("stock.no_order")}</p>
-        ))}
-      {stage >= 2 && <p className="text-sm">{t("stock.ordered_on", { count: step.ordered, date: dateText(step.orderedAt ?? "") })}</p>}
-      {stage === 2 && (
-        <>
-          <label className="flex flex-col gap-1.5">
-            <span className="font-semibold">{t("stock.received_qty")}</span>
-            <input className="field" inputMode="numeric" maxLength={6} value={got} onChange={(event) => setGot(event.target.value.replace(/\D/g, ""))} />
-          </label>
-          <HoldButton
-            label={t("stock.confirm_received")}
-            icon="check"
-            disabled={got === ""}
-            onDone={() => save({ ...step, received: Number(got), receivedAt: new Date().toISOString() }, t("stock.received_saved"))}
-          />
-        </>
-      )}
-      {stage === 3 && (
-        <p className="text-sm font-semibold text-ok">
-          {t("stock.received_on", { count: step.received, date: dateText(step.receivedAt ?? "") })}
-          {step.received !== undefined && step.ordered !== undefined && step.received < step.ordered && (
-            <span className="mt-1 block text-danger">{t("stock.short_delivery", { count: step.ordered - step.received })}</span>
-          )}
-        </p>
+          <button
+            type="button"
+            disabled={busy || !got}
+            className="min-h-[40px] rounded-lg bg-ok px-3 text-sm font-bold text-white disabled:opacity-50"
+            onClick={() => void handleReceive()}
+          >
+            {t("stock.receive_btn")}
+          </button>
+        </div>
       )}
     </div>
   );

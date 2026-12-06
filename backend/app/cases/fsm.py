@@ -18,6 +18,7 @@ ALLOWED_TRANSITIONS: dict[CaseStatus, frozenset[CaseStatus]] = {
             CaseStatus.CONFIRMED_CASE,
             CaseStatus.REFERRED,
             CaseStatus.IN_FOLLOWUP,
+            CaseStatus.IN_NRC_CARE,
             CaseStatus.CLOSED_FALSE_POSITIVE,
             CaseStatus.CLOSED_MIGRATED_OUT,
             CaseStatus.CLOSED_DIED,

@@ -67,6 +67,7 @@ def create_access_token(
         Role.CDPO: block_id,
         Role.PHC_MO: phc_id,
         Role.DPO: district_id,
+        Role.BENEFICIARY: user_id,
     }
     payload: dict[str, Any] = {
         "sub": user_id,

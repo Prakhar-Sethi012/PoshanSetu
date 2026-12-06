@@ -30,7 +30,8 @@
     "offline": "इंटरनेट नहीं",
     "yes": "हाँ",
     "no": "नहीं",
-    "check": "जाँचें"
+    "check": "जाँचें",
+    "save": "सहेजें"
   },
   "nav": {
     "home": "होम",
@@ -46,7 +47,8 @@
     "ration_cosign": "राशन गवाही",
     "express_inbox": "तत्काल इनबॉक्स",
     "scan_slip": "पर्ची स्कैन",
-    "nrc_care": "NRC देखभाल"
+    "nrc_care": "NRC देखभाल",
+    "logout": "लॉग आउट"
   },
   "roles": {
     "worker": "आंगनवाड़ी कार्यकर्ता",
@@ -352,6 +354,7 @@
     "weight": "वज़न (किलो)",
     "height": "ऊँचाई (सेमी)",
     "arm": "बाँह का घेरा (सेमी)",
+    "muac": "MUAC (सेमी)",
     "weight_short": "किलो",
     "height_short": "लंबाई",
     "arm_short": "बाँह",
@@ -880,7 +883,12 @@
     "confirm_received": "प्राप्ति पक्की करें",
     "received_saved": "डिलीवरी सेव हुई।",
     "received_on": "{{date}} को {{count}} प्राप्त हुए।",
-    "short_delivery": "{{count}} कम आए। ब्लॉक कार्यालय से बात करें।"
+    "short_delivery": "{{count}} कम आए। ब्लॉक कार्यालय से बात करें।",
+    "ordered": "{{count}} इकाइयाँ ऑर्डर की गईं",
+    "received": "{{count}} इकाइयाँ प्राप्त हुईं",
+    "count_btn": "गिनती सहेजें",
+    "order_btn": "{{count}} इकाइयाँ ऑर्डर करें",
+    "receive_btn": "प्राप्त करें"
   },
   "district": {
     "children": "बच्चे",
@@ -1421,6 +1429,7 @@
     "tab_cmam": "CMAM",
     "tab_watch": "60-दिन निगरानी",
     "escalate_to_nrc": "NRC भर्ती के लिए भेजें",
+    "mark_cured_cmam": "स्वस्थ घोषित करें / CMAM बंद करें",
     "discharge_from_nrc": "NRC से छुट्टी दें",
     "feeding_instructions": "घर पर आहार निर्देश",
     "signed_by": "डॉक्टर हस्ताक्षर",
@@ -1428,11 +1437,13 @@
     "anc_IV_IRON_SUCROSE": "IV आयरन सुक्रोज़",
     "anc_BLOOD_TRANSFUSION": "रक्त आधान",
     "anc_FRU_REFERRAL": "FRU रेफ़रल",
+    "anc_CLINICAL_CLEARANCE": "क्लिनिकल स्वीकृति",
     "anc_clearance": "क्लिनिकल क्लियरेंस स्थिति",
     "anc_status_REFERRED": "रेफ़र",
     "anc_status_UNDER_STABILIZATION": "स्थिरीकरण में",
     "anc_status_STABILIZED": "स्थिर",
     "anc_status_FRU_REFERRED": "FRU रेफ़र",
+    "anc_status_CLEARED": "स्वीकृत",
     "anc_updated": "मातृ ANC प्रबंधन अपडेट किया गया।",
     "admission_locked": "भर्ती के समय दर्ज; बदला नहीं जा सकता।",
     "watch_done": "हो गया",
@@ -1472,7 +1483,8 @@
     "check_needed": "जाँच ज़रूरी",
     "fine": "ठीक",
     "no_quality": "इस केंद्र का अभी गुणवत्ता अंक नहीं।",
-    "print": "प्रिंट / PDF सेव करें"
+    "print": "प्रिंट / PDF सेव करें",
+    "none": "इस महीने के लिए कोई केंद्र नहीं मिला।"
   },
   "visit2": {
     "title": "केंद्र भेंट",
@@ -1705,5 +1717,6 @@
     "select": "समस्याएँ चुनें",
     "selected": "{{count}} समस्याएँ चुनी गईं",
     "selected_one": "{{count}} समस्या चुनी गई"
-  }
+  },
+"unknown": "कुछ गलत हो गया। कृपया पुनः प्रयास करें।"
 }

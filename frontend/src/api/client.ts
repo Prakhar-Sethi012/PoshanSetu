@@ -100,7 +100,7 @@ export class ApiError extends Error {
 
 const isDemoFrontendEnv = (): boolean => import.meta.env.VITE_ENV === "demo";
 
-const API_MODE: ApiMode =
+export const API_MODE: ApiMode =
   import.meta.env.VITE_USE_MOCKS === "true" || import.meta.env.VITE_API_MODE !== "live"
     ? "mock"
     : "live";
@@ -124,6 +124,27 @@ export interface SessionHooks {
 
 interface InternalRequestOptions {
   skipAuthRefresh?: boolean;
+}
+
+function clearPersistedAuthState(): void {
+  if (typeof window === "undefined") return;
+  try {
+    for (const storage of [window.localStorage, window.sessionStorage]) {
+      const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index))
+        .filter((key): key is string => key !== null);
+      for (const key of keys) {
+        const normalized = key.toLowerCase();
+        if (
+          !normalized.includes("outbox") &&
+          /(auth|token|jwt|session|principal|beneficiary)/.test(normalized)
+        ) {
+          storage.removeItem(key);
+        }
+      }
+    }
+  } catch (error) {
+    console.warn("Could not clear persisted authentication state", error);
+  }
 }
 
 /**
@@ -189,10 +210,25 @@ export class PoshanApiClient {
   }
 
   public clearSession(): void {
+    const priorPrincipal = this.principal;
     this.sessionEpoch += 1;
     this.inFlightRefresh = null;
-    this.config = { ...this.config, jwtToken: undefined, refreshToken: undefined };
+    this.config = {
+      ...this.config,
+      jwtToken: undefined,
+      refreshToken: undefined,
+      devRole: undefined,
+      devScopeId: undefined,
+    };
     this.principal = null;
+    clearPersistedAuthState();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("poshan:session-cleared", {
+        detail: priorPrincipal
+          ? { role: priorPrincipal.role, user_id: priorPrincipal.user_id }
+          : null,
+      }));
+    }
   }
 
   public async login(phoneOrLogin: string, mpin: string): Promise<TokenResponse> {

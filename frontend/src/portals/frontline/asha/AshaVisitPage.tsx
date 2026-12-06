@@ -5,6 +5,7 @@ import { apiClient } from "../../../api/client";
 import { completeAshaVisit, usePortalState } from "../../../api/mocks/portalState";
 import type { EvaluatedMeasurement } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
+import type { AshaVisitApiItem } from "../../../api/types";
 import { newEventId } from "../../../core/outbox";
 import { CheckRow, DangerSigns, Choices, Notice, PersonCard, readNumber, Tag, TextField } from "../../../core/ui/forms";
 import { Icon } from "../../../core/ui/Icon";
@@ -110,6 +111,23 @@ export default function AshaVisitPage() {
           ifa_compliant: ifa === "REGULAR",
         });
       }
+
+      const visitRes = await apiClient.post<AshaVisitApiItem>(
+        `/api/v1/asha/visits/${encodeURIComponent(visit.visit_id)}/complete`,
+        {
+          vitals: {
+            ...(kg !== null && !Number.isNaN(kg) ? { weight_kg: kg } : {}),
+            ...(tc !== null && !Number.isNaN(tc) ? { temperature_c: tc } : {}),
+          },
+          breastfeeding_ok: breastfeeding,
+          cord_care_ok: cordCare,
+          danger_signs: dangerSigns,
+          pnc_danger_signs: pncDanger,
+          ifa_adherence: ifa === "MISSED" ? "MISSED_DOSES" : ifa,
+          urgent_phc_referred: urgentPhcReferred,
+        },
+      );
+      void visitRes;
 
       completeAshaVisit(visit.visit_id, {
         visit_date: visitDate || today,

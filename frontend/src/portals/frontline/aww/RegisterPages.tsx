@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { usePrincipal } from "../../../core/auth/AuthContext";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { phase3Client } from "../../../api/phase3Client";
+import type { WomanAdolescentRecord } from "../../../api/phase3Types";
 import { Choices, Notice, TextField } from "../../../core/ui/forms";
 import { Icon } from "../../../core/ui/Icon";
 import { Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
@@ -14,11 +15,7 @@ import {
   abhaProblem,
   ageProblem,
   nameProblem,
-  newWomanId,
   phoneProblem,
-  readWomen,
-  writeWomen,
-  type Woman,
   type WomanCategory,
 } from "./women";
 
@@ -79,28 +76,25 @@ export function AddOtherPage() {
 /** Registration asks only who the person is. Checks and moves come later, from the person's row in the list. */
 function WomanForm({ category }: { category: WomanCategory }) {
   const { t } = useTranslation(["common", "errors"]);
-  const principal = usePrincipal();
   const navigate = useNavigate();
   const toast = useToast();
-  const [params] = useSearchParams();
   const today = toDateKey(new Date());
-  const editing = readWomen(principal).find((item) => item.id === params.get("edit")) ?? null;
-  const [name, setName] = useState(editing?.name ?? "");
-  const [dob, setDob] = useState(editing?.dob ?? "");
-  const [relative, setRelative] = useState(editing?.relative ?? "");
-  const [phone, setPhone] = useState(editing?.phone ?? "");
-  const [abha, setAbha] = useState(editing?.abha ?? "");
-  const [lives, setLives] = useState<"RESIDENT" | "MIGRANT_IN">(editing?.lives ?? "RESIDENT");
-  const [school, setSchool] = useState<YesNo | null>(editing?.school ?? null);
-  const [babyDob, setBabyDob] = useState(editing?.babyDob ?? "");
-  const [babyName, setBabyName] = useState(editing?.babyName ?? "");
+  const [name, setName] = useState("");
+  const [dob, setDob] = useState("");
+  const [relative, setRelative] = useState("");
+  const [phone, setPhone] = useState("");
+  const [abha, setAbha] = useState("");
+  const [lives, setLives] = useState<"RESIDENT" | "MIGRANT_IN">("RESIDENT");
+  const [school, setSchool] = useState<YesNo | null>(null);
+  const [babyDob, setBabyDob] = useState("");
+  const [babyName, setBabyName] = useState("");
   const [problems, setProblems] = useState<Problems>({});
-  const [saved, setSaved] = useState<Woman | null>(null);
+  const [saved, setSaved] = useState<WomanAdolescentRecord | null>(null);
   const girl = category === "adolescent";
   const err = (field: keyof Problems) => (problems[field] ? t(problems[field] as string, { ns: "errors" }) : null);
   const listTo = `/beneficiaries/list/${category}`;
 
-  const save = () => {
+  const save = async () => {
     const found: Problems = {};
     const nameIssue = nameProblem(name);
     if (nameIssue) found.name = nameIssue;
@@ -119,24 +113,32 @@ function WomanForm({ category }: { category: WomanCategory }) {
       toast(t("add.fix_red"));
       return;
     }
-    const woman: Woman = {
-      id: editing?.id ?? newWomanId(),
-      category,
-      name: name.trim().replace(/\s+/g, " "),
-      dob,
-      relative: relative.trim().replace(/\s+/g, " "),
-      phone: phone.trim() ? normalizeLoginId(phone) : "",
-      abha: abha.replace(/[\s-]/g, ""),
-      lives,
-      school: girl ? school : null,
-      ...(category === "lactating" ? { babyDob, babyName: babyName.trim() } : {}),
-      ...(editing?.lastCheck ? { lastCheck: editing.lastCheck } : {}),
-      addedAt: editing?.addedAt ?? today,
-    };
-    const list = readWomen(principal);
-    const next = editing ? list.map((item) => (item.id === woman.id ? woman : item)) : [...list, woman];
-    if (!writeWomen(principal, next)) return toast(t("storage", { ns: "errors" }));
-    setSaved(woman);
+    try {
+      const cleanName = name.trim().replace(/\s+/g, " ");
+      const cleanRel = relative.trim().replace(/\s+/g, " ");
+      const cleanPhone = phone.trim() ? normalizeLoginId(phone) : undefined;
+      let res: WomanAdolescentRecord;
+      if (category === "adolescent") {
+        res = await phase3Client.registerAdolescent({
+          full_name: cleanName,
+          guardian_name: cleanRel,
+          dob,
+          guardian_phone: cleanPhone,
+          school_going_flag: school !== "no",
+        });
+      } else {
+        res = await phase3Client.registerWoman({
+          full_name: cleanName,
+          husband_or_guardian_name: cleanRel,
+          dob,
+          category: category === "lactating" ? "LACTATING" : "PREGNANT",
+          guardian_phone: cleanPhone,
+        });
+      }
+      setSaved(res);
+    } catch {
+      toast(t("unknown", { ns: "errors" }));
+    }
   };
 
   if (saved) {
@@ -148,11 +150,12 @@ function WomanForm({ category }: { category: WomanCategory }) {
             <span className="rounded-full bg-ok-soft p-4 text-ok">
               <Icon name="check" size={40} />
             </span>
-            <p className="text-lg font-bold">{t(editing ? "add.updated" : "add.saved_person", { name: saved.name })}</p>
+            <p className="text-lg font-bold">{t("add.saved_person", { name: saved.full_name })}</p>
+            <p className="font-mono text-sm text-muted">{saved.pseudonym_id}</p>
           </div>
           {category === "pregnant" && (
             <>
-              <Link to={`/pregnant?woman=${encodeURIComponent(saved.id)}`} className="btn-primary">
+              <Link to={`/pregnant?woman=${encodeURIComponent(saved.pseudonym_id)}`} className="btn-primary">
                 <Icon name="heart" />
                 {t("add.check_now")}
               </Link>
@@ -165,7 +168,7 @@ function WomanForm({ category }: { category: WomanCategory }) {
           <Link to={listTo} className={category === "pregnant" ? "btn-outline" : "btn-primary"}>
             {t("ben.view_list")}
           </Link>
-          {!editing && (
+          {(
             <button type="button" className="btn-outline" onClick={() => navigate(0)}>
               <Icon name="plus" />
               {t("add.another")}
@@ -179,8 +182,8 @@ function WomanForm({ category }: { category: WomanCategory }) {
   return (
     <Screen nav>
       <Header
-        title={editing ? t("person.edit") : t(`cat.${category}`)}
-        backTo={editing ? listTo : "/beneficiaries/add"}
+        title={t(`cat.${category}`)}
+        backTo="/beneficiaries/add"
         action={<LanguageSelect />}
       />
       <Main>
@@ -263,12 +266,12 @@ function WomanForm({ category }: { category: WomanCategory }) {
             onChange={setLives}
           />
         </section>
-        {category === "pregnant" && !editing && (
+        {category === "pregnant" && (
           <Notice tone="grey" icon="heart">
             {t("add.check_later")}
           </Notice>
         )}
-        <button type="button" className="btn-primary" onClick={save}>
+        <button type="button" className="btn-primary" onClick={() => void save()}>
           {t("add.save")}
         </button>
       </Main>

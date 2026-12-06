@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 import pandas as pd
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from splink import DuckDBAPI, Linker, SettingsCreator, block_on
 import splink.comparison_library as cl
@@ -39,6 +39,96 @@ from app.shared.enums import Role
 
 AUTO_MERGE_THRESHOLD = 0.95
 REVIEW_QUEUE_MIN_THRESHOLD = 0.70
+
+
+async def _cascade_beneficiary_references(
+    db: AsyncSession,
+    duplicate_pseudonym_id: str,
+    canonical_pseudonym_id: str,
+) -> None:
+    await set_system_rls_context(db)
+    collision_tables = {
+        "awc_daily_tracks": "clinical_core",
+        "household_members": "clinical_core",
+        "immunization_records": "clinical_core",
+    }
+    for table_name, schema_name in collision_tables.items():
+        unique_indexes = (
+            await db.execute(
+                text(
+                    """
+                    SELECT index_name, array_agg(column_name ORDER BY ordinal_position) AS columns
+                    FROM (
+                        SELECT index_class.relname AS index_name,
+                               attribute.attname AS column_name,
+                               key.ordinality AS ordinal_position,
+                               index_info.indnkeyatts AS key_column_count
+                        FROM pg_index index_info
+                        JOIN pg_class table_class ON table_class.oid = index_info.indrelid
+                        JOIN pg_namespace table_schema ON table_schema.oid = table_class.relnamespace
+                        JOIN pg_class index_class ON index_class.oid = index_info.indexrelid
+                        JOIN LATERAL unnest(index_info.indkey) WITH ORDINALITY
+                            AS key(attnum, ordinality) ON key.ordinality <= index_info.indnkeyatts
+                        JOIN pg_attribute attribute
+                          ON attribute.attrelid = table_class.oid
+                         AND attribute.attnum = key.attnum
+                        WHERE table_schema.nspname = :schema_name
+                          AND table_class.relname = :table_name
+                          AND index_info.indisunique
+                          AND NOT index_info.indisprimary
+                    ) unique_columns
+                    GROUP BY index_name
+                    HAVING bool_or(column_name = 'pseudonym_id')
+                    """
+                ),
+                {"schema_name": schema_name, "table_name": table_name},
+            )
+        ).mappings().all()
+        for unique_index in unique_indexes:
+            columns = list(unique_index["columns"])
+            other_columns = [column for column in columns if column != "pseudonym_id"]
+            collision_match = " AND ".join(
+                f'duplicate_row."{column}" = canonical_row."{column}"'
+                for column in other_columns
+            ) or "TRUE"
+            await db.execute(
+                text(
+                    f'DELETE FROM "{schema_name}"."{table_name}" AS duplicate_row '
+                    f'USING "{schema_name}"."{table_name}" AS canonical_row '
+                    "WHERE duplicate_row.pseudonym_id = :duplicate_id "
+                    "AND canonical_row.pseudonym_id = :canonical_id "
+                    f"AND {collision_match}"
+                ),
+                {
+                    "duplicate_id": duplicate_pseudonym_id,
+                    "canonical_id": canonical_pseudonym_id,
+                },
+            )
+
+    cascade_tables = (
+        ("clinical_core", "asha_visits"),
+        ("clinical_core", "frontline_flags"),
+        ("clinical_core", "awc_daily_tracks"),
+        ("clinical_core", "home_visits"),
+        ("clinical_core", "adolescent_assessments"),
+        ("clinical_core", "household_members"),
+        ("clinical_core", "immunization_records"),
+        ("clinical_core", "grievance_tickets"),
+        ("pii_vault", "beneficiary_kyc_frs"),
+        ("pii_vault", "authorized_nominees"),
+    )
+    for schema_name, table_name in cascade_tables:
+        await db.execute(
+            text(
+                f'UPDATE "{schema_name}"."{table_name}" '
+                "SET pseudonym_id = :canonical_id "
+                "WHERE pseudonym_id = :duplicate_id"
+            ),
+            {
+                "duplicate_id": duplicate_pseudonym_id,
+                "canonical_id": canonical_pseudonym_id,
+            },
+        )
 
 _PII_FORBIDDEN_KEYS = frozenset(
     {
@@ -457,6 +547,9 @@ async def run_splink_linkage(
                 else:
                     canonical, duplicate = ben_r, ben_l
 
+                    await _cascade_beneficiary_references(
+                        db, duplicate.pseudonym_id, canonical.pseudonym_id
+                    )
                 duplicate.merged_into_pseudonym_id = canonical.pseudonym_id
                 merged_map[duplicate.pseudonym_id] = canonical.pseudonym_id
 
@@ -749,6 +842,9 @@ class SplinkService:
                 )
             duplicate_ben = (
                 right_ben if canonical_id == left_ben.pseudonym_id else left_ben
+            )
+            await _cascade_beneficiary_references(
+                db, duplicate_ben.pseudonym_id, canonical_id
             )
             duplicate_ben.merged_into_pseudonym_id = canonical_id
             merged_id = duplicate_ben.pseudonym_id

@@ -8,7 +8,13 @@ import {
   toggleVhsndMobilized,
   usePortalState,
 } from "../../../api/mocks/portalState";
-import type { CaseListResponse, CrossPortalConvergenceResponse } from "../../../api/types";
+import type {
+  CaseListResponse,
+  CommunityMuacApi,
+  CrossPortalConvergenceResponse,
+  FrontlineFlagApi,
+  VhsndItemApi,
+} from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { newEventId } from "../../../core/outbox";
 import { Choices, Notice, readNumber, Tag, TextField } from "../../../core/ui/forms";
@@ -49,7 +55,7 @@ export default function AshaVhsndPage() {
   const [muacErr, setMuacErr] = useState<string | null>(null);
 
   const [result, reload] = useLoad("asha-vhsnd", async () => {
-    const [casesRes, convergence] = await Promise.all([
+    const [casesRes, convergence, vhsndItems, flagsList] = await Promise.all([
       apiClient.get<CaseListResponse>("/api/v1/cases?limit=200").catch(() => ({
         items: [],
         total: 0,
@@ -59,8 +65,10 @@ export default function AshaVhsndPage() {
       apiClient
         .get<CrossPortalConvergenceResponse>("/api/v1/analytics/cross-portal-dropoffs")
         .catch(() => null),
+      apiClient.get<VhsndItemApi[]>("/api/v1/asha/vhsnd").catch(() => []),
+      apiClient.get<FrontlineFlagApi[]>("/api/v1/asha/flags").catch(() => []),
     ]);
-    return { cases: casesRes.items, convergence };
+    return { cases: casesRes.items, convergence, vhsndItems, flagsList };
   });
 
   const parsedMuac = readNumber(muacCm, 5, 30);
@@ -98,6 +106,17 @@ export default function AshaVhsndPage() {
         urgent = evalRes.requires_express_lane || bw < 2.5;
       }
 
+      await apiClient.post<FrontlineFlagApi>("/api/v1/asha/flags", {
+        flag_type: flagKind,
+        awc_id: "AWC-GDC-001",
+        village_lgd_code: principal.village_lgd_code ?? "538401",
+        mother_name: motherName.trim(),
+        husband_name: guardianName.trim() || undefined,
+        event_date: eventDate || today,
+        birth_weight_kg: bw !== null && !Number.isNaN(bw) ? bw : undefined,
+        notes: flagNotes.trim() || undefined,
+      });
+
       addAwwNewCaseFlag({
         kind: flagKind,
         mother_name: motherName.trim(),
@@ -114,6 +133,7 @@ export default function AshaVhsndPage() {
       setBirthWeight("");
       setFlagNotes("");
       toast(t("asha.flag_sent_toast"));
+      reload();
     });
   };
 
@@ -122,29 +142,37 @@ export default function AshaVhsndPage() {
       return setMuacErr(t("number", { ns: "errors" }));
     }
     setMuacErr(null);
-    const saved = addCommunityMuac({
-      pseudonym_id: muacPid.trim() || "PS-GDC-CUSTOM",
-      child_name: childName,
-      muac_cm: parsedMuac,
-      screened_by: principal.user_id,
-    });
-    if (saved.band === "RED") {
-      addAwwNewCaseFlag({
-        kind: "HOME_BIRTH",
-        mother_name: `${childName} (${saved.pseudonym_id})`,
-        guardian_name: "ASHA Community MUAC < 11.5 cm",
-        village: "Porla (538401)",
-        event_date: today,
-        birth_weight_kg: null,
-        notes: `Urgent MUAC ${saved.muac_cm.toFixed(1)} cm RED band`,
-        urgent: true,
-        flagged_by: principal.user_id,
+    void submit.run(async () => {
+      const pid = muacPid.trim() || "PS-GDC-CUSTOM";
+      await apiClient.post<CommunityMuacApi>("/api/v1/asha/muac-screenings", {
+        pseudonym_id: pid,
+        muac_cm: parsedMuac,
       });
-      toast(t("asha.muac_red_alert"));
-    } else {
-      toast(t("asha.muac_saved"));
-    }
-    setMuacCm("");
+      const saved = addCommunityMuac({
+        pseudonym_id: pid,
+        child_name: childName,
+        muac_cm: parsedMuac,
+        screened_by: principal.user_id,
+      });
+      if (saved.band === "RED") {
+        addAwwNewCaseFlag({
+          kind: "HOME_BIRTH",
+          mother_name: `${childName} (${saved.pseudonym_id})`,
+          guardian_name: "ASHA Community MUAC < 11.5 cm",
+          village: "Porla (538401)",
+          event_date: today,
+          birth_weight_kg: null,
+          notes: `Urgent MUAC ${saved.muac_cm.toFixed(1)} cm RED band`,
+          urgent: true,
+          flagged_by: principal.user_id,
+        });
+        toast(t("asha.muac_red_alert"));
+      } else {
+        toast(t("asha.muac_saved"));
+      }
+      setMuacCm("");
+      reload();
+    });
   };
 
   return (
@@ -177,7 +205,20 @@ export default function AshaVhsndPage() {
         </div>
 
         <LoadView result={result} reload={reload}>
-          {({ cases, convergence }) => {
+          {({ cases, convergence, vhsndItems }) => {
+            const vhsndRows =
+              vhsndItems.length > 0
+                ? vhsndItems.map((v) => ({
+                    id: v.mobilization_id,
+                    name:
+                      portal.vhsndDue.find((p) => p.id === v.mobilization_id)?.name ??
+                      v.pseudonym_id,
+                    pseudonym_id: v.pseudonym_id,
+                    awc_id: v.awc_id,
+                    detail: v.due_detail ?? v.due_category,
+                    mobilized: v.mobilized,
+                  }))
+                : portal.vhsndDue;
             const selectedChild = cases.find((c) => c.pseudonym_id === muacPid);
             const selectedName =
               selectedChild && "child_name" in selectedChild && selectedChild.child_name
@@ -188,7 +229,7 @@ export default function AshaVhsndPage() {
               return (
                 <>
                   <SectionTitle icon="calendar">{t("asha.vhsnd_due")}</SectionTitle>
-                  {portal.vhsndDue.map((row) => (
+                  {vhsndRows.map((row) => (
                     <article key={row.id} className="card flex items-center justify-between gap-3 p-4">
                       <div className="min-w-0">
                         <p className="font-bold">{row.name}</p>
@@ -200,7 +241,13 @@ export default function AshaVhsndPage() {
                       <button
                         type="button"
                         className={row.mobilized ? "btn-outline w-auto text-xs" : "btn-primary w-auto text-xs"}
-                        onClick={() => toggleVhsndMobilized(row.id)}
+                        onClick={() => {
+                          void submit.run(async () => {
+                            await apiClient.post(`/api/v1/asha/vhsnd/${encodeURIComponent(row.id)}/toggle`, {});
+                            toggleVhsndMobilized(row.id);
+                            reload();
+                          });
+                        }}
                       >
                         {t(row.mobilized ? "asha.mobilized_done" : "asha.mark_mobilized")}
                       </button>

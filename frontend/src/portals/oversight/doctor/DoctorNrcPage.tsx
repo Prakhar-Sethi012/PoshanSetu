@@ -38,6 +38,9 @@ export default function DoctorNrcPage() {
 
   const [escalateId, setEscalateId] = useState<string | null>(null);
   const [escalateWt, setEscalateWt] = useState("6.2");
+  const [cureId, setCureId] = useState<string | null>(null);
+  const [cureWt, setCureWt] = useState("7.4");
+  const [cureMuac, setCureMuac] = useState("12.8");
 
   const [result, reload] = useLoad(`doctor-nrc:${principal.user_id}`, async () => {
     const casesRes = await apiClient.get<CaseListResponse>("/api/v1/cases?limit=200");
@@ -70,9 +73,10 @@ export default function DoctorNrcPage() {
   const escalateOutpatient = (caseItem: CaseWorklistItem) => {
     const wt = readNumber(escalateWt, 0.3, 50) ?? 6.2;
     void submit.run(async () => {
-      await apiClient.post(`/api/v1/cases/${encodeURIComponent(caseItem.case_id)}/transition`, {
-        to_status: "IN_NRC_CARE",
-        admission_weight_kg: Number.isNaN(wt) ? 6.2 : wt,
+      await apiClient.post(`/api/v1/cases/${encodeURIComponent(caseItem.case_id)}/cmam-exit`, {
+        final_weight_kg: Number.isNaN(wt) ? 6.2 : wt,
+        outcome: "ESCALATE_NRC",
+        nrc_facility_id: "NRC Gadchiroli District Hospital",
         notes: "Non-responding Outpatient SAM escalated to NRC Admission",
         transition_key: newEventId(),
       });
@@ -92,6 +96,23 @@ export default function DoctorNrcPage() {
       setEscalateId(null);
       setTab("nrc");
       toast(t("officer.admitted"));
+      reload();
+    });
+  };
+
+  const cureOutpatient = (caseItem: CaseWorklistItem) => {
+    const wt = readNumber(cureWt, 0.3, 50) ?? 7.4;
+    const muac = readNumber(cureMuac, 5, 30);
+    void submit.run(async () => {
+      await apiClient.post(`/api/v1/cases/${encodeURIComponent(caseItem.case_id)}/cmam-exit`, {
+        final_weight_kg: Number.isNaN(wt) ? 7.4 : wt,
+        ...(muac !== null && !Number.isNaN(muac) ? { final_muac_cm: muac } : {}),
+        outcome: "CURED",
+        notes: "Outpatient SAM cured and closed",
+        transition_key: newEventId(),
+      });
+      setCureId(null);
+      toast(t("close.done"));
       reload();
     });
   };
@@ -200,7 +221,41 @@ export default function DoctorNrcPage() {
                           <Tag tone="grey">{t("status.IN_FOLLOWUP")}</Tag>
                         </div>
 
-                        {escalateId === item.case_id ? (
+                        {cureId === item.case_id ? (
+                          <div className="flex flex-col gap-3 rounded-xl border border-line bg-canvas p-3">
+                            <div className="grid grid-cols-2 gap-2">
+                              <TextField
+                                label={t("measure.weight")}
+                                inputMode="decimal"
+                                value={cureWt}
+                                onChange={(e) => setCureWt(e.target.value)}
+                              />
+                              <TextField
+                                label={t("measure.muac")}
+                                inputMode="decimal"
+                                value={cureMuac}
+                                onChange={(e) => setCureMuac(e.target.value)}
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                className="btn-outline"
+                                onClick={() => setCureId(null)}
+                              >
+                                {t("ui.cancel")}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-primary text-xs"
+                                disabled={submit.busy}
+                                onClick={() => cureOutpatient(item)}
+                              >
+                                {t("doctor.mark_cured_cmam", { defaultValue: "Mark Cured" })}
+                              </button>
+                            </div>
+                          </div>
+                        ) : escalateId === item.case_id ? (
                           <div className="flex flex-col gap-3 rounded-xl border border-line bg-canvas p-3">
                             <TextField
                               label={t("officer.admission_kg")}
@@ -227,13 +282,22 @@ export default function DoctorNrcPage() {
                             </div>
                           </div>
                         ) : (
-                          <button
-                            type="button"
-                            className="btn-outline text-sm"
-                            onClick={() => setEscalateId(item.case_id)}
-                          >
-                            {t("doctor.escalate_to_nrc")}
-                          </button>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              className="btn-primary text-xs"
+                              onClick={() => setCureId(item.case_id)}
+                            >
+                              {t("doctor.mark_cured_cmam", { defaultValue: "Mark Cured / Close CMAM" })}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-outline text-xs"
+                              onClick={() => setEscalateId(item.case_id)}
+                            >
+                              {t("doctor.escalate_to_nrc")}
+                            </button>
+                          </div>
                         )}
                       </article>
                     );
@@ -303,7 +367,7 @@ export default function DoctorNrcPage() {
                                   </span>
                                   <span className="text-[13px] font-semibold leading-tight">{t("case.day", { day: task.day_offset })}</span>
                                   <span className={`text-[12px] leading-tight ${late ? "font-bold text-danger" : "text-muted"}`}>
-                                    {done ? t("doctor.watch_done") : late ? t("doctor.watch_late") : dateText(task.due_at)}
+                                    {done ? t("doctor.watch_done") : late ? t("doctor.watch_late") : `· ${dateText(task.due_at)}`}
                                   </span>
                                 </li>
                               );

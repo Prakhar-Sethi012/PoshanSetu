@@ -15,6 +15,7 @@ from app.cases.schemas import (
     CasePseudonymisedListItem,
     CasePseudonymisedResponse,
 )
+from app.consent.service import active_consent_filters
 from app.identity.crypto import decrypt_pii
 from app.identity.models import BeneficiaryPii, ConsentGrant
 from app.shared.auth_stub import Principal, apply_rls_context
@@ -49,8 +50,8 @@ async def get_active_phc_consent(
             )
             .where(
                 BeneficiaryPii.pseudonym_id == pseudonym_id,
-                ConsentGrant.status == "ACTIVE",
                 ConsentGrant.phc_referral_sharing.is_(True),
+                *active_consent_filters(),
             )
             .order_by(ConsentGrant.granted_at.desc())
             .limit(1)
@@ -149,6 +150,18 @@ async def project_case_detail(
             admission_weight_kg=case.admission_weight_kg,
             discharge_weight_kg=case.discharge_weight_kg,
             target_weight_kg=case.target_weight_kg,
+            nrc_facility_id=case.nrc_facility_id,
+            nrc_admission_date=case.nrc_admission_date,
+            cmam_regimen_json=case.cmam_regimen_json,
+            cmam_next_followup_at=case.cmam_next_followup_at,
+            triage_appetite_passed=case.triage_appetite_passed,
+            escort_status=case.escort_status,
+            escort_barrier_reason=case.escort_barrier_reason,
+            escort_notes=case.escort_notes,
+            counter_referral_note=case.counter_referral_note,
+            counter_referral_feeding_plan=case.counter_referral_feeding_plan,
+            counter_referral_signed_by=case.counter_referral_signed_by,
+            counter_referral_signed_at=case.counter_referral_signed_at,
             closure_outcome=case.closure_outcome,
             closed_at=case.closed_at,
             idempotent_replay=idempotent_replay,
@@ -157,6 +170,7 @@ async def project_case_detail(
     pii_row = await db.scalar(
         select(BeneficiaryPii).where(BeneficiaryPii.pseudonym_id == case.pseudonym_id)
     )
+    phc_consented = (await get_active_phc_consent(db, case.pseudonym_id)) is not None
     return CaseNamedResponse(
         view="named",
         case_id=case.case_id,
@@ -181,6 +195,18 @@ async def project_case_detail(
         admission_weight_kg=case.admission_weight_kg,
         discharge_weight_kg=case.discharge_weight_kg,
         target_weight_kg=case.target_weight_kg,
+        nrc_facility_id=case.nrc_facility_id,
+        nrc_admission_date=case.nrc_admission_date,
+        cmam_regimen_json=case.cmam_regimen_json,
+        cmam_next_followup_at=case.cmam_next_followup_at,
+        triage_appetite_passed=case.triage_appetite_passed,
+        escort_status=case.escort_status,
+        escort_barrier_reason=case.escort_barrier_reason,
+        escort_notes=case.escort_notes,
+        counter_referral_note=case.counter_referral_note if phc_consented else None,
+        counter_referral_feeding_plan=case.counter_referral_feeding_plan if phc_consented else None,
+        counter_referral_signed_by=case.counter_referral_signed_by,
+        counter_referral_signed_at=case.counter_referral_signed_at,
         closure_outcome=case.closure_outcome,
         closed_at=case.closed_at,
         idempotent_replay=idempotent_replay,
@@ -239,8 +265,20 @@ def project_case_list_item(
             created_at=case.created_at,
             child_name=decrypt_pii(pii_row.child_name_enc) if pii_row else None,
             mother_name=decrypt_pii(pii_row.mother_name_enc) if pii_row else None,
+            admission_weight_kg=case.admission_weight_kg if consented else None,
+            discharge_weight_kg=case.discharge_weight_kg if consented else None,
+            target_weight_kg=case.target_weight_kg if consented else None,
+            nrc_facility_id=case.nrc_facility_id if consented else None,
+            nrc_admission_date=case.nrc_admission_date if consented else None,
+            cmam_regimen_json=case.cmam_regimen_json if consented else None,
+            triage_appetite_passed=case.triage_appetite_passed if consented else None,
+            escort_status=case.escort_status if consented else None,
+            escort_barrier_reason=case.escort_barrier_reason if consented else None,
+            counter_referral_note=case.counter_referral_note if consented else None,
+            counter_referral_feeding_plan=case.counter_referral_feeding_plan if consented else None,
         )
     pii_row = pii_map.get(case.pseudonym_id)
+    consented = case.pseudonym_id in active_consent_pids
     return CaseNamedListItem(
         view="named",
         case_id=case.case_id,
@@ -263,4 +301,15 @@ def project_case_list_item(
         created_at=case.created_at,
         child_name=decrypt_pii(pii_row.child_name_enc) if pii_row else None,
         mother_name=decrypt_pii(pii_row.mother_name_enc) if pii_row else None,
+        admission_weight_kg=case.admission_weight_kg,
+        discharge_weight_kg=case.discharge_weight_kg,
+        target_weight_kg=case.target_weight_kg,
+        nrc_facility_id=case.nrc_facility_id,
+        nrc_admission_date=case.nrc_admission_date,
+        cmam_regimen_json=case.cmam_regimen_json,
+        triage_appetite_passed=case.triage_appetite_passed,
+        escort_status=case.escort_status,
+        escort_barrier_reason=case.escort_barrier_reason,
+        counter_referral_note=case.counter_referral_note if consented else None,
+        counter_referral_feeding_plan=case.counter_referral_feeding_plan if consented else None,
     )

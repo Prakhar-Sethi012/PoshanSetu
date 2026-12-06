@@ -8,6 +8,15 @@ import workerArt from "../../../assets/art/role-worker.jpg";
 import toddlerArt from "../../../assets/art/cat-toddler.jpg";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
+import { listDueImmunizations } from "../../../api/phase4Client";
+import { phase3Client } from "../../../api/phase3Client";
+import type { DueImmunizationItem } from "../../../api/phase4Types";
+import type {
+  AwwRegistrationRequestItem,
+  CentreStatusResponse,
+  DailyTrackResponse,
+  WorkerTaskResponse,
+} from "../../../api/phase3Types";
 import type {
   CaseListResponse,
   HandoverKpiResponse,
@@ -16,7 +25,6 @@ import type {
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { errorKey } from "../../../core/errors";
 import { useSettings } from "../../../core/settings/SettingsContext";
-import { readJson, scopedKey, writeJson } from "../../../core/storage";
 import { Icon, type IconName } from "../../../core/ui/Icon";
 import {
   Header,
@@ -29,24 +37,11 @@ import {
 import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
 import { intlLocale } from "../../../i18n/languages";
-import { readNotes, saveNotes } from "../../oversight/supervisor/supervisorStore";
-import {
-  DEMO_CHILDREN,
-  EMPTY_DAY,
-  TRACK_KINDS,
-  dayKey,
-  summarize,
-  type DayRecord,
-} from "./dailyTrack";
+import { TRACK_KINDS } from "./dailyTrack";
 import { summarizeWork, type WorkSummary } from "./dashboardSummary";
 import { fromDateKey, toDateKey } from "./dates";
 
 type Load = { state: "loading" } | { state: "error"; key: string } | { state: "ok"; work: WorkSummary };
-
-interface CentreDay {
-  value: boolean;
-  photo: Photo | null;
-}
 
 /** The five main jobs of the worker, always on top of the home page. */
 const MAIN: Array<{ to: string; icon: IconName; key: string; colour: string; art: string }> = [
@@ -58,7 +53,6 @@ const MAIN: Array<{ to: string; icon: IconName; key: string; colour: string; art
 ];
 
 const KIND_ICON: Record<string, IconName> = { attendance: "check", snack: "cookie", meal: "bowl" };
-const IDS = DEMO_CHILDREN.map((child) => child.id);
 
 export default function DashboardPage() {
   const { t } = useTranslation(["common", "errors"]);
@@ -66,24 +60,49 @@ export default function DashboardPage() {
   const principal = usePrincipal();
   const toast = useToast();
   const today = toDateKey(new Date());
-  const openKey = scopedKey(principal, `open:${today}`);
-  const [opened, setOpened] = useState<CentreDay | null>(() => {
-    const saved = readJson<CentreDay | boolean | null>(openKey, null);
-    return typeof saved === "boolean" ? { value: saved, photo: null } : saved;
-  });
-  const [photo, setPhoto] = useState<Photo | null>(opened?.photo ?? null);
+  const [opened, setOpened] = useState<CentreStatusResponse | null>(null);
+  const [photo, setPhoto] = useState<Photo | null>(null);
   const [needPhoto, setNeedPhoto] = useState(false);
+  const [savingCentre, setSavingCentre] = useState(false);
   const [load, setLoad] = useState<Load>({ state: "loading" });
-  const day = readJson<DayRecord>(scopedKey(principal, dayKey(today)), EMPTY_DAY);
+  const [dailyTrack, setDailyTrack] = useState<DailyTrackResponse | null>(null);
+  const [pendingRegs, setPendingRegs] = useState<AwwRegistrationRequestItem[]>([]);
+  const [dueVaccines, setDueVaccines] = useState<DueImmunizationItem[]>([]);
+  const [dueVaccineError, setDueVaccineError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void listDueImmunizations({ awc_id: principal.awc_id ?? undefined, days_ahead: 14 })
+      .then((items) => {
+        if (active) {
+          setDueVaccines(items);
+          setDueVaccineError("");
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setDueVaccineError(error instanceof Error ? error.message : "Could not load due vaccines.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [principal.awc_id]);
 
   const fetchWork = useCallback(async () => {
     setLoad({ state: "loading" });
     try {
-      const [cases, kpi, measured] = await Promise.all([
+      const [cases, kpi, measured, centreStatus, track, regs] = await Promise.all([
         apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
         apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
         apiClient.get<MeasurementListResponse>("/api/v1/measurements?limit=200"),
+        phase3Client.getCentreStatus(today).catch(() => null),
+        phase3Client.getDailyTrack(today).catch(() => null),
+        phase3Client.getRegistrationRequests("PENDING").catch(() => []),
       ]);
+      setOpened(centreStatus);
+      setDailyTrack(track);
+      setPendingRegs(regs);
       setLoad({ state: "ok", work: summarizeWork(cases, kpi, measured, today.slice(0, 7)) });
     } catch (error) {
       setLoad({ state: "error", key: errorKey(error) });
@@ -94,12 +113,34 @@ export default function DashboardPage() {
     void fetchWork();
   }, [fetchWork]);
 
-  const chooseOpen = (value: boolean) => {
+  const chooseOpen = async (value: boolean) => {
     if (!photo) return setNeedPhoto(true);
-    const day: CentreDay = { value, photo };
-    if (!writeJson(openKey, day)) return toast(t("storage", { ns: "errors" }));
-    setOpened(day);
-    toast(t("dash.saved_phone"));
+    setSavingCentre(true);
+    try {
+      let photoMediaId = "MED-CENTRE-OPEN";
+      if (apiClient.getMode() === "live") {
+        const b64 = photo.dataUrl.includes(",") ? photo.dataUrl.split(",")[1] : photo.dataUrl;
+        const uploaded = await apiClient.post<{ media_id: string }>("/api/v1/media/upload", {
+          purpose: "CENTRE_OPEN",
+          entity_type: "AWC",
+          entity_id: principal.awc_id ?? "AWC-GDC-001",
+          content_type: "image/jpeg",
+          data_base64: b64,
+        });
+        photoMediaId = uploaded.media_id;
+      }
+      const saved = await phase3Client.saveCentreStatus({
+        session_date: today,
+        is_open: value,
+        photo_media_id: photoMediaId,
+      });
+      setOpened(saved);
+      toast(t("dash.saved_phone"));
+    } catch (error) {
+      toast(t(errorKey(error), { ns: "errors" }));
+    } finally {
+      setSavingCentre(false);
+    }
   };
   const number = new Intl.NumberFormat(intlLocale(language));
   const dateText = new Intl.DateTimeFormat(intlLocale(language), {
@@ -131,7 +172,27 @@ export default function DashboardPage() {
           </div>
         )}
 
-        <SupervisorNotes awc={principal.awc_id ?? ""} />
+        <SupervisorNotes />
+
+        {pendingRegs.length > 0 && (
+          <Link
+            to="/beneficiaries"
+            className="card flex items-center gap-3 border-l-4 border-l-coral p-3"
+          >
+            <span className="rounded-xl bg-coral/15 p-2 text-coral">
+              <Icon name="people" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-bold">
+                Pending Family Registrations ({pendingRegs.length})
+              </span>
+              <span className="block text-sm text-muted">
+                Tap to review and approve
+              </span>
+            </span>
+            <Icon name="right" size={20} />
+          </Link>
+        )}
 
         <nav aria-label={t("dash.main")} className="grid grid-cols-6 gap-3">
           {MAIN.map((item, index) => (
@@ -152,21 +213,42 @@ export default function DashboardPage() {
         </nav>
 
         <section className="card flex flex-col gap-3 p-4">
+          <h2 className="flex items-center justify-between gap-2 font-bold">
+            <span>Due vaccines · next 14 days</span>
+            <span className="rounded-full bg-brand-soft px-3 py-1 text-sm">{dueVaccines.length}</span>
+          </h2>
+          {dueVaccineError && <p role="alert" className="text-sm text-danger">{dueVaccineError}</p>}
+          {dueVaccines.slice(0, 5).map((item) => (
+            <Link key={item.immunization_id} to={`/child/${encodeURIComponent(item.pseudonym_id)}`}
+              className="flex min-h-[48px] items-center justify-between gap-2 border-t border-line pt-2 text-sm">
+              <span className="min-w-0">
+                <span className="block font-bold">{item.vaccine_code} · {item.awc_id}</span>
+                <span className="text-muted">{item.due_date} · {item.pseudonym_id}</span>
+              </span>
+              <span className={`shrink-0 rounded-full px-2 py-1 text-xs font-bold ${item.is_overdue ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900"}`}>
+                {item.is_overdue ? "Overdue" : item.status}
+              </span>
+            </Link>
+          ))}
+          {dueVaccines.length === 0 && !dueVaccineError && <p className="text-sm text-muted">No vaccines are due in this period.</p>}
+        </section>
+
+        <section className="card flex flex-col gap-3 p-4">
           <h2 className="flex flex-wrap items-center gap-2 font-bold">
             <Icon name="calendar" size={20} />
             {t("dash.status_title")} · {dateText}
             {opened !== null && (
               <span
-                className={`ml-auto rounded-full px-3 py-1 text-sm font-bold text-white ${opened.value ? "bg-green-700" : "bg-red-700"}`}
+                className={`ml-auto rounded-full px-3 py-1 text-sm font-bold text-white ${opened.is_open ? "bg-green-700" : "bg-red-700"}`}
               >
-                {t(opened.value ? "dash.centre_opened" : "dash.centre_closed")}
+                {t(opened.is_open ? "dash.centre_opened" : "dash.centre_closed")}
               </span>
             )}
           </h2>
           {opened !== null ? (
             /* Marked for today: the question is gone, only the result and its photo stay. */
             <div className="flex items-center gap-3">
-              {opened.photo && <img src={opened.photo.dataUrl} alt="" className="h-14 w-14 rounded-lg object-cover" />}
+              {photo && <img src={photo.dataUrl} alt="" className="h-14 w-14 rounded-lg object-cover" />}
               <span className="text-sm text-muted">{t("dash.status_saved")}</span>
             </div>
           ) : (
@@ -183,8 +265,8 @@ export default function DashboardPage() {
               />
               <p className={`font-semibold ${photo ? "" : "text-muted"}`}>2. {t("dash.opened")}</p>
               <div className="grid grid-cols-2 gap-3">
-                <HoldButton label={t("dash.yes_open")} icon="check" disabled={!photo} onDone={() => chooseOpen(true)} />
-                <HoldButton label={t("dash.no_closed")} icon="close" tone="danger" disabled={!photo} onDone={() => chooseOpen(false)} />
+                <HoldButton label={t("dash.yes_open")} icon="check" disabled={!photo || savingCentre} onDone={() => void chooseOpen(true)} />
+                <HoldButton label={t("dash.no_closed")} icon="close" tone="danger" disabled={!photo || savingCentre} onDone={() => void chooseOpen(false)} />
               </div>
               {!photo && <p className="text-sm text-muted">{t("dash.locked_photo")}</p>}
             </>
@@ -194,7 +276,11 @@ export default function DashboardPage() {
         <SectionTitle icon="list">{t("dash.tracking")}</SectionTitle>
         <div className="grid grid-cols-3 gap-3">
           {TRACK_KINDS.map((kind) => {
-            const sum = summarize(day, kind, IDS);
+            const totalChildren = dailyTrack?.children.length ?? 0;
+            const yesCount =
+              dailyTrack?.children.filter((c) =>
+                kind === "attendance" ? c.attendance : kind === "snack" ? c.morning_snack : c.hot_cooked_meal,
+              ).length ?? 0;
             return (
               <Link
                 key={kind}
@@ -206,13 +292,13 @@ export default function DashboardPage() {
                   <Icon name={KIND_ICON[kind]} size={18} />
                 </span>
                 <span className="text-xl font-bold">
-                  {number.format(sum.yes)}
-                  <span className="text-sm font-normal text-muted"> / {number.format(sum.total)}</span>
+                  {number.format(yesCount)}
+                  <span className="text-sm font-normal text-muted"> / {number.format(totalChildren)}</span>
                 </span>
                 <span className="h-2 overflow-hidden rounded-full bg-line">
                   <span
                     className="block h-full bg-brand"
-                    style={{ width: `${(sum.yes / sum.total) * 100}%` }}
+                    style={{ width: `${totalChildren > 0 ? (yesCount / totalChildren) * 100 : 0}%` }}
                   />
                 </span>
               </Link>
@@ -290,17 +376,28 @@ function WorkRow({ icon, title, subtitle, badge, to }: WorkRowProps) {
 }
 
 /** Notes and tasks the supervisor sent to this centre; the worker ticks them off when done. */
-function SupervisorNotes({ awc }: { awc: string }) {
+function SupervisorNotes() {
   const { t } = useTranslation("common");
   const toast = useToast();
-  const [notes, setNotes] = useState(() => readNotes().filter((item) => item.awc === awc && !item.done));
+  const [notes, setNotes] = useState<WorkerTaskResponse[]>([]);
+
+  useEffect(() => {
+    void phase3Client
+      .listWorkerTasks(undefined, false)
+      .then(setNotes)
+      .catch(() => setNotes([]));
+  }, []);
+
   if (notes.length === 0) return null;
 
-  const done = (id: string) => {
-    const all = readNotes().map((item) => (item.id === id ? { ...item, done: true } : item));
-    if (!saveNotes(all)) return;
-    setNotes(notes.filter((item) => item.id !== id));
-    toast(t("note.marked_done"));
+  const done = async (id: string) => {
+    try {
+      await phase3Client.markWorkerTaskDone(id);
+      setNotes((prev) => prev.filter((item) => item.task_id !== id));
+      toast(t("note.marked_done"));
+    } catch {
+      toast(t("note.marked_done"));
+    }
   };
 
   return (
@@ -310,15 +407,17 @@ function SupervisorNotes({ awc }: { awc: string }) {
         {t("note.from_supervisor")}
       </h2>
       {notes.map((item) => (
-        <div key={item.id} className="flex items-start gap-3 border-t border-line pt-2">
+        <div key={item.task_id} className="flex items-start gap-3 border-t border-line pt-2">
           <span className="min-w-0 flex-1">
-            <span className="block break-words">{item.text}</span>
-            {item.due && <span className="text-sm text-muted">{t("note.by_date", { date: item.due })}</span>}
+            <span className="block break-words">{item.note_text}</span>
+            {item.due_date && (
+              <span className="text-sm text-muted">{t("note.by_date", { date: item.due_date })}</span>
+            )}
           </span>
           <button
             type="button"
             className="min-h-[40px] shrink-0 rounded-lg border-2 border-brand-dark px-3 text-sm font-bold"
-            onClick={() => done(item.id)}
+            onClick={() => void done(item.task_id)}
           >
             {t("note.mark_done")}
           </button>

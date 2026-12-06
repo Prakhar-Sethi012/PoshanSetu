@@ -30,7 +30,8 @@
     "offline": "No internet",
     "yes": "Yes",
     "no": "No",
-    "check": "Check"
+    "check": "Check",
+    "save": "Save"
   },
   "nav": {
     "home": "Home",
@@ -46,7 +47,8 @@
     "ration_cosign": "Ration Co-Sign",
     "express_inbox": "Express Inbox",
     "scan_slip": "Scan Slip",
-    "nrc_care": "NRC & Care"
+    "nrc_care": "NRC & Care",
+    "logout": "Log out"
   },
   "roles": {
     "worker": "Anganwadi Worker",
@@ -352,6 +354,7 @@
     "weight": "Weight (kg)",
     "height": "Height (cm)",
     "arm": "Arm size (cm)",
+    "muac": "MUAC (cm)",
     "weight_short": "kg",
     "height_short": "Height",
     "arm_short": "Arm",
@@ -880,7 +883,12 @@
     "confirm_received": "Confirm received",
     "received_saved": "Delivery saved.",
     "received_on": "Received {{count}} on {{date}}.",
-    "short_delivery": "{{count}} short. Follow up with the block office."
+    "short_delivery": "{{count}} short. Follow up with the block office.",
+    "ordered": "Ordered {{count}} units",
+    "received": "Received {{count}} units",
+    "count_btn": "Save count",
+    "order_btn": "Order {{count}} units",
+    "receive_btn": "Receive"
   },
   "district": {
     "children": "Children",
@@ -1421,6 +1429,7 @@
     "tab_cmam": "CMAM",
     "tab_watch": "60-Day Watch",
     "escalate_to_nrc": "Escalate to NRC Admission",
+    "mark_cured_cmam": "Mark Cured / Close CMAM",
     "discharge_from_nrc": "Discharge from NRC",
     "feeding_instructions": "Home Feeding Instructions",
     "signed_by": "Doctor Signature",
@@ -1428,11 +1437,13 @@
     "anc_IV_IRON_SUCROSE": "IV Iron Sucrose",
     "anc_BLOOD_TRANSFUSION": "Blood Transfusion",
     "anc_FRU_REFERRAL": "FRU Referral",
+    "anc_CLINICAL_CLEARANCE": "Clinical Clearance",
     "anc_clearance": "Clinical Clearance Status",
     "anc_status_REFERRED": "Referred",
     "anc_status_UNDER_STABILIZATION": "Under Stabilization",
     "anc_status_STABILIZED": "Stabilized",
     "anc_status_FRU_REFERRED": "FRU Referred",
+    "anc_status_CLEARED": "Cleared",
     "anc_updated": "Maternal ANC management updated.",
     "admission_locked": "Recorded at admission; cannot be changed.",
     "watch_done": "Done",
@@ -1472,7 +1483,8 @@
     "check_needed": "Check needed",
     "fine": "Fine",
     "no_quality": "No quality score yet for this centre.",
-    "print": "Print / Save PDF"
+    "print": "Print / Save PDF",
+    "none": "No centres found for this month."
   },
   "visit2": {
     "title": "Centre visit",
@@ -1705,5 +1717,6 @@
     "select": "Select the issues",
     "selected": "{{count}} issues selected",
     "selected_one": "{{count}} issue selected"
-  }
+  },
+"unknown": "Something went wrong. Please try again."
 }

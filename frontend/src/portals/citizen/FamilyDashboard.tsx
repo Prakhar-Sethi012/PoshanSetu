@@ -1,759 +1,363 @@
-import { useState, type ReactNode } from "react";
-import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
-import { useSettings } from "../../core/settings/SettingsContext";
-import { QrImage } from "../../core/ui/capture";
-import { useStitch, useWords } from "../../core/ui/stitch";
-import { intlLocale } from "../../i18n/languages";
-import { useLocalName } from "../../i18n/names";
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
+import { getBeneficiaryImmunizations } from "../../api/phase4Client";
+import type { BeneficiaryImmunizationsResponse } from "../../api/phase4Types";
+import { phase3Client } from "../../api/phase3Client";
+import type {
+  BeneficiaryDashboardResponse,
+  MemberDashboardCard,
+} from "../../api/phase3Types";
+import { Row, Tag } from "../../core/ui/forms";
+import { Icon, type IconName } from "../../core/ui/Icon";
+import { Empty, Main, SectionTitle } from "../../core/ui/layout";
 import { useDateText } from "../frontline/ChildPages";
 import { FamilyHeader, FamilyNav } from "./CitizenPages";
-import {
-  ASHA_PHONE,
-  callPhone,
-  daysFromToday,
-  FAMILY_MEMBERS,
-  findMember,
-  monthsAgo,
-  type DatedRow,
-  type FamilyMember,
-  type ServicePage,
-  type Tone,
-} from "./familyStore";
 
-/* Pages copied from the Stitch project "Changes 2.0" (Beneficiary dashboard and its 12 detail screens). */
+function uiCategory(member: MemberDashboardCard): string {
+  if (member.category === "PREGNANT") return "pregnant";
+  if (member.category === "LACTATING") return "lactating";
+  if (member.category === "ADOLESCENT") return "adolescent";
+  if (member.daily_track_summary) return "preschool";
+  const ageDays = (Date.now() - Date.parse(member.dob)) / 86_400_000;
+  if (ageDays < 183) return "infant";
+  if (ageDays < 1096) return "toddler";
+  return "preschool";
+}
 
-const PILL: Record<Tone, string> = {
-  ok: "bg-[#DCFCE7] text-[#15803D]",
-  warn: "bg-[#FEF3C7] text-[#B45309]",
-  bad: "bg-[#FEE2E2] text-[#B91C1C]",
+const CATEGORY_ICON: Record<string, IconName> = {
+  pregnant: "heart",
+  lactating: "heart",
+  infant: "user",
+  toddler: "user",
+  preschool: "bowl",
+  adolescent: "user",
 };
 
-function Pill({ text, tone = "ok" }: { text: string; tone?: Tone }) {
-  const x = useWords();
-  return (
-    <span className={`inline-flex shrink-0 items-center rounded-full px-3 py-1 text-[12px] font-bold leading-4 ${PILL[tone]}`}>{x(text)}</span>
-  );
-}
+export function FamilyDashboardPage() {
+  const { t } = useTranslation("common");
+  const [params, setParams] = useSearchParams();
+  const [dash, setDash] = useState<BeneficiaryDashboardResponse | null>(null);
+  const [loading, setLoading] = useState(true);
 
-function Icon({ name, className = "", fill = false }: { name: string; className?: string; fill?: boolean }) {
-  return (
-    <span className={`material-symbols-outlined ${className}`} aria-hidden="true" style={fill ? { fontVariationSettings: "'FILL' 1" } : undefined}>
-      {name}
-    </span>
-  );
-}
+  useEffect(() => {
+    void phase3Client
+      .getBeneficiaryDashboard()
+      .then(setDash)
+      .catch(() => setDash({ account_id: "", member_count: 0, members: [] }))
+      .finally(() => setLoading(false));
+  }, []);
 
-function useMonth() {
-  const { language } = useSettings();
-  return (months: number) => monthsAgo(months).toLocaleDateString(intlLocale(language), { month: "short", year: "numeric" });
-}
+  const members = dash?.members ?? [];
+  const selectedPid = params.get("member");
+  const member =
+    members.find((m) => m.pseudonym_id === selectedPid) ?? members[0] ?? null;
 
-/** Header, optional "back" strip with the page title, page body and the family bottom bar. */
-function Shell({ title, member, children }: { title?: string; member?: FamilyMember; children: ReactNode }) {
-  const x = useWords();
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-[480px] flex-col bg-[#F6F7F9] text-[#191C1E]">
+    <div className="mx-auto flex min-h-screen w-full max-w-[480px] flex-col bg-canvas">
       <FamilyHeader />
-      {title && (
-        <div className="flex min-h-12 items-center gap-1 border-b border-[#E5E7EB] bg-white px-4 py-1">
-          <Link
-            to={`/family/services${member ? `?member=${encodeURIComponent(member.pid)}` : ""}`}
-            aria-label={x("Back to Home Dashboard")}
-            className="-ml-2 inline-flex h-12 w-12 items-center justify-center rounded-full hover:bg-[#F6F7F9]"
-          >
-            <Icon name="arrow_back" className="text-[20px]" />
-          </Link>
-          <h1 className="truncate text-[18px] font-bold leading-6">{x(title)}</h1>
+      <Main>
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold">{t("fdash.members")}</h2>
+          <span className="text-sm text-muted">
+            {t("fdash.linked", { count: members.length, max: 5 })}
+          </span>
         </div>
-      )}
-      <main className="flex flex-1 flex-col gap-3 px-4 py-4">{children}</main>
-      <FamilyNav active={title ? null : "services"} />
+
+        {loading ? (
+          <p role="status">{t("ui.loading")}</p>
+        ) : !member ? (
+          <Empty>No household members linked yet.</Empty>
+        ) : (
+          <>
+            <div
+              className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1"
+              role="tablist"
+              aria-label={t("fdash.members")}
+            >
+              {members.map((item) => {
+                const cat = uiCategory(item);
+                return (
+                  <button
+                    key={item.pseudonym_id}
+                    type="button"
+                    role="tab"
+                    aria-selected={item.pseudonym_id === member.pseudonym_id}
+                    className={`flex min-h-[56px] shrink-0 flex-col items-start justify-center rounded-xl border-2 px-3 text-left ${
+                      item.pseudonym_id === member.pseudonym_id
+                        ? "border-brand-dark bg-brand-soft"
+                        : "border-line bg-card"
+                    }`}
+                    onClick={() =>
+                      setParams({ member: item.pseudonym_id }, { replace: true })
+                    }
+                  >
+                    <span className="font-bold leading-tight">
+                      {item.full_name.split(" ")[0]}
+                    </span>
+                    <span className="text-xs text-muted">
+                      {t(`fdash.cat_${cat}`)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <MemberCard member={member} />
+            <MemberServices member={member} />
+          </>
+        )}
+      </Main>
+      <FamilyNav active="services" />
     </div>
   );
 }
 
-const CARD = "flex flex-col gap-3 rounded-[12px] border border-[#E5E7EB] bg-white p-4";
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  const x = useWords();
+function MemberCard({ member }: { member: MemberDashboardCard }) {
+  const { t } = useTranslation("common");
+  const cat = uiCategory(member);
   return (
-    <article className={CARD}>
-      <h3 className="text-[14px] font-semibold leading-5">{x(title)}</h3>
-      <ul className="flex flex-col gap-2 border-t border-[#E5E7EB] pt-1">{children}</ul>
-    </article>
-  );
-}
-
-function Line({ first, children }: { first?: boolean; children: ReactNode }) {
-  return <li className={`flex items-center justify-between gap-2 py-1 ${first ? "" : "border-t border-[#E5E7EB]"}`}>{children}</li>;
-}
-
-function KeyValue({ label, value, first, valueClass = "" }: { label: string; value: ReactNode; first?: boolean; valueClass?: string }) {
-  const x = useWords();
-  return (
-    <Line first={first}>
-      <span className="text-[14px] leading-5 text-[#5C5F60]">{x(label)}</span>
-      <span className={`text-right text-[14px] font-semibold leading-5 tabular-nums ${valueClass}`}>{value}</span>
-    </Line>
-  );
-}
-
-function TitleCard({ icon, tile, title, sub, pill, tone }: { icon: string; tile: string; title: string; sub: string; pill?: string; tone?: Tone }) {
-  return (
-    <article className="flex items-center justify-between gap-2 rounded-[12px] border border-[#E5E7EB] bg-white p-4">
-      <div className="flex min-w-0 items-center gap-2">
-        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-[6px] ${tile}`}>
-          <Icon name={icon} className="text-[18px]" />
+    <section className="card flex items-center gap-3 p-4">
+      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-dark">
+        <Icon name={CATEGORY_ICON[cat] ?? "user"} size={24} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block break-words text-lg font-bold">
+          {member.full_name}
         </span>
-        <div className="flex min-w-0 flex-col">
-          <h2 className="text-[16px] font-semibold leading-[22px]">{title}</h2>
-          <span className="text-[13px] leading-[18px] text-[#5C5F60] tabular-nums">{sub}</span>
-        </div>
-      </div>
-      {pill && <Pill text={pill} tone={tone} />}
-    </article>
+        <span className="block text-sm text-muted">
+          {member.awc_id} · {member.pseudonym_id}
+        </span>
+      </span>
+      <Tag tone="ok">{t(`fdash.cat_${cat}`)}</Tag>
+    </section>
   );
 }
 
-function History({ title, rows }: { title: string; rows: DatedRow[] }) {
-  const x = useWords();
+function MemberServices({ member }: { member: MemberDashboardCard }) {
   const dateText = useDateText();
+  const cat = uiCategory(member);
+
   return (
-    <Section title={title}>
-      {rows.map((row, index) => (
-        <Line key={row.title + row.days} first={index === 0}>
-          <div className="flex flex-col">
-            <span className="text-[14px] font-semibold leading-5">{x(row.title)}</span>
-            <span className="text-[13px] leading-[18px] text-[#5C5F60] tabular-nums">{row.sub ?? dateText(daysFromToday(row.days))}</span>
-          </div>
-          <Pill text={row.pill} tone={row.tone} />
-        </Line>
-      ))}
-    </Section>
-  );
-}
-
-/** Stitch: "PoshanSetu — Beneficiary Home Dashboard". */
-export function FamilyDashboardPage() {
-  const x = useWords();
-  const local = useLocalName();
-  const dateText = useDateText();
-  const [params, setParams] = useSearchParams();
-  const member = findMember(params.get("member"));
-  const link = (page: ServicePage) => `/family/s/${page}?member=${encodeURIComponent(member.pid)}`;
-  return (
-    <Shell>
-      <section className="flex flex-col gap-2">
-        <h2 className="text-[16px] font-semibold leading-[22px]">{x("Family members")}</h2>
-        <div role="tablist" aria-label={x("Linked family beneficiaries")} className="-mx-4 flex items-stretch gap-2 overflow-x-auto px-4 pb-1">
-          {FAMILY_MEMBERS.map((item) => {
-            const active = item.pid === member.pid;
-            return (
-              <button
-                key={item.pid}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setParams({ member: item.pid }, { replace: true })}
-                className={`flex min-h-12 shrink-0 items-center gap-2 rounded-[12px] px-3 py-2 text-left ${
-                  active ? "border-2 border-[#0E9AA7] bg-[#E6F5F6]" : "border border-[#E5E7EB] bg-white"
-                }`}
-              >
-                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${item.tile}`}>
-                  <Icon name={item.icon} className="text-[18px]" />
-                </span>
-                <span className="flex flex-col">
-                  <span className="whitespace-nowrap text-[14px] font-semibold leading-5">{local(item.name.split(" ")[0])}</span>
-                  <span className={`whitespace-nowrap text-[12px] font-bold leading-4 ${active ? "text-[#004F56]" : "text-[#5C5F60]"}`}>{x(item.strip)}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      <section aria-label={x("Quick glance metrics")} className="grid grid-cols-3 gap-2">
-        {member.kpis.map((kpi) => (
-          <div key={kpi.label} className="flex flex-col justify-between gap-1 rounded-[12px] border border-[#E5E7EB] bg-white p-2">
-            <span className="text-[12px] font-bold uppercase leading-tight text-[#5C5F60]">{x(kpi.label)}</span>
-            {kpi.pill ? (
-              <span className="inline-flex w-fit items-center rounded-full bg-[#DCFCE7] px-1.5 py-0.5 text-[12px] font-bold leading-tight text-[#15803D]">{x(kpi.pill)}</span>
-            ) : (
-              <span className="flex flex-col">
-                <span className="text-[16px] font-semibold leading-tight tabular-nums">{kpi.value}</span>
-                <span className="text-[13px] leading-tight text-[#5C5F60]">{x(kpi.sub)}</span>
-              </span>
-            )}
-            {kpi.pill && kpi.sub && (
-              <span className="text-[13px] leading-tight text-[#5C5F60]">
-                {kpi.sub === "next_anc" && member.anc ? `${x("Next:")} ${dateText(daysFromToday(member.anc.dueDays))}` : x(kpi.sub)}
-              </span>
-            )}
-            {kpi.pct !== undefined && (
-              <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-[#E6F5F6]">
-                <div className="h-full rounded-full bg-[#0B7F8A]" style={{ width: `${kpi.pct}%` }} />
-              </div>
-            )}
-          </div>
-        ))}
-      </section>
-
-      <article className="flex items-center justify-between gap-2 rounded-[12px] border border-[#E5E7EB] bg-white p-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${member.tile}`}>
-            <Icon name={member.icon} className="text-[20px]" fill />
-          </div>
-          <div className="flex min-w-0 flex-col">
-            <div className="flex flex-wrap items-center gap-1">
-              <h2 className="text-[18px] font-bold leading-6">{local(member.name)}</h2>
-              <span role="status" className="inline-flex items-center rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[12px] font-bold text-[#15803D]">
-                {x("Active")}
-              </span>
-            </div>
-            <span className="text-[13px] text-[#5C5F60]">{x(member.hero)}</span>
-          </div>
-        </div>
-        <Link
-          to={`/family/qr?member=${encodeURIComponent(member.pid)}`}
-          className="inline-flex min-h-12 shrink-0 items-center gap-1 rounded-[12px] border border-[#0E9AA7] bg-[#E6F5F6] px-3 text-[12px] font-bold text-[#004F56]"
-        >
-          <Icon name="qr_code_2" className="text-[16px]" />
-          {x("My QR")}
-        </Link>
-      </article>
-
-      <section aria-label={x("Services & Tracking")} className="flex flex-col gap-2">
-        <h3 className="text-[12px] font-bold uppercase tracking-wide text-[#5C5F60]">{x("Services & Tracking")}</h3>
-        {member.rows.map((row) => (
-          <Link
-            key={row.label}
-            to={link(row.page)}
-            className="flex min-h-14 items-center justify-between gap-2 rounded-[12px] border border-[#E5E7EB] bg-white px-3 py-2 hover:bg-[#E6F5F6]"
-          >
-            <div className="flex min-w-0 items-center gap-3">
-              <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-[6px] ${row.tile}`}>
-                <Icon name={row.icon} className="text-[18px]" />
-              </span>
-              <span className="text-[14px] font-semibold leading-5">{x(row.label)}</span>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {row.pill && <Pill text={row.pill} tone={row.tone} />}
-              <Icon name="chevron_right" className="text-[18px] text-[#5C5F60]" />
-            </div>
-          </Link>
-        ))}
-      </section>
-
-      <article className="flex items-center justify-between gap-2 rounded-[12px] border border-[#E5E7EB] bg-[#E6F5F6] p-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#0B7F8A]">
-            <Icon name="support_agent" className="text-[18px]" />
-          </span>
-          <div className="flex min-w-0 flex-col">
-            <span className="text-[14px] font-semibold">{local("Shanti")} {x("Tai")}</span>
-            <span className="text-[13px] text-[#5C5F60]">{x("ASHA / AWW • Sector Gadchiroli")}</span>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => callPhone(ASHA_PHONE)}
-          className="inline-flex min-h-12 shrink-0 items-center gap-1 rounded-[12px] bg-white px-3 text-[12px] font-bold text-[#0B7F8A]"
-        >
-          <Icon name="call" className="text-[16px]" />
-          {x("Call Worker")}
-        </button>
-      </article>
-    </Shell>
-  );
-}
-
-const TITLES: Record<ServicePage, string> = {
-  thr: "Take-Home Ration",
-  pregnancy: "Health Details",
-  anc: "ANC Checkups",
-  growth: "Growth & Nutrition",
-  meals: "Meals & Attendance",
-  delivery: "Delivery & Post-Birth",
-  birth: "Birth Details",
-  visits: "Home Visits",
-  vaccines: "Vaccine Schedule",
-  ifa: "Iron & Folic Acid",
-};
-
-/** The 10 Stitch detail screens, one per service, for the member in ?member=. */
-export function FamilyServicePage() {
-  const { page = "" } = useParams();
-  const [params] = useSearchParams();
-  const member = findMember(params.get("member"));
-  if (!(page in TITLES)) return <Navigate to="/family/services" replace />;
-  const key = page as ServicePage;
-  return (
-    <Shell title={TITLES[key]} member={member}>
-      <ServiceBody page={key} member={member} />
-    </Shell>
-  );
-}
-
-function ServiceBody({ page, member }: { page: ServicePage; member: FamilyMember }) {
-  const x = useWords();
-  const local = useLocalName();
-  const dateText = useDateText();
-  const month = useMonth();
-  const { toast } = useStitch();
-  const [thrDone, setThrDone] = useState(false);
-  const [ifaDone, setIfaDone] = useState(false);
-  const none = <p className="text-[14px] text-[#5C5F60]">{x("Nothing recorded yet.")}</p>;
-
-  switch (page) {
-    case "thr": {
-      const thr = member.thr;
-      if (!thr) return none;
-      const received = !thr.ready || thrDone;
-      return (
+    <>
+      {member.maternal_profile && (
         <>
-          <article className={CARD}>
-            <header className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[6px] bg-[#E6F5F6] text-[#0B7F8A]">
-                  <Icon name="inventory_2" className="text-[18px]" />
-                </span>
-                <div className="flex flex-col">
-                  <h2 className="text-[16px] font-semibold">{x(thr.packets)}</h2>
-                  <span className="text-[13px] text-[#5C5F60]">
-                    {month(0)} • {x(thr.item)}
-                  </span>
-                </div>
-              </div>
-              {received ? <Pill text={thrDone ? `${x("Received")} ${dateText(new Date().toISOString())}` : "Received"} /> : <Pill text="Ready" tone="warn" />}
-            </header>
-            <div className="flex items-center justify-between border-t border-[#E5E7EB] pt-2">
-              <span className="text-[14px] text-[#5C5F60]">{x("Next ration")}</span>
-              <span className="text-[14px] font-semibold tabular-nums">{dateText(daysFromToday(thr.nextDays))}</span>
-            </div>
-            {!received && (
-              <button
-                type="button"
-                className="min-h-12 w-full rounded-[10px] bg-[#0B7F8A] px-4 text-[15px] font-bold text-white"
-                onClick={() => {
-                  setThrDone(true);
-                  toast(x("Ration receipt confirmed."));
-                }}
-              >
-                {x("Confirm Receipt")}
-              </button>
-            )}
-          </article>
-          <Section title="HISTORY">
-            {thr.history.map((row, index) => (
-              <Line key={row.monthsAgo} first={index === 0}>
-                <div className="flex flex-col">
-                  <span className="text-[14px] font-semibold">{month(row.monthsAgo)}</span>
-                  <span className="text-[13px] text-[#5C5F60]">{x(row.packets)}</span>
-                </div>
-                <Pill text="Received" />
-              </Line>
-            ))}
-          </Section>
-        </>
-      );
-    }
-    case "pregnancy": {
-      const p = member.pregnancy;
-      if (!p) return none;
-      return (
-        <>
-          <article className={CARD}>
-            <header className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[6px] bg-[#FCE7F3] text-[#9D174D]">
-                  <Icon name="favorite" className="text-[18px]" />
-                </span>
-                <div className="flex flex-col">
-                  <h2 className="text-[16px] font-semibold">{local(member.name)}</h2>
-                  <span className="text-[13px] text-[#5C5F60]">{x("Current Pregnancy")}</span>
-                </div>
-              </div>
-              <Pill text="Active" />
-            </header>
-            <ul className="flex flex-col gap-2 border-t border-[#E5E7EB] pt-1">
-              <KeyValue first label="Expected Delivery Date" value={dateText(daysFromToday(p.eddDays))} />
-              <KeyValue label="Pregnancy Month" value={x(p.month)} />
-              <KeyValue label="Weight Gained" value={p.gain} valueClass="text-[#15803D]" />
-              <KeyValue
-                label="Haemoglobin"
-                value={
-                  <span className="flex items-center gap-1">
-                    {p.hb} <Pill text={p.hbTag} tone="warn" />
-                  </span>
-                }
-              />
-            </ul>
-          </article>
-          <Section title="WEIGHT & HB HISTORY">
-            {p.history.map((row, index) => (
-              <Line key={row.days} first={index === 0}>
-                <span className="text-[14px] font-semibold tabular-nums">{dateText(daysFromToday(row.days))}</span>
-                <span className="text-[14px] text-[#5C5F60] tabular-nums">{row.text}</span>
-              </Line>
-            ))}
-          </Section>
-        </>
-      );
-    }
-    case "anc": {
-      const anc = member.anc;
-      if (!anc) return none;
-      return (
-        <>
-          <TitleCard icon="clinical_notes" tile="bg-[#E0F2FE] text-[#0369A1]" title={x(anc.next)} sub={`${x("Due")} ${dateText(daysFromToday(anc.dueDays))}`} pill="Upcoming" tone="warn" />
-          <History title="CHECKUP HISTORY" rows={anc.history} />
-        </>
-      );
-    }
-    case "growth": {
-      const g = member.growth;
-      if (!g) return none;
-      return (
-        <>
-          <article className="flex items-center gap-3 rounded-[12px] border border-[#E5E7EB] bg-[#DCFCE7] p-4">
-            <Icon name="check_circle" className="shrink-0 text-[20px] text-[#15803D]" fill />
-            <div className="flex flex-col text-[#15803D]">
-              <span className="text-[12px] font-bold">{x(g.banner)}</span>
-              <h2 className="text-[16px] font-semibold">{x("Normal Growth — WHO Green Zone")}</h2>
-              <p className="text-[13px]">
-                {x("Latest check")} • {dateText(daysFromToday(g.latestDays))}
-              </p>
-            </div>
-          </article>
-          <article className={CARD}>
-            <h3 className="text-[14px] font-semibold">{x("LATEST CHECK")}</h3>
-            <div className="grid grid-cols-3 gap-2 border-t border-[#E5E7EB] pt-1">
-              {[
-                ["Weight", g.weight, ""],
-                ["Height", g.height, ""],
-                [g.third[0], g.third[1], "text-[#15803D]"],
-              ].map(([label, value, colour]) => (
-                <div key={label} className="flex flex-col">
-                  <span className="text-[13px] text-[#5C5F60]">{x(label)}</span>
-                  <span className={`text-[18px] font-bold tabular-nums ${colour}`}>{value}</span>
-                </div>
-              ))}
-            </div>
-          </article>
-          <Section title="GROWTH HISTORY">
-            {g.history.map((row, index) => (
-              <Line key={row.days} first={index === 0}>
-                <div className="flex flex-col">
-                  <span className="text-[14px] font-semibold tabular-nums">{dateText(daysFromToday(row.days))}</span>
-                  <span className="text-[13px] text-[#5C5F60] tabular-nums">{row.text}</span>
-                </div>
-                <Pill text={row.pill} />
-              </Line>
-            ))}
-          </Section>
-        </>
-      );
-    }
-    case "meals": {
-      const m = member.meals;
-      if (!m) return none;
-      return (
-        <>
-          <article className={CARD}>
-            <header className="flex items-center justify-between gap-2">
-              <div className="flex flex-col">
-                <span className="text-[12px] font-bold text-[#5C5F60]">
-                  {local(member.name)} • {x(member.hero.replace(/ • Child.*$/, ""))}
-                </span>
-                <h2 className="text-[16px] font-semibold">{x(m.today)}</h2>
-                <span className="text-[13px] text-[#5C5F60] tabular-nums">{x(m.days)}</span>
-              </div>
-              <Pill text={m.pct} />
-            </header>
-            <div className="flex flex-col gap-2 border-t border-[#E5E7EB] pt-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[14px] text-[#5C5F60]">{x("Morning Snack")}</span>
-                <Pill text="Served" />
-              </div>
-              <div className="flex items-center justify-between border-t border-[#E5E7EB] pt-1">
-                <span className="text-[14px] text-[#5C5F60]">{x("Hot Cooked Meal")}</span>
-                <Pill text="Served" />
-              </div>
-            </div>
-          </article>
-          <Section title="ATTENDANCE & MEAL HISTORY">
-            {m.history.map((row, index) => (
-              <Line key={row.days} first={index === 0}>
-                <div className="flex flex-col">
-                  <span className="text-[14px] font-semibold tabular-nums">{dateText(daysFromToday(row.days))}</span>
-                  <span className="text-[13px] text-[#5C5F60]">{x(row.sub)}</span>
-                </div>
-                <Pill text={row.present ? "Present" : "Absent"} tone={row.present ? "ok" : "warn"} />
-              </Line>
-            ))}
-          </Section>
-        </>
-      );
-    }
-    case "delivery": {
-      const d = member.delivery;
-      if (!d) return none;
-      return (
-        <>
-          <article className={CARD}>
-            <header className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[6px] bg-[#EDE9FE] text-[#6D28D9]">
-                  <Icon name="breastfeeding" className="text-[18px]" />
-                </span>
-                <div className="flex flex-col">
-                  <h2 className="text-[16px] font-semibold">{local(member.name)}</h2>
-                  <span className="text-[13px] text-[#5C5F60]">{x("Post-Delivery Status")}</span>
-                </div>
-              </div>
-              <Pill text="Normal • Done" />
-            </header>
-            <ul className="flex flex-col gap-2 border-t border-[#E5E7EB] pt-1">
-              <KeyValue first label="Delivery Date" value={dateText(daysFromToday(d.deliveredDays))} />
-              <KeyValue label="Post-Delivery Month" value={x(d.month)} />
-              <KeyValue
-                label="Lactation THR Eligibility"
-                value={`${x("Active till")} ${dateText(daysFromToday(d.untilDays))}`}
-                valueClass="text-[#15803D]"
-              />
-              <KeyValue label="Mother Postnatal Check" value={<Pill text="Normal • Done" />} />
-            </ul>
-          </article>
-          <History title="POSTNATAL HISTORY" rows={d.history} />
-        </>
-      );
-    }
-    case "birth": {
-      const b = member.birth;
-      if (!b) return none;
-      return (
-        <article className={CARD}>
-          <header className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[6px] bg-[#E6F5F6] text-[#0B7F8A]">
-                <Icon name="baby_changing_station" className="text-[18px]" />
-              </span>
-              <div className="flex flex-col">
-                <h2 className="text-[16px] font-semibold">{local(b.name)}</h2>
-                <span className="text-[13px] text-[#5C5F60]">{x(b.age)}</span>
-              </div>
-            </div>
-            <Pill text="Verified" />
-          </header>
-          <ul className="flex flex-col gap-2 border-t border-[#E5E7EB] pt-1">
-            <KeyValue first label="Child Name" value={local(b.name)} />
-            <KeyValue label="Date of Birth" value={dateText(daysFromToday(b.bornDays))} />
-            <KeyValue
-              label="Birth Weight"
+          <SectionTitle icon="heart">Maternal Profile</SectionTitle>
+          <section className="card px-4 py-1">
+            <Row
+              label="Status"
+              value={String(member.maternal_profile.status ?? "—")}
+            />
+            <Row
+              label="Gestational Week"
               value={
-                <span className="flex items-center gap-1">
-                  {b.weight} <Pill text="Normal" />
-                </span>
+                member.maternal_profile.gestational_week
+                  ? `${member.maternal_profile.gestational_week}w`
+                  : "—"
               }
             />
-            <KeyValue label="Gender" value={x(b.gender)} />
-            <KeyValue label="Birth Place" value={x(b.place)} />
-          </ul>
-        </article>
-      );
-    }
-    case "visits": {
-      const v = member.visits;
-      if (!v) return none;
-      return (
-        <>
-          <TitleCard
-            icon="home_health"
-            tile="bg-[#DCFCE7] text-[#15803D]"
-            title={x(v.next)}
-            sub={`${x("Due")} ${dateText(daysFromToday(v.dueDays))} • ${v.kind}`}
-            pill="Upcoming"
-            tone="warn"
-          />
-          <History title="VISIT HISTORY" rows={v.history} />
+            <Row
+              label="Hb (g/dL)"
+              value={
+                member.maternal_profile.hb_g_dl
+                  ? String(member.maternal_profile.hb_g_dl)
+                  : "—"
+              }
+            />
+            <Row
+              label="EDD"
+              value={
+                member.maternal_profile.edd_date
+                  ? dateText(String(member.maternal_profile.edd_date))
+                  : "—"
+              }
+            />
+          </section>
         </>
-      );
-    }
-    case "vaccines": {
-      const v = member.vaccines;
-      if (!v) return none;
-      return (
+      )}
+
+      {member.recent_anc_visits.length > 0 && (
         <>
-          <article className="flex items-center justify-between gap-2 rounded-[12px] border border-[#E5E7EB] bg-white p-4">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[6px] bg-[#FEF3C7] text-[#B45309]">
-                <Icon name="vaccines" className="text-[18px]" />
-              </span>
-              <div className="flex min-w-0 flex-col">
-                <span className="text-[12px] font-bold text-[#5C5F60]">{x(v.who)}</span>
-                <h2 className="text-[16px] font-semibold">{v.next}</h2>
-                <span className="text-[13px] text-[#5C5F60] tabular-nums">
-                  {x("Due")} {dateText(daysFromToday(v.dueDays))}
-                </span>
+          <SectionTitle icon="calendar">Recent ANC Checkups</SectionTitle>
+          <section className="card divide-y divide-line">
+            {member.recent_anc_visits.map((v, idx) => (
+              <div key={String(v.anc_visit_id ?? idx)} className="px-4 py-2 text-sm">
+                <p className="font-bold">{dateText(String(v.visit_date))}</p>
+                <p className="text-muted">
+                  Week {String(v.gestational_week ?? "—")} · Hb{" "}
+                  {String(v.hb_g_dl ?? "—")} · BP {String(v.bp_mmhg ?? "—")}
+                </p>
               </div>
-            </div>
-            <Pill text="Due Soon" tone="warn" />
-          </article>
-          <History title="VACCINE HISTORY" rows={v.history} />
-        </>
-      );
-    }
-    case "ifa": {
-      const ifa = member.ifa;
-      if (!ifa) return none;
-      return (
-        <>
-          <article className={CARD}>
-            <header className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[6px] bg-[#EDE9FE] text-[#6D28D9]">
-                  <Icon name="medication" className="text-[18px]" />
-                </span>
-                <div className="flex flex-col">
-                  <h2 className="text-[16px] font-semibold tabular-nums">{x(ifa.taken)}</h2>
-                  <span className="text-[13px] text-[#5C5F60]">
-                    {local(member.name)} • {month(0)}
-                  </span>
-                </div>
-              </div>
-              <Pill text="On Track" />
-            </header>
-            <button
-              type="button"
-              disabled={ifaDone}
-              className={`min-h-12 w-full rounded-[10px] px-4 text-[15px] font-bold text-white ${ifaDone ? "bg-[#15803D]" : "bg-[#0B7F8A]"}`}
-              onClick={() => setIfaDone(true)}
-            >
-              {x(ifaDone ? "Weekly Tablet Confirmed" : "Confirm Weekly Tablet")}
-            </button>
-          </article>
-          <Section title="TABLET HISTORY">
-            {ifa.history.map((row, index) => (
-              <Line key={row.monthsAgo} first={index === 0}>
-                <span className="text-[14px] font-semibold">{month(row.monthsAgo)}</span>
-                <Pill text={row.pill} tone={row.tone} />
-              </Line>
             ))}
-          </Section>
+          </section>
         </>
-      );
-    }
-  }
+      )}
+
+      {member.birth_records.length > 0 && (
+        <>
+          <SectionTitle icon="heart">Birth Details</SectionTitle>
+          <section className="card px-4 py-1">
+            {member.birth_records.map((b, idx) => (
+              <Row
+                key={String(b.birth_id ?? idx)}
+                label={dateText(String(b.delivery_date))}
+                value={`${b.birth_weight_kg} kg`}
+              />
+            ))}
+          </section>
+        </>
+      )}
+
+      {member.daily_track_summary && (
+        <>
+          <SectionTitle icon="bowl">This Month at AWC</SectionTitle>
+          <section className="card px-4 py-1">
+            <Row
+              label="Days Present"
+              value={String(member.daily_track_summary.days_present ?? 0)}
+            />
+            <Row
+              label="Morning Snacks"
+              value={String(member.daily_track_summary.morning_snacks ?? 0)}
+            />
+            <Row
+              label="Hot Cooked Meals"
+              value={String(member.daily_track_summary.hot_cooked_meals ?? 0)}
+            />
+          </section>
+        </>
+      )}
+
+      {cat === "adolescent" && member.latest_adolescent_assessment && (
+        <>
+          <SectionTitle icon="scale">Adolescent Health</SectionTitle>
+          <section className="card px-4 py-1">
+            <Row
+              label="BMI"
+              value={String(member.latest_adolescent_assessment.bmi ?? "—")}
+            />
+            <Row
+              label="Hb (g/dL)"
+              value={String(member.latest_adolescent_assessment.hb_g_dl ?? "—")}
+            />
+            <Row
+              label="IFA Tablets"
+              value={String(
+                member.latest_adolescent_assessment.ifa_tablets_given ?? 0,
+              )}
+            />
+          </section>
+        </>
+      )}
+
+      {member.latest_measurement && (
+        <>
+          <SectionTitle icon="scale">Latest Growth Measurement</SectionTitle>
+          <section className="card px-4 py-1">
+            <Row
+              label="Date"
+              value={dateText(String(member.latest_measurement.measurement_date))}
+            />
+            <Row
+              label="Weight / Height"
+              value={`${member.latest_measurement.weight_kg} kg / ${member.latest_measurement.height_cm ?? "—"} cm`}
+            />
+            <Row
+              label="WHZ / WAZ"
+              value={`${member.latest_measurement.whz ?? "—"} / ${member.latest_measurement.waz ?? "—"}`}
+            />
+          </section>
+        </>
+      )}
+
+      {member.recent_handovers.length > 0 && (
+        <>
+          <SectionTitle icon="box">Ration Handovers</SectionTitle>
+          <section className="card divide-y divide-line">
+            {member.recent_handovers.map((h, idx) => (
+              <div
+                key={String(h.handover_id ?? idx)}
+                className="flex items-center justify-between px-4 py-2 text-sm"
+              >
+                <span className="font-semibold">
+                  {String(h.item_type)} · {dateText(String(h.initiated_at))}
+                </span>
+                <Tag tone={h.status === "DISPUTED" ? "danger" : "ok"}>
+                  {String(h.status)}
+                </Tag>
+              </div>
+            ))}
+          </section>
+        </>
+      )}
+
+      {member.recent_cases.length > 0 && (
+        <>
+          <SectionTitle icon="warning">Active / Recent Cases</SectionTitle>
+          <section className="card divide-y divide-line">
+            {member.recent_cases.map((c, idx) => (
+              <div
+                key={String(c.case_id ?? idx)}
+                className="flex items-center justify-between px-4 py-2 text-sm"
+              >
+                <span className="font-semibold">{String(c.case_id)}</span>
+                <Tag tone="warn">{String(c.status)}</Tag>
+              </div>
+            ))}
+          </section>
+        </>
+      )}
+      <MemberImmunizationTimeline pseudonymId={member.pseudonym_id} />
+    </>
+  );
 }
 
-/** Stitch: "PoshanSetu — Verification QR". */
-export function FamilyQrPage() {
-  const x = useWords();
-  const local = useLocalName();
-  const { toast } = useStitch();
-  const [params, setParams] = useSearchParams();
-  const member = findMember(params.get("member"));
-  const [copied, setCopied] = useState(false);
-  const payload = `PS:C:${member.pid}:AWC-GDC-001:CAFEBABE`;
-  const share = async () => {
-    const text = `${member.name} — ${member.pid}`;
-    if (navigator.share) await navigator.share({ title: "PoshanSetu", text }).catch(() => undefined);
-    else toast(x("Sharing is not available on this phone."));
-  };
-  const download = async () => {
-    const { default: QRCode } = await import("qrcode");
-    const url = await QRCode.toDataURL(payload, { width: 600, margin: 2 });
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${member.pid}.png`;
-    a.click();
-  };
+function MemberImmunizationTimeline({ pseudonymId }: { pseudonymId: string }) {
+  const [data, setData] = useState<BeneficiaryImmunizationsResponse | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    setData(null);
+    setError("");
+    void getBeneficiaryImmunizations(pseudonymId)
+      .then((response) => {
+        if (active) setData(response);
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setError(loadError instanceof Error ? loadError.message : "Could not load vaccine records.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [pseudonymId]);
+
+  if (error) return <p role="alert" className="card p-4 text-sm text-danger">{error}</p>;
+  if (!data) return <p role="status" className="card p-4 text-sm text-muted">Loading vaccination timeline…</p>;
+
   return (
-    <Shell title="Verification QR" member={member}>
-      <div role="tablist" aria-label={x("Select family member QR pass")} className="flex items-stretch gap-2 overflow-x-auto pb-1">
-        {FAMILY_MEMBERS.map((item) => {
-          const active = item.pid === member.pid;
-          return (
-            <button
-              key={item.pid}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setParams({ member: item.pid }, { replace: true })}
-              className={`flex min-h-12 shrink-0 items-center gap-2 rounded-[12px] px-3 py-2 text-left ${
-                active ? "border-2 border-[#0E9AA7] bg-[#E6F5F6]" : "border border-[#E5E7EB] bg-white"
-              }`}
-            >
-              <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${item.tile}`}>
-                <Icon name={item.icon} className="text-[16px]" />
-              </span>
-              <span className="text-[14px] font-semibold">{local(item.name.split(" ")[0])}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      <article className="flex flex-col items-center gap-3 rounded-[16px] border border-[#E5E7EB] bg-white p-4">
-        <header className="flex w-full items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${member.tile}`}>
-              <Icon name={member.icon} className="text-[20px]" fill />
-            </div>
-            <div className="flex min-w-0 flex-col">
-              <h2 className="text-[18px] font-bold">{local(member.name)}</h2>
-              <span className="text-[13px] text-[#5C5F60]">{x(member.strip)}</span>
-            </div>
-          </div>
-          <Pill text="Verified" />
-        </header>
-        <div className="relative flex items-center justify-center rounded-[12px] bg-[#F6F7F9] p-3">
-          {["left-0 top-0 border-l-2 border-t-2 rounded-tl-[12px]", "right-0 top-0 border-r-2 border-t-2 rounded-tr-[12px]", "bottom-0 left-0 border-b-2 border-l-2 rounded-bl-[12px]", "bottom-0 right-0 border-b-2 border-r-2 rounded-br-[12px]"].map(
-            (corner) => (
-              <span key={corner} className={`absolute h-5 w-5 border-[#0E9AA7] ${corner}`} aria-hidden="true" />
-            ),
-          )}
-          <div className="h-[200px] w-[200px] overflow-hidden rounded-[6px] bg-white p-2 [&_img]:h-full [&_img]:w-full [&_img]:max-w-full">
-            <QrImage text={payload} alt={x("Beneficiary Verification QR Code")} />
-          </div>
+    <>
+      <SectionTitle icon="check">Vaccination progress</SectionTitle>
+      <section className="card flex flex-col gap-3 p-4">
+        <div className="flex flex-wrap gap-2 text-sm">
+          <Tag tone="ok">Administered: {data.summary.administered}</Tag>
+          <Tag tone="warn">Due: {data.summary.due}</Tag>
+          <Tag tone={data.summary.overdue > 0 ? "danger" : "grey"}>Overdue: {data.summary.overdue}</Tag>
         </div>
-        <div className="flex w-full flex-col items-center gap-1">
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[14px] font-semibold tabular-nums">{member.pid}</span>
-            <button
-              type="button"
-              aria-label={x("Copy Beneficiary ID")}
-              className="inline-flex min-h-12 min-w-12 items-center justify-center rounded-full text-[#0B7F8A] hover:bg-[#E6F5F6]"
-              onClick={() => {
-                void navigator.clipboard?.writeText(member.pid);
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 1500);
-              }}
-            >
-              <Icon name={copied ? "check" : "content_copy"} className="text-[16px]" />
-            </button>
+        {data.records.map((record) => (
+          <div key={record.immunization_id} className="flex items-center justify-between gap-2 border-t border-line pt-2 text-sm">
+            <span className="min-w-0">
+              <span className="block font-bold">{record.vaccine_code} · dose {record.dose_number}</span>
+              <span className="text-muted">Due {record.due_date}{record.administered_date ? ` · Given ${record.administered_date}` : ""}</span>
+            </span>
+            <Tag tone={record.is_overdue ? "danger" : record.status === "ADMINISTERED" ? "ok" : "warn"}>
+              {record.is_overdue ? "Overdue" : record.status}
+            </Tag>
           </div>
-          <span className="text-[13px] text-[#5C5F60]">{x("AWC-GDC-001 • Gadchiroli")}</span>
-        </div>
-        <div className="flex w-full items-center justify-center gap-1 rounded-[12px] bg-[#DCFCE7] px-3 py-2 text-center text-[#15803D]">
-          <Icon name="offline_pin" className="shrink-0 text-[16px]" />
-          <span className="text-[12px] font-bold">{x("Works offline • Show at AWC, clinic, or ration pickup")}</span>
-        </div>
-      </article>
-
-      <div className="flex flex-col gap-2">
-        <button type="button" onClick={() => void download()} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-[10px] bg-[#0B7F8A] px-4 text-[15px] font-bold text-white">
-          <Icon name="download" className="text-[16px]" />
-          {x("Download / Save QR Card")}
-        </button>
-        <button
-          type="button"
-          onClick={() => void share()}
-          className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-[10px] border border-[#D1D5DB] bg-white px-4 text-[15px] font-bold text-[#0B7F8A]"
-        >
-          <Icon name="share" className="text-[16px]" />
-          {x("Share with Family")}
-        </button>
-      </div>
-    </Shell>
+        ))}
+        {data.records.length === 0 && <p className="text-sm text-muted">No vaccination records are available.</p>}
+      </section>
+    </>
   );
 }

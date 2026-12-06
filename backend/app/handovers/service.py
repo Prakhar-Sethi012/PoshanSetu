@@ -70,8 +70,12 @@ class HandoverService:
         db: AsyncSession,
         principal: Principal,
         req: HandoverInitiateRequest,
+        *,
+        device_id: str | None = None,
     ) -> HandoverInitiateResponse:
-        return await self._ledger.initiate_handover(db, principal, req)
+        return await self._ledger.initiate_handover(
+            db, principal, req, device_id=device_id
+        )
 
     async def get_kpi(
         self,
@@ -111,9 +115,10 @@ class HandoverService:
         req: HandoverOfflineConfirmRequest,
         *,
         auto_commit: bool = True,
+        device_id: str | None = None,
     ) -> HandoverEventResponse:
         return await self._ledger.record_offline_confirm(
-            db, principal, req, auto_commit=auto_commit
+            db, principal, req, auto_commit=auto_commit, device_id=device_id
         )
 
     async def asha_cosign(
@@ -121,8 +126,10 @@ class HandoverService:
         db: AsyncSession,
         principal: Principal,
         req: HandoverAshaCosignRequest,
+        *,
+        device_id: str | None = None,
     ) -> HandoverEventResponse:
-        return await self._ledger.asha_cosign(db, principal, req)
+        return await self._ledger.asha_cosign(db, principal, req, device_id=device_id)
 
     async def list_handovers(
         self,
