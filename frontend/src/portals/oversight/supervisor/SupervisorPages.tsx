@@ -106,7 +106,7 @@ export function SupervisorHome() {
       />
       <Main>
         <LoadView result={result} reload={reload}>
-          {({ scores, same, cases, scorecards, grievances }) => {
+          {({ scores, same, cases, grievances }) => {
             // Every open express-lane case in the sector.
             const emergency = cases.items.filter((item) => item.is_express_lane && matchesTab(item, "all"));
             const openGrievances = grievances.filter((g) => g.status !== "RESOLVED");
