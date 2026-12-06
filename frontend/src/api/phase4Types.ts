@@ -304,3 +304,40 @@ export interface MaternalExitResponse {
   beneficiary_status: string;
   cancelled_followups: number;
 }
+
+export interface AccountabilityKpisResponse {
+  window_days: number;
+  scope_level: string;
+  computed_at: string;
+  total_cases: number;
+  acknowledged_count: number;
+  ack_rate_pct: number;
+  avg_time_to_action_hours: number;
+  median_time_to_action_hours: number;
+  referred_total: number;
+  arrivals_verified: number;
+  referral_arrival_rate_pct: number;
+  overdue_unacted_count: number;
+  sla_escalation_compliance_pct: number;
+}
+
+export interface SystemValidationReportResponse {
+  available: boolean;
+  generated_at?: string;
+  detail?: string;
+  ingestion?: {
+    valid_ingestion_rate_pct: number;
+    malformed_isolation_rate_pct: number;
+  };
+  deduplication?: {
+    duplicate_precision_pct: number;
+    duplicate_recall_pct: number;
+  };
+  clinical_early_warning?: {
+    risk_sensitivity_pct: number;
+    false_positive_rate_pct: number;
+    avg_early_warning_lead_time_days: number;
+    avg_alert_latency_ms: number;
+    p95_alert_latency_ms: number;
+  };
+}

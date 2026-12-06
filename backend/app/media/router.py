@@ -133,6 +133,8 @@ async def upload_media(
         Role.SUPERVISOR,
         Role.PHC_MO,
         Role.CDPO,
+        Role.DPO,
+        Role.BENEFICIARY,
     }:
         raise HTTPException(status_code=403, detail="Role cannot upload media")
 

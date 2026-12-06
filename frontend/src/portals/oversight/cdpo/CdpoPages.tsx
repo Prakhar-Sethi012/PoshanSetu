@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiClient } from "../../../api/client";
-import { getCdpoBlockSummary } from "../../../api/phase4Client";
+import { getAccountabilityKpis, getCdpoBlockSummary } from "../../../api/phase4Client";
 import { phase3Client } from "../../../api/phase3Client";
 import type { StockItemType, StockSummaryResponse } from "../../../api/phase3Types";
 import type {
@@ -26,18 +26,52 @@ export function CdpoHome() {
   const { user_id } = usePrincipal();
   const [result, reload] = useLoad(user_id, async () => {
     const month = new Date().toISOString().slice(0, 7);
-    const [inbox, kpi, summary] = await Promise.all([
+    const [inbox, kpi, summary, accountability] = await Promise.all([
       apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
       apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
       getCdpoBlockSummary(month),
+      getAccountabilityKpis(30),
     ]);
-    return { inbox, kpi, summary };
+    return { inbox, kpi, summary, accountability };
   });
   return (
     <OfficerScreen title={t("app_name")}>
       <LoadView result={result} reload={reload}>
-        {({ inbox, kpi, summary }) => (
+        {({ inbox, kpi, summary, accountability }) => (
           <>
+            <section className="card flex flex-col gap-3 p-4">
+              <h2 className="font-bold">Accountability KPIs · {accountability.window_days}d</h2>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-xl border border-line bg-surface p-3">
+                  <p className="text-xs font-semibold text-muted">Alert Ack Rate</p>
+                  <p className="text-xl font-bold">{accountability.ack_rate_pct}%</p>
+                  <p className="text-xs text-muted">
+                    {accountability.acknowledged_count} / {accountability.total_cases}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-line bg-surface p-3">
+                  <p className="text-xs font-semibold text-muted">Time to Action</p>
+                  <p className="text-xl font-bold">{accountability.median_time_to_action_hours}h</p>
+                  <p className="text-xs text-muted">
+                    avg {accountability.avg_time_to_action_hours}h
+                  </p>
+                </div>
+                <div className="rounded-xl border border-line bg-surface p-3">
+                  <p className="text-xs font-semibold text-muted">Referral Arrival</p>
+                  <p className="text-xl font-bold">{accountability.referral_arrival_rate_pct}%</p>
+                  <p className="text-xs text-muted">
+                    {accountability.arrivals_verified} / {accountability.referred_total}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-line bg-surface p-3">
+                  <p className="text-xs font-semibold text-muted">SLA Compliance</p>
+                  <p className="text-xl font-bold">{accountability.sla_escalation_compliance_pct}%</p>
+                  <p className="text-xs text-muted">
+                    {accountability.overdue_unacted_count} overdue
+                  </p>
+                </div>
+              </div>
+            </section>
             <section className="card flex flex-col gap-3 p-4">
               <h2 className="font-bold">Block governance · {new Date().toISOString().slice(0, 7)}</h2>
               <div className="grid grid-cols-2 gap-2">

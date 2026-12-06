@@ -1,0 +1,37 @@
+{
+  "available": true,
+  "generated_at": "2026-12-06T11:36:14.904427+00:00",
+  "seed": 20261206,
+  "ingestion": {
+    "total_rows": 200,
+    "valid_input_rows": 192,
+    "malformed_input_rows": 8,
+    "accepted_rows": 192,
+    "rejected_rows": 8,
+    "valid_ingestion_rate_pct": 100.0,
+    "malformed_isolation_rate_pct": 100.0
+  },
+  "deduplication": {
+    "distinct_records": 150,
+    "injected_duplicates": 30,
+    "true_positives": 30,
+    "false_positives": 0,
+    "false_negatives": 0,
+    "duplicate_precision_pct": 100.0,
+    "duplicate_recall_pct": 100.0
+  },
+  "clinical_early_warning": {
+    "positive_cohorts": 58,
+    "negative_cohorts": 150,
+    "true_positives": 58,
+    "false_negatives": 0,
+    "false_positives": 0,
+    "true_negatives": 150,
+    "risk_sensitivity_pct": 100.0,
+    "false_positive_rate_pct": 0.0,
+    "avg_early_warning_lead_time_days": 61.2,
+    "latency_samples": 100,
+    "avg_alert_latency_ms": 1.487,
+    "p95_alert_latency_ms": 0.084
+  }
+}

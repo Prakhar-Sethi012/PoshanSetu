@@ -13,6 +13,7 @@ import { Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 interface RoleCard {
   to: string;
   key: string;
+  label?: string;
   art?: string;
   icon?: IconName;
   demoId?: string;
@@ -23,7 +24,9 @@ const CARDS: RoleCard[] = [
   { to: "/login/worker", art: workerArt, key: "roles.worker", tint: "role-teal" },
   { to: "/login/asha", art: ashaArt, key: "roles.ASHA", demoId: "demo-asha-01", tint: "role-rose" },
   { to: "/login/doctor", art: doctorArt, key: "roles.doctor", demoId: "demo-mo-01", tint: "role-blue" },
-  { to: "/login/supervisor", art: supervisorArt, key: "roles.supervisor", tint: "role-peach" },
+  { to: "/login/supervisor", art: supervisorArt, key: "roles.SUPERVISOR", label: "Sector Supervisor", tint: "role-peach" },
+  { to: "/login/cdpo", art: supervisorArt, key: "roles.CDPO", label: "Block Officer (CDPO)", tint: "role-peach" },
+  { to: "/login/dpo", art: supervisorArt, key: "roles.DPO", label: "District Officer (DPO)", tint: "role-peach" },
   { to: "/family/login", art: beneficiaryArt, key: "roles.beneficiary", tint: "role-lavender" },
 ];
 
@@ -48,7 +51,7 @@ export default function LandingPage() {
               </span>
             )}
             <span className="min-w-0 flex-1">
-              <span className="block text-xl font-bold leading-tight">{t(card.key)}</span>
+              <span className="block text-xl font-bold leading-tight">{card.label ?? t(card.key)}</span>
             </span>
             <Icon name="right" size={28} />
           </Link>
