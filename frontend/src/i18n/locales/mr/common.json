@@ -31,7 +31,6 @@
     "yes": "हो",
     "no": "नाही",
     "check": "तपासा",
-    "save": "जतन करा",
     "save": "जतन करा"
   },
   "nav": {
@@ -48,7 +47,8 @@
     "ration_cosign": "रेशन साक्ष",
     "express_inbox": "तातडीचा इनबॉक्स",
     "scan_slip": "चिठ्ठी स्कॅन",
-    "nrc_care": "NRC काळजी"
+    "nrc_care": "NRC काळजी",
+    "logout": "लॉग आउट"
   },
   "roles": {
     "worker": "अंगणवाडी सेविका",
@@ -354,7 +354,6 @@
     "weight": "वजन (किलो)",
     "height": "उंची (सेमी)",
     "arm": "दंडाचा घेर (सेमी)",
-    "muac": "MUAC (सेमी)",
     "muac": "MUAC (सेमी)",
     "weight_short": "किलो",
     "height_short": "उंची",
@@ -876,7 +875,12 @@
     "confirm_received": "मिळाल्याची खात्री करा",
     "received_saved": "पुरवठा जतन झाला.",
     "received_on": "{{date}} रोजी {{count}} मिळाले.",
-    "short_delivery": "{{count}} कमी आले. तालुका कार्यालयाशी संपर्क करा."
+    "short_delivery": "{{count}} कमी आले. तालुका कार्यालयाशी संपर्क करा.",
+    "ordered": "{{count}} युनिट्स ऑर्डर केले",
+    "received": "{{count}} युनिट्स प्राप्त झाले",
+    "count_btn": "मोजणी जतन करा",
+    "order_btn": "{{count}} युनिट्स ऑर्डर करा",
+    "receive_btn": "प्राप्त करा"
   },
   "district": {
     "children": "मुले",
@@ -1411,7 +1415,6 @@
     "tab_cmam": "CMAM",
     "tab_watch": "60-दिवस देखरेख",
     "escalate_to_nrc": "NRC भरतीसाठी पाठवा",
-    "mark_cured_cmam": "बरे झाल्याची नोंद / CMAM बंद करा",
     "mark_cured_cmam": "बरे झाले / CMAM बंद करा",
     "discharge_from_nrc": "NRC मधून सुट्टी द्या",
     "feeding_instructions": "घरी आहार सूचना",
@@ -1420,14 +1423,12 @@
     "anc_IV_IRON_SUCROSE": "IV आयर्न सुक्रोज",
     "anc_BLOOD_TRANSFUSION": "रक्त संक्रमण",
     "anc_FRU_REFERRAL": "FRU संदर्भ",
-    "anc_CLINICAL_CLEARANCE": "क्लिनीकल क्लिअरन्स द्या",
     "anc_CLINICAL_CLEARANCE": "वैद्यकीय मंजुरी",
     "anc_clearance": "क्लिनिकल क्लिअरन्स स्थिती",
     "anc_status_REFERRED": "संदर्भित",
     "anc_status_UNDER_STABILIZATION": "स्थिरीकरण सुरू",
     "anc_status_STABILIZED": "स्थिर",
     "anc_status_FRU_REFERRED": "FRU पाठवले",
-    "anc_status_CLEARED": "क्लिअर",
     "anc_status_CLEARED": "मंजूर",
     "anc_updated": "मातृ ANC व्यवस्थापन अद्यतनित झाले.",
     "admission_locked": "दाखल करताना नोंदवले; बदलता येत नाही.",
@@ -1467,7 +1468,8 @@
     "check_needed": "तपासणी आवश्यक",
     "fine": "ठीक",
     "no_quality": "या केंद्राचे अजून गुणवत्ता गुण नाहीत.",
-    "print": "प्रिंट / PDF जतन करा"
+    "print": "प्रिंट / PDF जतन करा",
+    "none": "या महिन्यासाठी कोणतेही केंद्र सापडले नाही."
   },
   "visit2": {
     "title": "केंद्र भेट",
@@ -1682,5 +1684,6 @@
     "assigned_tag": "सेविकेकडे सोपवले",
     "solved_on": "{{date}} रोजी तपासून सोडवले.",
     "assigned_on": "{{date}} रोजी {{name}} यांच्याकडे सोपवले."
-  }
+  },
+  "unknown": "काहीतरी चूक झाली. कृपया पुन्हा प्रयत्न करा."
 }

@@ -1,3 +1,4 @@
+import { handlePhase3Mock } from "./phase3Mocks";
 import {
   addAwwNewCaseFlag,
   addCommunityMuac,
@@ -2395,6 +2396,8 @@ export function getMockFixture<T>(
   const [rawPath, queryString = ""] = path.split("?");
   const normalized = rawPath.replace(/\/+$/, "") || "/";
   const m = method.toUpperCase();
+  const phase3Hit = handlePhase3Mock(m, normalized, body, queryString);
+  if (phase3Hit !== undefined) return phase3Hit as T;
   const effectiveRole: Role = role ?? MOCK_PRINCIPAL.role;
   const effectiveLocale: LocaleCode = locale ?? "mr";
 

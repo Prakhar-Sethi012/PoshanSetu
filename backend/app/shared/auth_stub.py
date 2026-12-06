@@ -28,6 +28,7 @@ def get_scope_id(principal: Principal) -> str:
         Role.CDPO: principal.block_id,
         Role.PHC_MO: principal.phc_id,
         Role.DPO: principal.district_id,
+        Role.BENEFICIARY: principal.user_id,
     }
     return mapping.get(principal.role) or ""
 
@@ -66,6 +67,7 @@ _DEFAULT_STUB_SCOPES: dict[Role, str] = {
     Role.CDPO: "GDC-BLK-01",
     Role.PHC_MO: "PHC-GDC-01",
     Role.DPO: "GDC",
+    Role.BENEFICIARY: "ACC-STUB-01",
 }
 
 
@@ -106,7 +108,7 @@ def resolve_principal_from_headers(
             raise HTTPException(status_code=401, detail="Invalid X-Dev-Role header") from exc
         effective_scope = x_dev_scope_id or _DEFAULT_STUB_SCOPES[role]
         return Principal(
-            user_id=f"stub-{role.lower()}-01",
+            user_id=effective_scope if role == Role.BENEFICIARY else f"stub-{role.lower()}-01",
             role=role,
             awc_id=effective_scope if role == Role.AWW else None,
             village_lgd_code=effective_scope if role == Role.ASHA else None,
@@ -157,12 +159,23 @@ ROUTE_ROLE_POLICY: dict[str, tuple[Role, ...]] = {
     "phc_verification": (Role.PHC_MO, Role.SUPERVISOR),
     "asha_only": (Role.ASHA,),
     "asha_oversight": (Role.ASHA, Role.SUPERVISOR),
+    "aww_only": (Role.AWW,),
     "aww_oversight": (Role.AWW, Role.SUPERVISOR),
+    "stock_ops": (Role.AWW, Role.SUPERVISOR, Role.CDPO),
     "linkage_oversight": (Role.SUPERVISOR, Role.CDPO),
     "district_quality_alerts": (Role.SUPERVISOR, Role.CDPO, Role.DPO),
     "quality_dashboard": (Role.AWW, Role.SUPERVISOR, Role.CDPO, Role.DPO),
     "cdpo_only": (Role.CDPO,),
     "district_executive": (Role.CDPO, Role.DPO),
+    "beneficiary_only": (Role.BENEFICIARY,),
+    "consent_access": (
+        Role.AWW,
+        Role.ASHA,
+        Role.SUPERVISOR,
+        Role.CDPO,
+        Role.PHC_MO,
+        Role.BENEFICIARY,
+    ),
 }
 
 AnyAuthenticatedPrincipal = Annotated[
@@ -201,8 +214,14 @@ AshaPrincipal = Annotated[
 AshaOversightPrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["asha_oversight"]))
 ]
+AwwPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["aww_only"]))
+]
 AwwOversightPrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["aww_oversight"]))
+]
+StockOpsPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["stock_ops"]))
 ]
 LinkageOversightPrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["linkage_oversight"]))
@@ -218,6 +237,12 @@ CdpoPrincipal = Annotated[
 ]
 DistrictExecutivePrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["district_executive"]))
+]
+BeneficiaryPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["beneficiary_only"]))
+]
+ConsentAccessPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["consent_access"]))
 ]
 
 RequireAnyAuthenticated = Depends(require_role(*ROUTE_ROLE_POLICY["any_authenticated"]))

@@ -1,6 +1,18 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.identity.lifecycle import (
+    CategoryChangeItem,
+    MigrateBeneficiaryRequest,
+    MigrateBeneficiaryResponse,
+    MoveToLactatingRequest,
+    MoveToLactatingResponse,
+    TenureRecordItem,
+    list_category_changes,
+    list_tenure_records,
+    migrate_beneficiary,
+    move_to_lactating,
+)
 from app.identity.schemas import (
     BeneficiaryDetailProjection,
     BeneficiaryIdsBindRequest,
@@ -14,6 +26,7 @@ from app.identity.schemas import (
 from app.identity.service import IdentityService
 from app.identity.splink_router import splink_router
 from app.shared.auth_stub import (
+    AwwOversightPrincipal,
     ClinicalCarePrincipal,
     FieldAndCdpoPrincipal,
     RequireAnyAuthenticated,
@@ -68,6 +81,28 @@ async def list_beneficiaries(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get(
+    "/beneficiaries/category-changes",
+    response_model=list[CategoryChangeItem],
+)
+async def get_beneficiary_category_changes(
+    principal: AwwOversightPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> list[CategoryChangeItem]:
+    return await list_category_changes(db, principal)
+
+
+@router.get(
+    "/beneficiaries/tenure",
+    response_model=list[TenureRecordItem],
+)
+async def get_beneficiary_tenure(
+    principal: AwwOversightPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> list[TenureRecordItem]:
+    return await list_tenure_records(db, principal)
 
 
 @router.get(
@@ -136,3 +171,29 @@ async def erase_beneficiary_dpdp(
     return await _identity_service.erase_beneficiary_dpdp(
         db, principal, pseudonym_id, payload
     )
+
+
+@router.post(
+    "/beneficiaries/{pseudonym_id}/move-to-lactating",
+    response_model=MoveToLactatingResponse,
+)
+async def move_beneficiary_to_lactating(
+    pseudonym_id: str,
+    payload: MoveToLactatingRequest,
+    principal: AwwOversightPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> MoveToLactatingResponse:
+    return await move_to_lactating(db, principal, pseudonym_id, payload)
+
+
+@router.post(
+    "/beneficiaries/{pseudonym_id}/migrate",
+    response_model=MigrateBeneficiaryResponse,
+)
+async def migrate_beneficiary_endpoint(
+    pseudonym_id: str,
+    payload: MigrateBeneficiaryRequest,
+    principal: AwwOversightPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> MigrateBeneficiaryResponse:
+    return await migrate_beneficiary(db, principal, pseudonym_id, payload)

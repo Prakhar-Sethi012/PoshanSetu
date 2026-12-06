@@ -8,6 +8,7 @@ class Role(StrEnum):
     CDPO = "CDPO"
     PHC_MO = "PHC_MO"
     DPO = "DPO"
+    BENEFICIARY = "BENEFICIARY"
 
 
 class QualityStatus(StrEnum):
@@ -128,6 +129,26 @@ class CareLevel(StrEnum):
     SNCU_FACILITY_REFERRAL = "SNCU_FACILITY_REFERRAL"
     PW_ROUTINE_JOINT = "PW_ROUTINE_JOINT"
     PW_EXPRESS_PHC = "PW_EXPRESS_PHC"
+
+
+class StockItemType(StrEnum):
+    RUTF = "RUTF"
+    IFA = "IFA"
+    THR = "THR"
+    F75_F100 = "F75_F100"
+    ORS_ZINC = "ORS_ZINC"
+
+
+class GrievanceStatus(StrEnum):
+    OPEN = "OPEN"
+    IN_PROGRESS = "IN_PROGRESS"
+    RESOLVED = "RESOLVED"
+
+
+class RegistrationRequestStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
 
 
 # Locked Clinical & Gadchiroli Calibration Constants

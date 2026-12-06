@@ -11,7 +11,7 @@ from app.consent.schemas import (
 )
 from app.consent.service import ConsentService
 from app.shared.auth_stub import (
-    ClinicalCarePrincipal,
+    ConsentAccessPrincipal,
     FieldAndCdpoPrincipal,
     RequireAnyAuthenticated,
 )
@@ -29,7 +29,7 @@ async def consent_status() -> dict[str, str]:
 @router.post("/initiate-otp", response_model=InitiateOtpResponse)
 async def initiate_otp(
     payload: InitiateOtpRequest,
-    principal: ClinicalCarePrincipal,
+    principal: ConsentAccessPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> InitiateOtpResponse:
     return await _consent_service.initiate_otp(db, principal, payload)
@@ -38,7 +38,7 @@ async def initiate_otp(
 @router.post("/verify", response_model=ConsentGrantResponse)
 async def verify_otp(
     payload: VerifyOtpRequest,
-    principal: ClinicalCarePrincipal,
+    principal: ConsentAccessPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> ConsentGrantResponse:
     return await _consent_service.verify_otp(db, principal, payload)
@@ -56,7 +56,7 @@ async def offline_witness(
 @router.post("/{consent_id}/revoke", response_model=ConsentGrantResponse)
 async def revoke_consent(
     consent_id: str,
-    principal: ClinicalCarePrincipal,
+    principal: ConsentAccessPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> ConsentGrantResponse:
     return await _consent_service.revoke_consent(db, principal, consent_id)
@@ -65,7 +65,7 @@ async def revoke_consent(
 @router.post("/{consent_id}/renew", response_model=ConsentGrantResponse)
 async def renew_consent(
     consent_id: str,
-    principal: ClinicalCarePrincipal,
+    principal: ConsentAccessPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> ConsentGrantResponse:
     return await _consent_service.renew_consent(db, principal, consent_id)
@@ -74,7 +74,7 @@ async def renew_consent(
 @router.get("/{pseudonym_id}", response_model=ConsentHistoryResponse)
 async def get_consent_history(
     pseudonym_id: str,
-    principal: ClinicalCarePrincipal,
+    principal: ConsentAccessPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> ConsentHistoryResponse:
     return await _consent_service.get_consent_history(db, principal, pseudonym_id)

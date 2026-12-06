@@ -1,7 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiClient } from "../../../api/client";
+import { phase3Client } from "../../../api/phase3Client";
+import type {
+  CentreScorecardItem,
+  CentreWorkerItem,
+  WorkerTaskResponse,
+} from "../../../api/phase3Types";
 import type {
   RandomAuditSampleResponse,
   CaseListResponse,
@@ -23,10 +29,7 @@ import { useDateText } from "../../frontline/ChildPages";
 import { growthStatus } from "../../frontline/GrowthPages";
 import {
   addVisit,
-  centreWorkers,
   newId,
-  readNotes,
-  saveNotes,
   VISIT_ITEMS,
   visitIn,
   type CentreVisit,
@@ -468,36 +471,39 @@ function Trends({ awc, cases, measured, handovers, scores }: Records & { awc: st
 /** A short note or task for the centre's worker; she sees it on her home page. */
 function SendNote({ awc }: { awc: string }) {
   const { t } = useTranslation("common");
-  const principal = usePrincipal();
   const toast = useToast();
   const [text, setText] = useState("");
   const [due, setDue] = useState("");
   const [bad, setBad] = useState<"worker" | "text" | null>(null);
-  const workers = centreWorkers(awc);
+  const [workers, setWorkers] = useState<CentreWorkerItem[]>([]);
   const [to, setTo] = useState("");
-  const [notes, setNotes] = useState(() => readNotes().filter((item) => item.awc === awc));
+  const [notes, setNotes] = useState<WorkerTaskResponse[]>([]);
 
-  const send = () => {
-    const worker = workers.find((item) => item.id === to);
+  useEffect(() => {
+    void phase3Client.listCentreWorkers(awc).then(setWorkers).catch(() => setWorkers([]));
+    void phase3Client.listWorkerTasks(awc).then(setNotes).catch(() => setNotes([]));
+  }, [awc]);
+
+  const send = async () => {
+    const worker = workers.find((item) => item.user_id === to);
     if (!worker) return setBad("worker");
-    if (text.trim().length < 3) return setBad("text");
-    const note = {
-      id: newId("NOTE"),
-      awc,
-      text: text.trim(),
-      due: due || null,
-      at: new Date().toISOString(),
-      from: principal.user_id,
-      done: false,
-      to: worker.id,
-      toName: worker.name,
-    };
-    if (!saveNotes([note, ...readNotes()])) return;
-    setNotes([note, ...notes]);
-    setText("");
-    setDue("");
-    setBad(null);
-    toast(t("note.sent_to", { name: worker.name }));
+    if (text.trim().length < 5) return setBad("text");
+    try {
+      const created = await phase3Client.createWorkerTask({
+        awc_id: awc,
+        to_user_id: worker.user_id,
+        to_role: worker.role === "ASHA" ? "ASHA" : "AWW",
+        note_text: text.trim(),
+        due_date: due || undefined,
+      });
+      setNotes((prev) => [created, ...prev]);
+      setText("");
+      setDue("");
+      setBad(null);
+      toast(t("note.sent_to", { name: worker.full_name ?? worker.user_id }));
+    } catch {
+      toast("Could not send task");
+    }
   };
 
   return (
@@ -507,19 +513,19 @@ function SendNote({ awc }: { awc: string }) {
         <div className="grid grid-cols-2 gap-2">
           {workers.map((worker) => (
             <button
-              key={worker.id}
+              key={worker.user_id}
               type="button"
               role="radio"
-              aria-checked={to === worker.id}
+              aria-checked={to === worker.user_id}
               className={`flex min-h-[60px] flex-col items-start justify-center rounded-xl border-2 px-3 text-left ${
-                to === worker.id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+                to === worker.user_id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
               }`}
               onClick={() => {
-                setTo(worker.id);
+                setTo(worker.user_id);
                 if (bad === "worker") setBad(null);
               }}
             >
-              <span className="font-bold leading-tight">{worker.name}</span>
+              <span className="font-bold leading-tight">{worker.full_name || worker.user_id}</span>
               <span className="text-sm text-muted">{t(`roles.${worker.role}`)}</span>
             </button>
           ))}
@@ -547,10 +553,12 @@ function SendNote({ awc }: { awc: string }) {
       {notes.length > 0 && (
         <ul className="flex flex-col divide-y divide-line">
           {notes.slice(0, 5).map((item) => (
-            <li key={item.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+            <li key={item.task_id} className="flex items-center justify-between gap-2 py-2 text-sm">
               <span className="min-w-0 break-words">
-                {item.toName && <span className="block font-semibold">{item.toName}</span>}
-                {item.text}
+                {(item.to_user_id || item.to_role) && (
+                  <span className="block font-semibold">{item.to_user_id ?? item.to_role}</span>
+                )}
+                {item.note_text}
               </span>
               <Tag tone={item.done ? "ok" : "warn"}>{t(item.done ? "note.done" : "note.open")}</Tag>
             </li>
@@ -684,52 +692,46 @@ function Remeasure({ awc }: { awc: string }) {
 /** All centres side by side for one month, weakest first, so the supervisor knows where to go. */
 export function CompareCentresPage() {
   const { t } = useTranslation("common");
+  const { user_id } = usePrincipal();
   const [params, setParams] = useSearchParams();
   const month = params.get("month") ?? recentMonths()[0];
-  const [result, reload] = useSectorRecords();
+  const [result, reload] = useLoad(`${user_id}:compare:${month}`, () =>
+    phase3Client.getCentreScorecards(month),
+  );
 
   return (
     <OfficerScreen title={t("compare.title")} backTo="/centre-report">
       <MonthPicker value={month} onChange={(next) => setParams({ month: next }, { replace: true })} />
       <LoadView result={result} reload={reload}>
-        {({ cases, measured, handovers, scores, centres }) => {
-          const rows = centres
-            .map((awc) => {
-              const row = summarise(awc, month, cases, measured, handovers, scores);
-              const parts = [
-                row.children ? (row.measured / row.children) * 100 : 0,
-                row.given ? (row.confirmed / row.given) * 100 : 100,
-                row.quality?.quality_score ?? 50,
-                row.visit?.score ?? 50,
-              ];
-              // Each SAM child takes 5 points off, so centres with very ill children rise to the top.
-              const total = Math.max(0, Math.round(parts.reduce((sum, value) => sum + value, 0) / parts.length - row.sam * 5));
-              return { row, total, measuredPct: Math.round(parts[0]), rationPct: Math.round(parts[1]) };
-            })
-            .sort((a, b) => a.total - b.total);
-          return rows.map(({ row, total, measuredPct, rationPct }, index) => (
-            <Link
-              key={row.awc}
-              to={`/centre-report/${encodeURIComponent(row.awc)}?month=${month}`}
-              className={`card flex flex-col gap-2 border-l-4 p-4 ${total < 60 ? "border-l-red-700" : total < 75 ? "border-l-amber-500" : "border-l-green-700"}`}
-            >
-              <span className="flex items-center justify-between gap-2">
-                <span className="font-bold">
-                  {index + 1}. {row.awc}
+        {(scorecards: CentreScorecardItem[]) => {
+          if (scorecards.length === 0) return <Empty>{t("creport.none")}</Empty>;
+          return scorecards.map((sc, index) => {
+            const total = Math.round(sc.quality_score);
+            const rationPct = sc.total_handovers > 0 ? Math.round((sc.confirmed_count / sc.total_handovers) * 100) : 100;
+            return (
+              <Link
+                key={sc.awc_id}
+                to={`/centre-report/${encodeURIComponent(sc.awc_id)}?month=${month}`}
+                className={`card flex flex-col gap-2 border-l-4 p-4 ${total < 60 ? "border-l-red-700" : total < 75 ? "border-l-amber-500" : "border-l-green-700"}`}
+              >
+                <span className="flex items-center justify-between gap-2">
+                  <span className="font-bold">
+                    {index + 1}. {sc.awc_id}
+                  </span>
+                  <span className="flex items-center gap-2">
+                    {index === 0 && scorecards.length > 1 && <Tag tone="danger">{t("compare.weakest")}</Tag>}
+                    <span className={`text-xl font-bold ${total < 60 ? "text-danger" : total < 75 ? "text-warn" : "text-ok"}`}>{total}</span>
+                  </span>
                 </span>
-                <span className="flex items-center gap-2">
-                  {index === 0 && rows.length > 1 && <Tag tone="danger">{t("compare.weakest")}</Tag>}
-                  <span className={`text-xl font-bold ${total < 60 ? "text-danger" : total < 75 ? "text-warn" : "text-ok"}`}>{total}</span>
+                <span className="grid grid-cols-4 gap-1 text-center text-[13px]">
+                  <Mini value={sc.measured_count} label={t("creport.measured")} />
+                  <Mini value={sc.sam_count} label="SAM" tone={sc.sam_count ? "text-danger" : ""} />
+                  <Mini value={`${rationPct}%`} label={t("compare.ration")} />
+                  <Mini value={Math.round(sc.quality_score)} label={t("compare.quality")} />
                 </span>
-              </span>
-              <span className="grid grid-cols-4 gap-1 text-center text-[13px]">
-                <Mini value={`${measuredPct}%`} label={t("creport.measured")} />
-                <Mini value={row.sam} label="SAM" tone={row.sam ? "text-danger" : ""} />
-                <Mini value={`${rationPct}%`} label={t("compare.ration")} />
-                <Mini value={row.quality ? Math.round(row.quality.quality_score) : "—"} label={t("compare.quality")} />
-              </span>
-            </Link>
-          ));
+              </Link>
+            );
+          });
         }}
       </LoadView>
     </OfficerScreen>

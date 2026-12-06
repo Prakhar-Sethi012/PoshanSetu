@@ -27,7 +27,9 @@ from app.identity.crypto import decrypt_pii
 from app.identity.models import Beneficiary, ConsentGrant, GuardianContact
 from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared.audit_stub import log_audit_event
-from app.shared.auth_stub import Principal, apply_rls_context
+from app.beneficiary.models import HouseholdMember
+from app.shared.auth_stub import Principal, apply_rls_context, set_system_rls_context
+from app.shared.enums import Role
 from app.shared.clock import get_now
 from app.shared.enums import UrgencyTier
 from app.shared.notification_dto import NotificationRequestDTO, SafeTemplateVars
@@ -75,6 +77,31 @@ def _to_grant_response(grant: ConsentGrant, *, now: datetime | None = None) -> C
     )
 
 
+async def _assert_beneficiary_household_access(
+    db: AsyncSession,
+    principal: Principal,
+    pseudonym_id: str,
+) -> None:
+    """For BENEFICIARY callers, verify household linkage and elevate RLS for verified member."""
+    if principal.role != Role.BENEFICIARY:
+        await apply_rls_context(db, principal)
+        return
+    await apply_rls_context(db, principal)
+    link = await db.scalar(
+        select(HouseholdMember).where(
+            HouseholdMember.account_id == principal.user_id,
+            HouseholdMember.pseudonym_id == pseudonym_id,
+        )
+    )
+    if link is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Beneficiary is not linked to your household",
+            headers={"X-Error-Code": "FORBIDDEN_HOUSEHOLD_MEMBER"},
+        )
+    await set_system_rls_context(db)
+
+
 class ConsentService:
     def __init__(self, notifier: NotificationDispatcherProtocol | None = None) -> None:
         self._otp_store = OtpStore()
@@ -86,7 +113,7 @@ class ConsentService:
         principal: Principal,
         req: InitiateOtpRequest,
     ) -> InitiateOtpResponse:
-        await apply_rls_context(db, principal)
+        await _assert_beneficiary_household_access(db, principal, req.pseudonym_id)
         beneficiary = await db.scalar(
             select(Beneficiary).where(Beneficiary.pseudonym_id == req.pseudonym_id)
         )
@@ -161,7 +188,7 @@ class ConsentService:
         principal: Principal,
         req: VerifyOtpRequest,
     ) -> ConsentGrantResponse:
-        await apply_rls_context(db, principal)
+        await _assert_beneficiary_household_access(db, principal, req.pseudonym_id)
         beneficiary = await db.scalar(
             select(Beneficiary).where(Beneficiary.pseudonym_id == req.pseudonym_id)
         )
@@ -307,12 +334,17 @@ class ConsentService:
         principal: Principal,
         consent_id: str,
     ) -> ConsentGrantResponse:
-        await apply_rls_context(db, principal)
+        if principal.role == Role.BENEFICIARY:
+            await set_system_rls_context(db)
+        else:
+            await apply_rls_context(db, principal)
         grant = await db.scalar(
             select(ConsentGrant).where(ConsentGrant.consent_id == consent_id)
         )
         if grant is None:
             raise HTTPException(status_code=404, detail="Consent grant not found")
+        if principal.role == Role.BENEFICIARY:
+            await _assert_beneficiary_household_access(db, principal, grant.pseudonym_id)
 
         now = get_now()
         grant.status = "REVOKED"
@@ -333,12 +365,17 @@ class ConsentService:
         principal: Principal,
         consent_id: str,
     ) -> ConsentGrantResponse:
-        await apply_rls_context(db, principal)
+        if principal.role == Role.BENEFICIARY:
+            await set_system_rls_context(db)
+        else:
+            await apply_rls_context(db, principal)
         grant = await db.scalar(
             select(ConsentGrant).where(ConsentGrant.consent_id == consent_id)
         )
         if grant is None:
             raise HTTPException(status_code=404, detail="Consent grant not found")
+        if principal.role == Role.BENEFICIARY:
+            await _assert_beneficiary_household_access(db, principal, grant.pseudonym_id)
         if grant.dpdp_erased_at is not None or grant.status == "REVOKED" or grant.revoked_at is not None:
             raise HTTPException(
                 status_code=409,
@@ -367,7 +404,7 @@ class ConsentService:
         principal: Principal,
         pseudonym_id: str,
     ) -> ConsentHistoryResponse:
-        await apply_rls_context(db, principal)
+        await _assert_beneficiary_household_access(db, principal, pseudonym_id)
         beneficiary = await db.scalar(
             select(Beneficiary).where(Beneficiary.pseudonym_id == pseudonym_id)
         )

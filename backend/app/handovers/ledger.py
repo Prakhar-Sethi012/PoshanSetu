@@ -38,6 +38,7 @@ from app.shared.notify_stub import NotificationDispatcherProtocol
 from uuid import uuid4
 
 from app.handovers.otp_store import hash_handover_otp
+from app.stock.models import StockLedgerEntry
 
 TERMINAL_HANDOVER_STATUSES: frozenset[str] = frozenset(
     {
@@ -204,6 +205,53 @@ async def _assert_child_qr_active(
         )
 
 
+async def _maybe_deduct_thr_stock(
+    db: AsyncSession,
+    *,
+    awc_id: str,
+    handover_id: str,
+    actor_id: str,
+    now,
+) -> bool:
+    """Deduct 1 THR unit if AWC has initialized THR stock with positive balance; never blocks handovers."""
+    existing = await db.scalar(
+        select(StockLedgerEntry).where(
+            StockLedgerEntry.ref_handover_id == handover_id,
+            StockLedgerEntry.txn_type == "HANDOVER_DEDUCT",
+        )
+    )
+    if existing is not None:
+        return True
+    latest = await db.scalar(
+        select(StockLedgerEntry)
+        .where(
+            StockLedgerEntry.scope_type == "AWC",
+            StockLedgerEntry.scope_id == awc_id,
+            StockLedgerEntry.item_type == "THR",
+        )
+        .order_by(StockLedgerEntry.recorded_at.desc(), StockLedgerEntry.entry_id.desc())
+        .limit(1)
+    )
+    if latest is None or latest.balance_after <= 0:
+        return False
+    db.add(
+        StockLedgerEntry(
+            entry_id=f"STK-{uuid4().hex[:12].upper()}",
+            scope_type="AWC",
+            scope_id=awc_id,
+            item_type="THR",
+            txn_type="HANDOVER_DEDUCT",
+            delta_units=-1,
+            balance_after=latest.balance_after - 1,
+            ref_handover_id=handover_id,
+            notes=f"Auto-deducted for handover {handover_id}",
+            recorded_by=actor_id,
+            recorded_at=now,
+        )
+    )
+    return True
+
+
 def assert_pending_handover(event: HandoverEvent) -> None:
     if event.status != HandoverStatus.PENDING_BENEFICIARY_ACK.value:
         raise HTTPException(
@@ -320,6 +368,13 @@ class HandoverLedgerService:
         )
         db.add(event)
         await db.flush()
+        await _maybe_deduct_thr_stock(
+            db,
+            awc_id=event.awc_id,
+            handover_id=event.handover_id,
+            actor_id=principal.user_id,
+            now=now,
+        )
 
         await set_system_rls_context(db)
         contact = await db.scalar(
@@ -657,6 +712,13 @@ class HandoverLedgerService:
             event.acknowledgement_method = "OFFLINE_CANVAS_LOW_ASSURANCE"
             event.assurance_level = "LOW_OFFLINE_CANVAS"
             event.dispatched_stock_moved = True
+            await _maybe_deduct_thr_stock(
+                db,
+                awc_id=event.awc_id,
+                handover_id=event.handover_id,
+                actor_id=principal.user_id,
+                now=now,
+            )
             if device_id or req.device_id:
                 event.aww_device_id = (device_id or req.device_id or "").strip() or event.aww_device_id
             await self._otp_store.delete_otp(event.handover_id)
@@ -743,6 +805,13 @@ class HandoverLedgerService:
             )
             db.add(event)
             await db.flush()
+            await _maybe_deduct_thr_stock(
+                db,
+                awc_id=event.awc_id,
+                handover_id=event.handover_id,
+                actor_id=principal.user_id,
+                now=now,
+            )
 
         await log_audit_event(
             db,

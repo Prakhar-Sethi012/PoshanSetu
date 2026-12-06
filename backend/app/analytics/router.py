@@ -14,6 +14,7 @@ from app.analytics.convergence import (
 )
 from app.analytics.district_summary import DistrictSummaryKPI
 from app.analytics.live_queries import (
+    query_centre_scorecards,
     query_live_district_summary,
     query_live_supply_forecast,
     query_nfhs_benchmarks,
@@ -113,4 +114,19 @@ async def reconcile_cross_portal_dropoffs(
         rch_events=payload.rch_events,
         awc_visits=payload.awc_visits,
         reference_date=payload.reference_date,
+    )
+
+
+@router.get("/centre-scorecards")
+async def centre_scorecards(
+    principal: DistrictQualityAlertsPrincipal,
+    month: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    awc_id: str | None = Query(default=None, max_length=64),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict[str, Any]]:
+    return await query_centre_scorecards(
+        db,
+        principal,
+        month=month,
+        awc_id=awc_id,
     )

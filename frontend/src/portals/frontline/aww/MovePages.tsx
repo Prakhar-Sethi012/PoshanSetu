@@ -1,5 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { phase3Client } from "../../../api/phase3Client";
+import type {
+  CategoryChangeItem,
+  TenureRecordItem,
+  WomanAdolescentRecord,
+} from "../../../api/phase3Types";
 import { useStitch, useWords } from "../../../core/ui/stitch";
 
 export function MigrationPage() {
@@ -9,8 +15,26 @@ export function MigrationPage() {
 
 function MigrateIn() {
   const x = useWords();
-  const { soon, navigate, toast } = useStitch();
+  const { navigate, toast } = useStitch();
   const [id, setId] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const handleMigrateIn = async () => {
+    if (!id.trim()) {
+      toast(x("Please enter an Aadhaar, ABHA, or 10-digit mobile number."));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await phase3Client.migrateBeneficiary(id.trim(), { direction: "IN" });
+      toast(`Migrated In: ${res.pseudonym_id} (${res.awc_id})`);
+      setId("");
+    } catch {
+      toast("Could not migrate beneficiary in. Check ID and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="mx-auto w-full max-w-[480px] bg-surface font-outfit text-a-body-md text-ink flex flex-col min-h-screen !bg-[#F7F5F2]">
       <header className="bg-brand sticky top-0 w-full z-50 backdrop-blur-xl pt-safe shadow-[0_1px_8px_rgba(0,0,0,0.04)]">
@@ -46,7 +70,7 @@ function MigrateIn() {
                 </label>
                 <input id="beneficiary-id-input" className="w-full min-h-[48px] rounded-lg bg-surface-container-low px-4 font-outfit text-a-body-md text-ink placeholder:text-outline focus:outline-none focus:bg-surface-container transition-colors" inputMode="numeric" placeholder={x("Enter Aadhaar, ABHA, or 10-digit mobile")} type="text" value={id} onChange={(event) => setId(event.target.value)} />
               </div>
-              <button type="button" className="w-full min-h-[48px] rounded-lg bg-primary text-on-primary font-outfit text-a-label-lg flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition-transform" style={{ backgroundColor: "rgb(11, 127, 138)", color: "rgb(255, 255, 255)" }} onClick={() => (id.trim() ? soon() : toast(x("Please enter an Aadhaar, ABHA, or 10-digit mobile number.")))}>
+              <button type="button" disabled={busy} className="w-full min-h-[48px] rounded-lg bg-primary text-on-primary font-outfit text-a-label-lg flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition-transform disabled:opacity-50" style={{ backgroundColor: "rgb(11, 127, 138)", color: "rgb(255, 255, 255)" }} onClick={() => void handleMigrateIn()}>
                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">verified_user</span>
                 <span>
                   {x("Verify via OTP")}
@@ -160,9 +184,31 @@ function MigrateIn() {
 
 function MigratedOut() {
   const x = useWords();
-  const { soon, notSaved, navigate } = useStitch();
+  const { navigate, toast } = useStitch();
   const [who, setWho] = useState("");
   const [reason, setReason] = useState(0);
+  const [busy, setBusy] = useState(false);
+
+  const handleMigrateOut = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!who.trim()) {
+      toast("Enter beneficiary pseudonym ID");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await phase3Client.migrateBeneficiary(who.trim(), {
+        direction: "OUT",
+        destination_notes: `Reason index ${reason}`,
+      });
+      toast(`Marked Migrated Out: ${res.pseudonym_id}`);
+      setWho("");
+    } catch {
+      toast("Could not mark beneficiary migrated out");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="mx-auto w-full max-w-[480px] bg-surface font-outfit text-a-body-md text-ink flex flex-col min-h-screen !bg-[#F7F5F2]">
       <header className="bg-brand sticky top-0 w-full z-50 backdrop-blur-xl pt-safe shadow-[0_1px_8px_rgba(0,0,0,0.04)]">
@@ -202,7 +248,7 @@ function MigratedOut() {
               {x("Migrated-out beneficiaries are removed from daily THR/HCM targets while preserving historical growth records.")}
             </p>
           </div>
-          <form className="flex flex-col gap-4 p-4 rounded-xl bg-surface-container-lowest text-ink shadow-sm" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }} onSubmit={(event) => { event.preventDefault(); if (who.trim()) notSaved(); }}>
+          <form className="flex flex-col gap-4 p-4 rounded-xl bg-surface-container-lowest text-ink shadow-sm" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }} onSubmit={(e) => void handleMigrateOut(e)}>
             <div className="flex flex-col gap-1">
               <label htmlFor="beneficiary-input" className="font-outfit text-a-label-lg text-ink">
                 {x("Select active beneficiary")}{" "}
@@ -241,7 +287,7 @@ function MigratedOut() {
               </label>
               <input id="destination-input" className="w-full min-h-[48px] px-4 rounded-lg bg-surface-container-low text-ink placeholder:text-muted font-outfit text-a-body-md focus:outline-none focus:bg-surface-container transition-colors" placeholder={x("e.g. AWC-GDC-007 or village name")} type="text" />
             </div>
-            <button type="submit" className="w-full min-h-[52px] mt-1 rounded-lg bg-primary text-on-primary font-outfit text-a-label-lg flex items-center justify-center gap-2 shadow-sm hover:bg-primary-container transition-all active:scale-[0.98]" style={{ backgroundColor: "rgb(11, 127, 138)", color: "rgb(255, 255, 255)", borderRadius: "8px" }} onClick={soon}>
+            <button type="submit" disabled={busy} className="w-full min-h-[52px] mt-1 rounded-lg bg-primary text-on-primary font-outfit text-a-label-lg flex items-center justify-center gap-2 shadow-sm hover:bg-primary-container transition-all active:scale-[0.98]" style={{ backgroundColor: "rgb(11, 127, 138)", color: "rgb(255, 255, 255)", borderRadius: "8px" }}>
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">how_to_reg</span>
               <span>
                 {x("Mark as Migrated Out")}
@@ -328,165 +374,138 @@ function MigratedOut() {
   );
 }
 
+
 export function MoveToLactatingPage() {
   const x = useWords();
-  const { notSaved, navigate } = useStitch();
-  const [outcome, setOutcome] = useState(0);
-  const [gender, setGender] = useState(0);
+  const { navigate, toast } = useStitch();
+  const [women, setWomen] = useState<WomanAdolescentRecord[]>([]);
+  const [selectedPid, setSelectedPid] = useState("");
+  const [deliveryDate, setDeliveryDate] = useState(new Date().toISOString().slice(0, 10));
+  const [babyName, setBabyName] = useState("");
+  const [babySex, setBabySex] = useState<"M" | "F">("F");
+  const [outcomeNotes, setOutcomeNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void phase3Client
+      .listWomen("PREGNANT")
+      .then((list) => {
+        setWomen(list);
+        if (list.length > 0) setSelectedPid(list[0].pseudonym_id);
+      })
+      .catch(() => setWomen([]));
+  }, []);
+
+  const handleSubmit = async () => {
+    if (!selectedPid) {
+      toast("Select a pregnant woman");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await phase3Client.moveToLactating(selectedPid, {
+        delivery_date: deliveryDate,
+        baby_name: babyName.trim() || undefined,
+        baby_sex: babyName.trim() ? babySex : undefined,
+        outcome_notes: outcomeNotes.trim() || undefined,
+      });
+      toast(`Moved to Lactating: ${res.mother_pseudonym_id}`);
+      setWomen((prev) => prev.filter((w) => w.pseudonym_id !== selectedPid));
+      setBabyName("");
+      setOutcomeNotes("");
+    } catch {
+      toast("Could not move to lactating");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <div className="mx-auto w-full max-w-[480px] font-outfit text-a-body-md text-ink flex flex-col bg-[#F7F5F2]  min-h-screen">
+    <div className="mx-auto w-full max-w-[480px] font-outfit text-a-body-md text-ink flex flex-col bg-[#F7F5F2] min-h-screen">
       <header className="bg-brand sticky top-0 w-full z-50 backdrop-blur-xl pt-safe shadow-[0_1px_8px_rgba(0,0,0,0.04)]">
-        <div className="h-16 px-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <button type="button" className="w-12 h-12 flex items-center justify-center rounded-full text-on-primary hover:bg-primary-container/40 transition-colors" aria-label={x("Go back")} onClick={() => navigate("/beneficiaries")}>
-              <span className="material-symbols-outlined" aria-hidden="true">arrow_back</span>
-            </button>
-            <h1 className="truncate text-xl font-bold leading-tight text-white">
-              {x("Beneficiaries")}
-            </h1>
-          </div>
-          <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center">
-            <span className="material-symbols-outlined text-on-primary text-[18px]" aria-hidden="true">person</span>
-          </div>
+        <div className="h-16 px-4 flex items-center gap-2">
+          <button
+            type="button"
+            className="w-12 h-12 flex items-center justify-center rounded-full text-on-primary"
+            aria-label={x("Go back")}
+            onClick={() => navigate("/beneficiaries")}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </button>
+          <h1 className="truncate text-xl font-bold leading-tight text-white">
+            {x("Move to Lactating")}
+          </h1>
         </div>
       </header>
-      <main className="flex flex-col relative w-full flex-1 px-4 pt-0 pb-8 bg-[#F7F5F2]">
-        <div className="flex flex-col w-full gap-4 py-4">
-          <section className="p-4 flex items-start gap-3 bg-[#FFFFFF] border border-[#E5E7EB] rounded-lg">
-            <div className="w-10 h-10 rounded-full bg-tertiary-fixed text-tertiary flex items-center justify-center font-outfit text-a-headline-sm shrink-0">
-              S
-            </div>
-            <div className="flex flex-col min-w-0 flex-1">
-              <h2 className="font-outfit text-a-headline-sm text-ink truncate">
-                {x("Sunita Ramesh Madavi")}
-              </h2>
-              <p className="font-outfit text-a-body-md text-muted mt-0.5">
-                {x("LMP: 14 Mar 2026 • Month 8")}
-              </p>
-              <div className="mt-2">
-                <span className="inline-flex items-center gap-1 bg-secondary-container text-on-secondary-container rounded-full px-3 py-1 font-outfit text-a-label-sm">
-                  <span className="material-symbols-outlined text-[14px]" style={{ fontVariationSettings: "'FILL' 1" }} aria-hidden="true">verified</span>
-                  {" "}{x("Eligible (7m+ Verified)")}
-                </span>
-              </div>
-            </div>
-          </section>
-          <section className="p-4 flex flex-col gap-4 bg-[#FFFFFF] border border-[#E5E7EB] rounded-lg">
-            <div className="flex flex-col gap-2">
-              <label className="font-outfit text-a-label-lg text-ink">
-                {x("Delivery Outcome *")}
-              </label>
-              <div className="grid grid-cols-3 gap-2" aria-label={x("Delivery Outcome")}>
-                <button type="button" className={outcome === 0 ? "min-h-[48px] px-2 py-2 rounded-lg text-on-primary font-outfit text-a-label-md flex items-center justify-center text-center leading-tight transition-colors bg-[#0B7F8A]" : "min-h-[48px] px-2 py-2 rounded-lg bg-surface-container-low text-muted font-outfit text-a-label-md flex items-center justify-center text-center leading-tight transition-colors"} aria-pressed={outcome === 0} onClick={() => setOutcome(0)}>
-                  {x("Live Birth")}
-                </button>
-                <button type="button" className={outcome === 1 ? "min-h-[48px] px-2 py-2 rounded-lg text-on-primary font-outfit text-a-label-md flex items-center justify-center text-center leading-tight transition-colors bg-[#0B7F8A]" : "min-h-[48px] px-2 py-2 rounded-lg bg-surface-container-low text-muted font-outfit text-a-label-md flex items-center justify-center text-center leading-tight transition-colors"} aria-pressed={outcome === 1} onClick={() => setOutcome(1)}>
-                  {x("Miscarriage / Abortion (<20w)")}
-                </button>
-                <button type="button" className={outcome === 2 ? "min-h-[48px] px-2 py-2 rounded-lg text-on-primary font-outfit text-a-label-md flex items-center justify-center text-center leading-tight transition-colors bg-[#0B7F8A]" : "min-h-[48px] px-2 py-2 rounded-lg bg-surface-container-low text-muted font-outfit text-a-label-md flex items-center justify-center text-center leading-tight transition-colors"} aria-pressed={outcome === 2} onClick={() => setOutcome(2)}>
-                  {x("Still Birth (>20w)")}
-                </button>
-              </div>
-            </div>
-            <div className="flex flex-col gap-2">
-              <label htmlFor="delivery-date" className="font-outfit text-a-label-lg text-ink">
-                {x("Delivery Date *")}
-              </label>
-              <div className="min-h-[48px] bg-surface-container-low rounded-lg px-3 flex items-center justify-between gap-2">
-                <input id="delivery-date" className="w-full bg-transparent text-ink placeholder:text-muted font-outfit text-a-body-lg focus:outline-none" inputMode="numeric" placeholder={x("DD/MM/YYYY")} type="text" />
-                <span className="material-symbols-outlined text-muted text-[20px] shrink-0" aria-hidden="true">calendar_today</span>
-              </div>
-            </div>
-          </section>
-          <section className={"overflow-hidden flex flex-col transition-opacity duration-200 bg-[#FFFFFF] border border-[#E5E7EB] rounded-lg " + (outcome === 0 ? "" : "opacity-50 pointer-events-none")}>
-            <div className="bg-secondary-container text-on-secondary-container px-4 py-3 flex items-center gap-2">
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">child_care</span>
-              <span className="font-outfit text-a-label-lg">
-                {x("Mandatory Infant Details")}
-              </span>
-            </div>
-            <div className="p-4 flex flex-col gap-4">
-              <div className="flex flex-col gap-2">
-                <label className="font-outfit text-a-label-lg text-ink">
-                  {x("Infant Gender *")}
-                </label>
-                <div className="grid grid-cols-2 gap-2" aria-label={x("Infant Gender")}>
-                  <button type="button" className={gender === 0 ? "min-h-[48px] rounded-lg text-on-primary font-outfit text-a-label-lg flex items-center justify-center gap-1.5 transition-colors bg-[#0B7F8A]" : "min-h-[48px] rounded-lg bg-surface-container-low text-muted font-outfit text-a-label-lg flex items-center justify-center gap-1.5 transition-colors"} aria-pressed={gender === 0} onClick={() => setGender(0)}>
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">female</span>
-                    {" "}{x("Girl")}
-                  </button>
-                  <button type="button" className={gender === 1 ? "min-h-[48px] rounded-lg text-on-primary font-outfit text-a-label-lg flex items-center justify-center gap-1.5 transition-colors bg-[#0B7F8A]" : "min-h-[48px] rounded-lg bg-surface-container-low text-muted font-outfit text-a-label-lg flex items-center justify-center gap-1.5 transition-colors"} aria-pressed={gender === 1} onClick={() => setGender(1)}>
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">male</span>
-                    {" "}{x("Boy")}
-                  </button>
-                </div>
-              </div>
-              <div className="flex flex-col gap-2">
-                <label htmlFor="birth-weight" className="font-outfit text-a-label-lg text-ink">
-                  {x("Birth Weight (kg) *")}
-                </label>
-                <div className="min-h-[48px] bg-surface-container-low rounded-lg px-3 flex items-center justify-between gap-2">
-                  <input id="birth-weight" className="w-full bg-transparent text-ink placeholder:text-muted font-outfit text-a-body-lg focus:outline-none" min="0" placeholder={x("Enter weight")} step="0.01" type="number" />
-                  <span className="font-outfit text-a-label-md text-muted bg-surface-container px-2 py-1 rounded">
-                    {x("kg")}
-                  </span>
-                </div>
-              </div>
-              <div className="flex flex-col gap-2">
-                <label htmlFor="birth-length" className="font-outfit text-a-label-lg text-ink">
-                  {x("Birth Height / Length (cm) *")}
-                </label>
-                <div className="min-h-[48px] bg-surface-container-low rounded-lg px-3 flex items-center justify-between gap-2">
-                  <input id="birth-length" className="w-full bg-transparent text-ink placeholder:text-muted font-outfit text-a-body-lg focus:outline-none" min="0" placeholder={x("Enter length")} step="0.1" type="number" />
-                  <span className="font-outfit text-a-label-md text-muted bg-surface-container px-2 py-1 rounded">
-                    {x("cm")}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </section>
-          <div className="bg-error-container text-on-error-container rounded-xl p-3.5 flex items-start gap-3">
-            <span className="material-symbols-outlined text-[20px] shrink-0 mt-0.5" style={{ fontVariationSettings: "'FILL' 1" }} aria-hidden="true">error</span>
-            <p className="font-outfit text-a-body-md">
-              {x("If Miscarriage or Still Birth is selected, profile closes pregnancy tracking and moves to Inactive Log.")}
-            </p>
+      <main className="flex flex-col flex-1 px-4 py-4 gap-4">
+        <section className="p-4 flex flex-col gap-3 bg-white border border-[#E5E7EB] rounded-lg">
+          <label className="font-bold text-ink">
+            Select Pregnant Woman
+            <select
+              className="mt-1 w-full min-h-[48px] rounded-lg border border-[#E5E7EB] px-3"
+              value={selectedPid}
+              onChange={(e) => setSelectedPid(e.target.value)}
+            >
+              {women.length === 0 && <option value="">No pregnant women found</option>}
+              {women.map((w) => (
+                <option key={w.pseudonym_id} value={w.pseudonym_id}>
+                  {w.full_name} ({w.pseudonym_id})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="font-bold text-ink">
+            Delivery Date
+            <input
+              type="date"
+              className="mt-1 w-full min-h-[48px] rounded-lg border border-[#E5E7EB] px-3"
+              value={deliveryDate}
+              onChange={(e) => setDeliveryDate(e.target.value)}
+            />
+          </label>
+          <label className="font-bold text-ink">
+            Baby Name (optional)
+            <input
+              type="text"
+              className="mt-1 w-full min-h-[48px] rounded-lg border border-[#E5E7EB] px-3"
+              placeholder="Enter newborn name to auto-mint"
+              value={babyName}
+              onChange={(e) => setBabyName(e.target.value)}
+            />
+          </label>
+          <div className="flex gap-2">
+            {(["F", "M"] as const).map((sx) => (
+              <button
+                key={sx}
+                type="button"
+                className={`min-h-[44px] flex-1 rounded-lg border font-bold ${
+                  babySex === sx ? "bg-[#0B7F8A] text-white border-[#0B7F8A]" : "bg-white text-ink border-[#E5E7EB]"
+                }`}
+                onClick={() => setBabySex(sx)}
+              >
+                {sx === "F" ? "Girl" : "Boy"}
+              </button>
+            ))}
           </div>
-          <button type="button" className="w-full min-h-[52px] text-on-primary font-outfit text-a-label-lg flex items-center justify-center gap-2 active:scale-[0.99] transition-transform bg-[#0B7F8A] rounded-lg" onClick={notSaved}>
-            <span>
-              {x("Confirm & Shift to Lactating Mother")}
-            </span>
-            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_forward</span>
+          <label className="font-bold text-ink">
+            Outcome Notes
+            <input
+              type="text"
+              className="mt-1 w-full min-h-[48px] rounded-lg border border-[#E5E7EB] px-3"
+              value={outcomeNotes}
+              onChange={(e) => setOutcomeNotes(e.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            disabled={busy || !selectedPid}
+            className="w-full min-h-[48px] rounded-lg bg-[#0B7F8A] text-white font-bold disabled:opacity-50"
+            onClick={() => void handleSubmit()}
+          >
+            {busy ? "Saving..." : "Confirm & Shift to Lactating"}
           </button>
-        </div>
+        </section>
       </main>
-      <nav className="sticky bottom-0 w-full z-50 pb-safe bg-surface-container-lowest/90 backdrop-blur-xl shadow-[0_-1px_8px_rgba(0,0,0,0.04)]">
-        <div className="flex justify-around items-center h-16 px-2">
-          <Link to="/home" className="flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] px-2 text-muted hover:text-ink transition-colors">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">home</span>
-            <span className="font-outfit text-a-label-sm">
-              {x("Home")}
-            </span>
-          </Link>
-          <Link to="/beneficiaries" className="flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] px-2 transition-colors font-bold text-[#0B7F8A]">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">group</span>
-            <span className="font-outfit text-a-label-sm">
-              {x("Beneficiaries")}
-            </span>
-          </Link>
-          <Link to="/daily-track" className="flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] px-2 text-muted hover:text-ink transition-colors">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">fact_check</span>
-            <span className="font-outfit text-a-label-sm">
-              {x("Daily Track")}
-            </span>
-          </Link>
-          <Link to="/profile" className="flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] px-2 text-muted hover:text-ink transition-colors">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">person</span>
-            <span className="font-outfit text-a-label-sm">
-              {x("Profile")}
-            </span>
-          </Link>
-        </div>
-      </nav>
     </div>
   );
 }
@@ -494,458 +513,115 @@ export function MoveToLactatingPage() {
 export function CategoryChangesPage() {
   const x = useWords();
   const { navigate } = useStitch();
-  const [tab, setTab] = useState(0);
+  const [items, setItems] = useState<CategoryChangeItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    void phase3Client
+      .getCategoryChanges()
+      .then(setItems)
+      .catch(() => setItems([]))
+      .finally(() => setLoading(false));
+  }, []);
+
   return (
-    <div className="mx-auto w-full max-w-[480px] font-outfit text-a-body-md text-ink flex flex-col bg-[#F7F5F2]  min-h-screen">
+    <div className="mx-auto w-full max-w-[480px] font-outfit text-a-body-md text-ink flex flex-col bg-[#F7F5F2] min-h-screen">
       <header className="bg-brand sticky top-0 w-full z-50 backdrop-blur-xl pt-safe shadow-[0_1px_8px_rgba(0,0,0,0.04)]">
-        <div className="h-16 px-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <button type="button" className="w-12 h-12 flex items-center justify-center rounded-full text-on-primary hover:bg-primary-container/40 transition-colors" aria-label={x("Go back")} onClick={() => navigate("/beneficiaries")}>
-              <span className="material-symbols-outlined" aria-hidden="true">arrow_back</span>
-            </button>
-            <h1 className="truncate text-xl font-bold leading-tight text-white">
-              {x("Beneficiaries")}
-            </h1>
-          </div>
-          <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center">
-            <span className="material-symbols-outlined text-on-primary text-[18px]" aria-hidden="true">person</span>
-          </div>
+        <div className="h-16 px-4 flex items-center gap-2">
+          <button
+            type="button"
+            className="w-12 h-12 flex items-center justify-center rounded-full text-on-primary"
+            aria-label={x("Go back")}
+            onClick={() => navigate("/beneficiaries")}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </button>
+          <h1 className="truncate text-xl font-bold leading-tight text-white">
+            {x("Category Changes")}
+          </h1>
         </div>
       </header>
-      <main className="flex flex-col relative w-full flex-1 px-4 pt-0 pb-8 bg-[#F7F5F2]">
-        <div className="flex flex-col w-full gap-4 pt-2">
-          <div className="grid grid-cols-2 gap-1 p-1 bg-surface-container rounded-xl" aria-label={x("Category change views")}>
-            <button type="button" className={tab === 0 ? "flex-1 min-h-[48px] px-2 rounded-lg bg-[#0B7F8A] text-on-primary font-outfit text-a-label-lg flex items-center justify-center text-center transition-all shadow-sm" : "flex-1 min-h-[48px] px-2 rounded-lg bg-surface-container-lowest text-muted font-outfit text-a-label-lg flex items-center justify-center text-center transition-all"} role="tab" aria-selected={tab === 0} onClick={() => setTab(0)}>
-              {x("Upcoming (Next 30 Days)")}
-            </button>
-            <button type="button" className={tab === 1 ? "flex-1 min-h-[48px] px-2 rounded-lg bg-[#0B7F8A] text-on-primary font-outfit text-a-label-lg flex items-center justify-center text-center transition-all shadow-sm" : "flex-1 min-h-[48px] px-2 rounded-lg bg-surface-container-lowest text-muted font-outfit text-a-label-lg flex items-center justify-center text-center transition-all"} role="tab" aria-selected={tab === 1} onClick={() => setTab(1)}>
-              {x("Auto-Migrated Log")}
-            </button>
+      <main className="flex flex-col flex-1 px-4 py-4 gap-3">
+        {loading ? (
+          <p className="text-muted">Loading...</p>
+        ) : items.length === 0 ? (
+          <div className="p-4 bg-white border border-[#E5E7EB] rounded-lg text-muted">
+            No upcoming age-band transitions within 30 days.
           </div>
-          <div className="flex items-start gap-2 p-4 rounded-xl bg-tertiary-fixed text-on-tertiary-fixed-variant shadow-sm">
-            <span className="material-symbols-outlined text-[20px] shrink-0 mt-0.5" style={{ fontVariationSettings: "'FILL' 1" }} aria-hidden="true">info</span>
-            <p className="font-outfit text-a-body-md">
-              {x("Children automatically shift brackets (0–6M → 6M–3Y → 3–6Y) on their Date of Birth.")}
-            </p>
-          </div>
-          {tab === 0 && (
-          <div className="flex flex-col gap-2">
-            <div className="bg-surface-container-lowest p-4 flex items-center justify-between gap-2 bg-[#FFFFFF] border border-[#E5E7EB] rounded-lg">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center shrink-0 font-outfit text-a-headline-sm">
-                  K
-                </div>
-                <div className="flex flex-col min-w-0 gap-1">
-                  <span className="font-outfit text-a-body-lg-medium text-ink truncate">
-                    {x("Kiran A. Madavi")}
-                  </span>
-                  <span className="font-outfit text-a-label-md text-muted">
-                    {x("DOB: 18 Dec 2023")}
-                  </span>
-                  <div className="flex items-center">
-                    <span className="inline-flex items-center px-2 py-1 rounded-full bg-surface-container text-muted font-outfit text-a-label-sm">
-                      0–6M → 6M–3Y
-                    </span>
-                  </div>
-                </div>
+        ) : (
+          items.map((it) => (
+            <div key={it.pseudonym_id} className="p-4 bg-white border border-[#E5E7EB] rounded-lg flex items-center justify-between gap-2">
+              <div>
+                <p className="font-bold">{it.pseudonym_id}</p>
+                <p className="text-sm text-muted">
+                  {it.current_band} → {it.upcoming_band} ({it.age_months}m)
+                </p>
               </div>
-              <span className="shrink-0 px-2 py-1 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-outfit text-a-label-sm">
-                {x("In 6 days")}
+              <span className="rounded-full bg-[#E6F7F8] text-[#0B7F8A] px-3 py-1 text-sm font-bold">
+                {it.days_to_transition >= 0 ? `In ${it.days_to_transition}d` : `${Math.abs(it.days_to_transition)}d ago`}
               </span>
             </div>
-            <div className="bg-surface-container-lowest p-4 flex items-center justify-between gap-2 bg-[#FFFFFF] border border-[#E5E7EB] rounded-lg">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center shrink-0 font-outfit text-a-headline-sm">
-                  P
-                </div>
-                <div className="flex flex-col min-w-0 gap-1">
-                  <span className="font-outfit text-a-body-lg-medium text-ink truncate">
-                    {x("Pooja D. Kumre")}
-                  </span>
-                  <span className="font-outfit text-a-label-md text-muted">
-                    {x("DOB: 24 Dec 2021")}
-                  </span>
-                  <div className="flex items-center">
-                    <span className="inline-flex items-center px-2 py-1 rounded-full bg-surface-container text-muted font-outfit text-a-label-sm">
-                      6M–3Y → 3–6Y
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <span className="shrink-0 px-2 py-1 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-outfit text-a-label-sm">
-                {x("In 12 days")}
-              </span>
-            </div>
-            <div className="bg-surface-container-lowest p-4 flex items-center justify-between gap-2 bg-[#FFFFFF] border border-[#E5E7EB] rounded-lg">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center shrink-0 font-outfit text-a-headline-sm">
-                  A
-                </div>
-                <div className="flex flex-col min-w-0 gap-1">
-                  <span className="font-outfit text-a-body-lg-medium text-ink truncate">
-                    {x("Aarav M. Gawande")}
-                  </span>
-                  <span className="font-outfit text-a-label-md text-muted">
-                    {x("DOB: 02 Jan 2024")}
-                  </span>
-                  <div className="flex items-center">
-                    <span className="inline-flex items-center px-2 py-1 rounded-full bg-surface-container text-muted font-outfit text-a-label-sm">
-                      0–6M → 6M–3Y
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <span className="shrink-0 px-2 py-1 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-outfit text-a-label-sm">
-                {x("In 21 days")}
-              </span>
-            </div>
-            <div className="bg-surface-container-lowest p-4 flex items-center justify-between gap-2 bg-[#FFFFFF] border border-[#E5E7EB] rounded-lg">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center shrink-0 font-outfit text-a-headline-sm">
-                  R
-                </div>
-                <div className="flex flex-col min-w-0 gap-1">
-                  <span className="font-outfit text-a-body-lg-medium text-ink truncate">
-                    {x("Riya K. Patil")}
-                  </span>
-                  <span className="font-outfit text-a-label-md text-muted">
-                    {x("DOB: 08 Jan 2022")}
-                  </span>
-                  <div className="flex items-center">
-                    <span className="inline-flex items-center px-2 py-1 rounded-full bg-surface-container text-muted font-outfit text-a-label-sm">
-                      6M–3Y → 3–6Y
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <span className="shrink-0 px-2 py-1 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-outfit text-a-label-sm">
-                {x("In 27 days")}
-              </span>
-            </div>
-          </div>
-          )}
-          {tab === 1 && (
-          <div className="flex flex-col gap-2">
-            <div className="bg-surface-container-lowest p-4 flex items-center justify-between gap-2 bg-[#FFFFFF] border border-[#E5E7EB] rounded-lg">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center shrink-0 font-outfit text-a-headline-sm">
-                  S
-                </div>
-                <div className="flex flex-col min-w-0 gap-1">
-                  <span className="font-outfit text-a-body-lg-medium text-ink truncate">
-                    {x("Soham V. Meshram")}
-                  </span>
-                  <span className="font-outfit text-a-label-md text-muted">
-                    {x("Migrated: 09 Dec 2024")}
-                  </span>
-                  <div className="flex items-center">
-                    <span className="inline-flex items-center px-2 py-1 rounded-full bg-surface-container text-muted font-outfit text-a-label-sm">
-                      0–6M → 6M–3Y
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <span className="shrink-0 px-2 py-1 rounded-full bg-secondary-container text-on-secondary-container font-outfit text-a-label-sm">
-                {x("Completed")}
-              </span>
-            </div>
-            <div className="bg-surface-container-lowest p-4 flex items-center justify-between gap-2 bg-[#FFFFFF] border border-[#E5E7EB] rounded-lg">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center shrink-0 font-outfit text-a-headline-sm">
-                  N
-                </div>
-                <div className="flex flex-col min-w-0 gap-1">
-                  <span className="font-outfit text-a-body-lg-medium text-ink truncate">
-                    {x("Neha R. Alam")}
-                  </span>
-                  <span className="font-outfit text-a-label-md text-muted">
-                    {x("Migrated: 03 Dec 2024")}
-                  </span>
-                  <div className="flex items-center">
-                    <span className="inline-flex items-center px-2 py-1 rounded-full bg-surface-container text-muted font-outfit text-a-label-sm">
-                      6M–3Y → 3–6Y
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <span className="shrink-0 px-2 py-1 rounded-full bg-secondary-container text-on-secondary-container font-outfit text-a-label-sm">
-                {x("Completed")}
-              </span>
-            </div>
-          </div>
-          )}
-        </div>
+          ))
+        )}
       </main>
-      <nav className="sticky bottom-0 w-full z-50 pb-safe bg-surface-container-lowest/90 backdrop-blur-xl shadow-[0_-1px_8px_rgba(0,0,0,0.04)] bg-[#FFFFFF] border-t border-[#E5E7EB]">
-        <div className="flex justify-around items-center h-16 px-2">
-          <Link to="/home" className="flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] px-2 text-muted hover:text-ink transition-colors">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">home</span>
-            <span className="font-outfit text-a-label-sm">
-              {x("Home")}
-            </span>
-          </Link>
-          <Link to="/beneficiaries" className="flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] px-2 transition-colors font-bold text-[#0B7F8A]">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">group</span>
-            <span className="font-outfit text-a-label-sm">
-              {x("Beneficiaries")}
-            </span>
-          </Link>
-          <Link to="/daily-track" className="flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] px-2 text-muted hover:text-ink transition-colors">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">fact_check</span>
-            <span className="font-outfit text-a-label-sm">
-              {x("Daily Track")}
-            </span>
-          </Link>
-          <Link to="/profile" className="flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] px-2 text-muted hover:text-ink transition-colors">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">person</span>
-            <span className="font-outfit text-a-label-sm">
-              {x("Profile")}
-            </span>
-          </Link>
-        </div>
-      </nav>
     </div>
   );
 }
 
 export function TenurePage() {
   const x = useWords();
-  const { navigate, toast } = useStitch();
-  const [tab, setTab] = useState(0);
+  const { navigate } = useStitch();
+  const [items, setItems] = useState<TenureRecordItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    void phase3Client
+      .getTenureList()
+      .then(setItems)
+      .catch(() => setItems([]))
+      .finally(() => setLoading(false));
+  }, []);
+
   return (
-    <div className="mx-auto w-full max-w-[480px] bg-surface font-outfit text-a-body-md text-ink flex flex-col min-h-screen !bg-[#F7F5F2]">
+    <div className="mx-auto w-full max-w-[480px] font-outfit text-a-body-md text-ink flex flex-col bg-[#F7F5F2] min-h-screen">
       <header className="bg-brand sticky top-0 w-full z-50 backdrop-blur-xl pt-safe shadow-[0_1px_8px_rgba(0,0,0,0.04)]">
-        <div className="h-16 px-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <button type="button" className="w-12 h-12 flex items-center justify-center rounded-full text-on-primary hover:bg-primary-container/40 transition-colors" aria-label={x("Go back")} onClick={() => navigate("/beneficiaries")}>
-              <span className="material-symbols-outlined" aria-hidden="true">arrow_back</span>
-            </button>
-            <h1 className="truncate text-xl font-bold leading-tight text-white">
-              {x("Beneficiaries")}
-            </h1>
-          </div>
-          <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center">
-            <span className="material-symbols-outlined text-on-primary text-[18px]" aria-hidden="true">person</span>
-          </div>
+        <div className="h-16 px-4 flex items-center gap-2">
+          <button
+            type="button"
+            className="w-12 h-12 flex items-center justify-center rounded-full text-on-primary"
+            aria-label={x("Go back")}
+            onClick={() => navigate("/beneficiaries")}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          </button>
+          <h1 className="truncate text-xl font-bold leading-tight text-white">
+            {x("Service End / Tenure")}
+          </h1>
         </div>
       </header>
-      <main className="flex flex-col relative w-full flex-1 px-4 pt-0 pb-8 bg-surface" style={{ backgroundColor: "rgb(247, 245, 242)" }}>
-        <div className="flex flex-col w-full gap-4 pb-6">
-          <div className="bg-surface-container-low p-1 rounded-xl flex items-center gap-1 shadow-sm" aria-label={x("Tenure and Inactive Views")}>
-            <button type="button" className={tab === 0 ? "flex-1 min-h-[48px] px-2 rounded-lg bg-[#0B7F8A] text-on-primary font-outfit text-a-label-lg flex items-center justify-center text-center transition-all shadow-sm" : "flex-1 min-h-[48px] px-2 rounded-lg bg-surface-container-lowest text-muted font-outfit text-a-label-lg flex items-center justify-center text-center transition-all"} role="tab" aria-selected={tab === 0} onClick={() => setTab(0)}>
-              <span className="truncate">
-                {x("Upcoming Inactive (30d)")}
-              </span>
-            </button>
-            <button type="button" className={tab === 1 ? "flex-1 min-h-[48px] px-2 rounded-lg bg-[#0B7F8A] text-on-primary font-outfit text-a-label-lg flex items-center justify-center text-center transition-all shadow-sm" : "flex-1 min-h-[48px] px-2 rounded-lg bg-surface-container-lowest text-muted font-outfit text-a-label-lg flex items-center justify-center text-center transition-all"} role="tab" aria-selected={tab === 1} onClick={() => setTab(1)}>
-              <span className="truncate">
-                {x("Inactive Log")}
-              </span>
-            </button>
+      <main className="flex flex-col flex-1 px-4 py-4 gap-3">
+        {loading ? (
+          <p className="text-muted">Loading...</p>
+        ) : items.length === 0 ? (
+          <div className="p-4 bg-white border border-[#E5E7EB] rounded-lg text-muted">
+            No aged-out or migrated-out beneficiaries in this centre.
           </div>
-          <section className="bg-surface-container-lowest rounded-xl p-4 shadow-sm flex flex-col gap-2" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }}>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center">
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">rule</span>
-                </div>
-                <h2 className="font-outfit text-a-headline-sm text-ink">
-                  {x("Tenure Rules")}
-                </h2>
+        ) : (
+          items.map((it) => (
+            <div key={it.pseudonym_id} className="p-4 bg-white border border-[#E5E7EB] rounded-lg flex items-center justify-between gap-2">
+              <div>
+                <p className="font-bold">{it.pseudonym_id}</p>
+                <p className="text-sm text-muted">
+                  {it.beneficiary_type} · {it.age_months}m · {it.status}
+                </p>
               </div>
-              <span className="px-2 py-1 rounded-full bg-surface-container-low text-muted font-outfit text-a-label-sm">
-                {x("Auto-managed")}
+              <span className="rounded-full bg-gray-100 text-ink px-3 py-1 text-sm font-bold">
+                {it.reason}
               </span>
             </div>
-            <div className="grid grid-cols-1 gap-1 pt-1">
-              <div className="flex items-center justify-between bg-surface-container-low/60 rounded-lg px-2 py-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-2.5 h-2.5 rounded-full bg-tertiary shrink-0" />
-                  <span className="font-outfit text-a-body-md-medium text-ink truncate">
-                    {x("Pregnant Women")}
-                  </span>
-                </div>
-                <span className="px-2 py-1 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-outfit text-a-label-sm shrink-0">
-                  {x("10 months")}
-                </span>
-              </div>
-              <div className="flex items-center justify-between bg-surface-container-low/60 rounded-lg px-2 py-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-2.5 h-2.5 rounded-full bg-primary shrink-0" />
-                  <span className="font-outfit text-a-body-md-medium text-ink truncate">
-                    {x("Lactating Mothers")}
-                  </span>
-                </div>
-                <span className="px-2 py-1 rounded-full bg-secondary-container text-on-secondary-container font-outfit text-a-label-sm shrink-0">
-                  {x("Infant reaches 6M")}
-                </span>
-              </div>
-              <div className="flex items-center justify-between bg-surface-container-low/60 rounded-lg px-2 py-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-2.5 h-2.5 rounded-full bg-primary-container shrink-0" />
-                  <span className="font-outfit text-a-body-md-medium text-ink truncate">
-                    {x("Children")}
-                  </span>
-                </div>
-                <span className="px-2 py-1 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-outfit text-a-label-sm shrink-0">
-                  {x("Turns 6 years")}
-                </span>
-              </div>
-              <div className="flex items-center justify-between bg-surface-container-low/60 rounded-lg px-2 py-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-2.5 h-2.5 rounded-full bg-tertiary-container shrink-0" />
-                  <span className="font-outfit text-a-body-md-medium text-ink truncate">
-                    {x("Adolescent Girls")}
-                  </span>
-                </div>
-                <span className="px-2 py-1 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-outfit text-a-label-sm shrink-0">
-                  {x("Turns 18 years")}
-                </span>
-              </div>
-            </div>
-          </section>
-          {tab === 0 && (
-          <section className="flex flex-col gap-2">
-            <div className="flex items-center justify-between px-1">
-              <span className="font-outfit text-a-section-indicator text-muted uppercase">
-                {x("Upcoming Transitions (2)")}
-              </span>
-              <span className="font-outfit text-a-label-sm text-primary">
-                {x("Next 30 days")}
-              </span>
-            </div>
-            <article className="bg-surface-container-lowest rounded-xl p-4 shadow-sm flex items-center gap-4 active:scale-[0.99] transition-transform cursor-pointer" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }} onClick={() => toast(`Lata Mohan Kumre — Tenure Completion. Lactating Mother • Infant: 5m 22d`)}>
-              <div className="w-10 h-10 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center font-outfit text-a-headline-sm shrink-0">
-                L
-              </div>
-              <div className="flex-1 min-w-0 flex flex-col gap-1">
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="font-outfit text-a-body-lg-medium text-ink truncate">
-                    {x("Lata Mohan Kumre")}
-                  </h3>
-                  <span className="material-symbols-outlined text-muted text-[18px] shrink-0" aria-hidden="true">chevron_right</span>
-                </div>
-                <p className="font-outfit text-a-body-md text-muted truncate">
-                  {x("Lactating Mother • Infant: 5m 22d")}
-                </p>
-                <div className="pt-1">
-                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-surface-container text-muted font-outfit text-a-label-sm">
-                    <span className="material-symbols-outlined text-[14px]" aria-hidden="true">schedule</span>
-                    {" "}{x("Tenure Completion")}
-                  </span>
-                </div>
-              </div>
-            </article>
-            <article className="bg-surface-container-lowest rounded-xl p-4 shadow-sm flex items-center gap-4 active:scale-[0.99] transition-transform cursor-pointer" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }} onClick={() => toast(`Meera S. Gawande — Tenure Completion. Child 3–6Y • Turns 6y on 14 Dec`)}>
-              <div className="w-10 h-10 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center font-outfit text-a-headline-sm shrink-0">
-                M
-              </div>
-              <div className="flex-1 min-w-0 flex flex-col gap-1">
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="font-outfit text-a-body-lg-medium text-ink truncate">
-                    {x("Meera S. Gawande")}
-                  </h3>
-                  <span className="material-symbols-outlined text-muted text-[18px] shrink-0" aria-hidden="true">chevron_right</span>
-                </div>
-                <p className="font-outfit text-a-body-md text-muted truncate">
-                  {x("Child 3–6Y • Turns 6y on 14 Dec")}
-                </p>
-                <div className="pt-1">
-                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-surface-container text-muted font-outfit text-a-label-sm">
-                    <span className="material-symbols-outlined text-[14px]" aria-hidden="true">schedule</span>
-                    {" "}{x("Tenure Completion")}
-                  </span>
-                </div>
-              </div>
-            </article>
-          </section>
-          )}
-          {tab === 1 && (
-          <section className="flex flex-col gap-2">
-            <div className="flex items-center justify-between px-1">
-              <span className="font-outfit text-a-section-indicator text-muted uppercase">
-                {x("Recent Inactive Log (2)")}
-              </span>
-              <span className="font-outfit text-a-label-sm text-muted">
-                {x("Archived")}
-              </span>
-            </div>
-            <article className="bg-surface-container-lowest rounded-xl p-4 shadow-sm flex items-center gap-4 active:scale-[0.99] transition-transform cursor-pointer" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }} onClick={() => toast(`Savita Rajesh Alam — Miscarriage. Pregnant Woman • 18 Nov 2024`)}>
-              <div className="w-10 h-10 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center font-outfit text-a-headline-sm shrink-0">
-                S
-              </div>
-              <div className="flex-1 min-w-0 flex flex-col gap-1">
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="font-outfit text-a-body-lg-medium text-ink truncate">
-                    {x("Savita Rajesh Alam")}
-                  </h3>
-                  <span className="material-symbols-outlined text-muted text-[18px] shrink-0" aria-hidden="true">chevron_right</span>
-                </div>
-                <p className="font-outfit text-a-body-md text-muted truncate">
-                  {x("Pregnant Woman • 18 Nov 2024")}
-                </p>
-                <div className="pt-1">
-                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-error-container text-on-error-container font-outfit text-a-label-sm">
-                    <span className="material-symbols-outlined text-[14px]" aria-hidden="true">heart_broken</span>
-                    {" "}{x("Miscarriage")}
-                  </span>
-                </div>
-              </div>
-            </article>
-            <article className="bg-surface-container-lowest rounded-xl p-4 shadow-sm flex items-center gap-4 active:scale-[0.99] transition-transform cursor-pointer" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }} onClick={() => toast(`Priya T. Patil — Deactivated by Admin. Adolescent Girl • 10 Nov 2024`)}>
-              <div className="w-10 h-10 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center font-outfit text-a-headline-sm shrink-0">
-                P
-              </div>
-              <div className="flex-1 min-w-0 flex flex-col gap-1">
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="font-outfit text-a-body-lg-medium text-ink truncate">
-                    {x("Priya T. Patil")}
-                  </h3>
-                  <span className="material-symbols-outlined text-muted text-[18px] shrink-0" aria-hidden="true">chevron_right</span>
-                </div>
-                <p className="font-outfit text-a-body-md text-muted truncate">
-                  {x("Adolescent Girl • 10 Nov 2024")}
-                </p>
-                <div className="pt-1">
-                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-outfit text-a-label-sm">
-                    <span className="material-symbols-outlined text-[14px]" aria-hidden="true">admin_panel_settings</span>
-                    {" "}{x("Deactivated by Admin")}
-                  </span>
-                </div>
-              </div>
-            </article>
-          </section>
-          )}
-        </div>
+          ))
+        )}
       </main>
-      <nav className="sticky bottom-0 w-full z-50 pb-safe bg-surface-container-lowest/90 backdrop-blur-xl shadow-[0_-1px_8px_rgba(0,0,0,0.04)]" style={{ backgroundColor: "rgb(255, 255, 255)", borderTopWidth: "1px", borderTopStyle: "solid", borderTopColor: "rgb(229, 231, 235)", boxShadow: "none" }}>
-        <div className="flex justify-around items-center h-16 px-2">
-          <Link to="/home" className="flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] px-2 text-muted hover:text-ink transition-colors">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">home</span>
-            <span className="font-outfit text-a-label-sm">
-              {x("Home")}
-            </span>
-          </Link>
-          <Link to="/beneficiaries" className="flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] px-2 transition-colors text-primary font-bold" style={{ color: "rgb(11, 127, 138)" }}>
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">group</span>
-            <span className="font-outfit text-a-label-sm">
-              {x("Beneficiaries")}
-            </span>
-          </Link>
-          <Link to="/daily-track" className="flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] px-2 text-muted hover:text-ink transition-colors">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">fact_check</span>
-            <span className="font-outfit text-a-label-sm">
-              {x("Daily Track")}
-            </span>
-          </Link>
-          <Link to="/profile" className="flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] px-2 text-muted hover:text-ink transition-colors">
-            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">person</span>
-            <span className="font-outfit text-a-label-sm">
-              {x("Profile")}
-            </span>
-          </Link>
-        </div>
-      </nav>
     </div>
   );
 }

@@ -22,6 +22,10 @@ from app.consent.router import router as consent_router
 from app.fhir.router import router as fhir_router
 from app.cases.router import router as cases_router, phc_router, cdpo_router
 from app.asha.router import router as asha_router
+from app.aww.router import router as aww_router
+from app.beneficiary.router import router as beneficiary_router
+from app.oversight.router import router as oversight_router
+from app.stock.router import router as stock_router
 from app.media.router import router as media_router
 from app.handovers.router import router as handovers_router, ack_router, qr_router
 from app.governance.router import router as governance_router, audit_router
@@ -203,6 +207,10 @@ def create_app() -> FastAPI:
     application.include_router(fhir_router, prefix="/api/v1/fhir")
     application.include_router(cases_router, prefix="/api/v1/cases")
     application.include_router(asha_router, prefix="/api/v1/asha")
+    application.include_router(aww_router, prefix="/api/v1/aww")
+    application.include_router(beneficiary_router, prefix="/api/v1/beneficiary")
+    application.include_router(oversight_router, prefix="/api/v1/oversight")
+    application.include_router(stock_router, prefix="/api/v1/stock")
     application.include_router(media_router, prefix="/api/v1/media")
     application.include_router(handovers_router, prefix="/api/v1/handovers")
     application.include_router(ack_router, prefix="/api/v1/ack")

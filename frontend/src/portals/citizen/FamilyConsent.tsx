@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiClient } from "../../api/client";
+import { phase3Client } from "../../api/phase3Client";
+import type { HouseholdMemberSummary } from "../../api/phase3Types";
 import type { ConsentGrantsPayload, ConsentHistoryResponse, InitiateOtpResponse } from "../../api/types";
 import { useSettings } from "../../core/settings/SettingsContext";
 import { Notice, Tag } from "../../core/ui/forms";
@@ -11,7 +13,7 @@ import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
 import { useDateText } from "../frontline/ChildPages";
-import { familyChildren, familyPhone } from "./FamilyLogin";
+import { familyPhone } from "./FamilyLogin";
 
 const PURPOSES = ["phc_referral_sharing", "abdm_record_sync", "sms_notifications"] as const;
 type Purpose = (typeof PURPOSES)[number];
@@ -25,8 +27,20 @@ const NONE: Choices = { phc_referral_sharing: false, abdm_record_sync: false, sm
  */
 export function FamilyConsentPage() {
   const { t } = useTranslation("common");
-  const children = familyChildren();
-  const [chosen, setChosen] = useState(children[0]?.pid ?? "");
+  const [children, setChildren] = useState<HouseholdMemberSummary[]>([]);
+  const [chosen, setChosen] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    void phase3Client
+      .getBeneficiaryMe()
+      .then((me) => {
+        setChildren(me.members);
+        if (me.members.length > 0) setChosen(me.members[0].pseudonym_id);
+      })
+      .catch(() => setChildren([]))
+      .finally(() => setLoading(false));
+  }, []);
 
   return (
     <Screen>
@@ -36,7 +50,9 @@ export function FamilyConsentPage() {
           <p>{t("fconsent.you_decide")}</p>
           <p className="mt-1 font-normal">{t("fconsent.core")}</p>
         </Notice>
-        {children.length === 0 ? (
+        {loading ? (
+          <p role="status">{t("ui.loading")}</p>
+        ) : children.length === 0 ? (
           <Empty>{t("fconsent.no_children")}</Empty>
         ) : (
           <>
@@ -44,17 +60,17 @@ export function FamilyConsentPage() {
               <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("extra.select_child")}>
                 {children.map((child) => (
                   <button
-                    key={child.pid}
+                    key={child.pseudonym_id}
                     type="button"
                     role="radio"
-                    aria-checked={chosen === child.pid}
+                    aria-checked={chosen === child.pseudonym_id}
                     className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 font-bold ${
-                      chosen === child.pid ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+                      chosen === child.pseudonym_id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
                     }`}
-                    onClick={() => setChosen(child.pid)}
+                    onClick={() => setChosen(child.pseudonym_id)}
                   >
-                    {chosen === child.pid && <Icon name="check" size={18} />}
-                    {child.name}
+                    {chosen === child.pseudonym_id && <Icon name="check" size={18} />}
+                    {child.full_name ?? child.pseudonym_id}
                   </button>
                 ))}
               </div>
@@ -84,6 +100,7 @@ function ChildConsent({ pid }: { pid: string }) {
           ) : (
             <History items={data.history} />
           )}
+          <DpdpEraseSection pid={pid} onDone={reload} />
         </>
       )}
     </LoadView>
@@ -261,5 +278,71 @@ function History({ items }: { items: ConsentGrantsPayload[] }) {
         </div>
       ))}
     </div>
+  );
+}
+
+function DpdpEraseSection({ pid, onDone }: { pid: string; onDone: () => void }) {
+  const toast = useToast();
+  const [confirming, setConfirming] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const handleErase = async () => {
+    setBusy(true);
+    try {
+      await phase3Client.requestDpdpErase(pid, reason.trim() || undefined);
+      toast("DPDP data erasure request submitted");
+      setConfirming(false);
+      onDone();
+    } catch {
+      toast("Could not submit DPDP erasure request");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card flex flex-col gap-3 border-l-4 border-l-danger p-4">
+      <h3 className="font-bold text-danger">Request Data Erasure (DPDP)</h3>
+      {!confirming ? (
+        <button
+          type="button"
+          className="min-h-[44px] rounded-xl border border-danger px-3 text-sm font-bold text-danger"
+          onClick={() => setConfirming(true)}
+        >
+          Request Data Erasure (DPDP)
+        </button>
+      ) : (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-muted">
+            This will crypto-shred personal identifiers for {pid}. This action cannot be undone.
+          </p>
+          <input
+            type="text"
+            className="min-h-[40px] rounded-lg border border-line px-3 text-sm"
+            placeholder="Reason (optional)"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="min-h-[40px] flex-1 rounded-lg border border-line px-3 text-sm font-bold"
+              onClick={() => setConfirming(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              className="min-h-[40px] flex-1 rounded-lg bg-danger px-3 text-sm font-bold text-white disabled:opacity-50"
+              onClick={() => void handleErase()}
+            >
+              {busy ? "Submitting..." : "Confirm Erasure"}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
