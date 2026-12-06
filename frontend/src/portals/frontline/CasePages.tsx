@@ -13,7 +13,7 @@ import type {
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { newEventId } from "../../core/outbox";
 import { downloadQrPdf, QrImage } from "../../core/ui/capture";
-import { AskBox, Checks, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
+import { AskBox, DangerSigns, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
@@ -23,6 +23,8 @@ import { toDateKey } from "./aww/dates";
 import { GrowthTable, useDateText } from "./ChildPages";
 import { useSigns } from "./MeasurePages";
 import { closeProblem, closeProof, flagTone, needsMeasurement, onlyMeasurement, personName, type OEDEMA } from "./people";
+import { guideForFlag } from "./guides/guides";
+import { GuideBanner } from "./guides/GuideBanner";
 
 function useCase() {
   const { caseId = "" } = useParams();
@@ -87,8 +89,16 @@ export function CasePage() {
                   name={who.name}
                   sub={who.mother ? t("person.mother", { name: who.mother }) : undefined}
                   tag={<Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>}
-                 
                 />
+                {(() => {
+                  const guide = guideForFlag(item.tier1_primary_flag);
+                  return guide ? (
+                    <GuideBanner
+                      guide={guide}
+                      to={`/guides/${guide}?case=${encodeURIComponent(item.case_id)}&name=${encodeURIComponent(who.name)}`}
+                    />
+                  ) : null;
+                })()}
                 <section className="card px-4 py-1">
                   <Row label={t("case.status")} value={t(`status.${item.status}`)} />
                   <Row label={t("case.due")} value={dateText(item.sla_due_at)} />
@@ -512,7 +522,7 @@ export function VisitPage() {
                         options={oedema}
                         onChange={setSwelling}
                       />
-                      <Checks label={t("measure.danger")} options={signs} values={danger} onChange={setDanger} />
+                      <DangerSigns label={t("measure.danger")} options={signs} values={danger} onChange={setDanger} />
                     </section>
                     <FieldError id="visit-error">{submit.error}</FieldError>
                     <button type="button" className="btn-primary" disabled={submit.busy || !photo} onClick={save}>

@@ -1,5 +1,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import infantArt from "../../../assets/art/cat-infant.jpg";
+import doctorArt from "../../../assets/art/role-doctor.svg";
+import pregnantArt from "../../../assets/art/cat-pregnant.jpg";
+import toddlerArt from "../../../assets/art/cat-toddler.jpg";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import { usePortalState } from "../../../api/mocks/portalState";
@@ -75,8 +79,9 @@ export default function DoctorInboxPage() {
                   <button
                     type="button"
                     onClick={() => setTab("express")}
-                    className="card flex flex-col items-start gap-1 p-3 text-left active:bg-brand-soft"
+                    className="card relative flex flex-col items-start gap-1 p-3 pr-14 text-left active:bg-brand-soft"
                   >
+                    <img src={infantArt} alt="" className="absolute right-2 top-2 h-11 w-11 rounded-full bg-white object-cover" />
                     <span className="text-2xl font-bold text-danger">{expressActive.length}</span>
                     <span className="text-sm font-bold leading-tight">{t("doctor.card_express")}</span>
                     <span className="text-xs text-muted">
@@ -85,8 +90,9 @@ export default function DoctorInboxPage() {
                   </button>
                   <Link
                     to="/doctor/nrc?tab=nrc"
-                    className="card flex flex-col items-start gap-1 p-3 text-left active:bg-brand-soft"
+                    className="card relative flex flex-col items-start gap-1 p-3 pr-14 text-left active:bg-brand-soft"
                   >
+                    <img src={doctorArt} alt="" className="absolute right-2 top-2 h-11 w-11 rounded-full bg-white object-cover" />
                     <span className="text-2xl font-bold text-warn">{nrcAdmittedCount}</span>
                     <span className="text-sm font-bold leading-tight">{t("doctor.card_nrc")}</span>
                     <span className="text-xs text-muted">{t("doctor.view_nrc")}</span>
@@ -94,16 +100,18 @@ export default function DoctorInboxPage() {
                   <button
                     type="button"
                     onClick={() => setTab("anc")}
-                    className="card flex flex-col items-start gap-1 p-3 text-left active:bg-brand-soft"
+                    className="card relative flex flex-col items-start gap-1 p-3 pr-14 text-left active:bg-brand-soft"
                   >
+                    <img src={pregnantArt} alt="" className="absolute right-2 top-2 h-11 w-11 rounded-full bg-white object-cover" />
                     <span className="text-2xl font-bold text-danger">{openAncAlerts}</span>
                     <span className="text-sm font-bold leading-tight">{t("doctor.card_anc")}</span>
                     <span className="text-xs text-muted">{t("doctor.anc_sub")}</span>
                   </button>
                   <Link
                     to="/doctor/nrc?tab=watch"
-                    className="card flex flex-col items-start gap-1 p-3 text-left active:bg-brand-soft"
+                    className="card relative flex flex-col items-start gap-1 p-3 pr-14 text-left active:bg-brand-soft"
                   >
+                    <img src={toddlerArt} alt="" className="absolute right-2 top-2 h-11 w-11 rounded-full bg-white object-cover" />
                     <span className="text-2xl font-bold text-ok">{postDischargeCount}</span>
                     <span className="text-sm font-bold leading-tight">{t("doctor.card_watch")}</span>
                     <span className="text-xs text-muted">{t("doctor.watch_sub")}</span>

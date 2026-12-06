@@ -1,4 +1,4 @@
-import { useId, type InputHTMLAttributes, type ReactNode } from "react";
+import { useId, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon, type IconName } from "./Icon";
 import { FieldError } from "./layout";
@@ -93,6 +93,102 @@ export function Checks({ label, options, values, onChange }: ChecksProps) {
           />
         ))}
       </div>
+    </fieldset>
+  );
+}
+
+/**
+ * Danger signs in two steps: "No issues" (with a box for anything else, then Confirm) or
+ * "There is an issue", which opens the list of signs to pick from.
+ */
+export function DangerSigns({ label, options, values, onChange }: ChecksProps) {
+  const { t } = useTranslation("common");
+  const [mode, setMode] = useState<"none" | "issue" | null>(values.length > 0 ? "issue" : null);
+  const [listOpen, setListOpen] = useState(values.length === 0);
+  const [other, setOther] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const choose = (next: "none" | "issue") => {
+    setMode(next);
+    setConfirmed(false);
+    if (next === "none") onChange([]);
+    else setListOpen(true);
+  };
+  const picked = options.filter((option) => values.includes(option.value));
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="mb-2 font-semibold">{label}</legend>
+      <div className="grid grid-cols-2 gap-2">
+        {(["none", "issue"] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={mode === value}
+            className={`flex min-h-[52px] items-center justify-center gap-2 rounded-xl border-2 px-2 font-semibold ${
+              mode === value
+                ? value === "none"
+                  ? "border-transparent bg-green-700 text-white"
+                  : "border-transparent bg-red-700 text-white"
+                : "border-line bg-card"
+            }`}
+            onClick={() => choose(value)}
+          >
+            <Icon name={value === "none" ? "check" : "warning"} size={18} />
+            {t(value === "none" ? "danger.none" : "danger.issue")}
+          </button>
+        ))}
+      </div>
+      {mode === "none" &&
+        (confirmed ? (
+          <p className="flex items-center gap-2 font-semibold text-ok">
+            <Icon name="check" size={18} />
+            {other.trim() ? t("danger.confirmed_note", { note: other.trim() }) : t("danger.confirmed")}
+          </p>
+        ) : (
+          <>
+            <label className="flex flex-col gap-1.5">
+              <span className="font-semibold">{t("danger.other")}</span>
+              <textarea className="field min-h-[72px] py-3" maxLength={200} value={other} onChange={(event) => setOther(event.target.value)} />
+            </label>
+            <button type="button" className="btn-primary" onClick={() => setConfirmed(true)}>
+              <Icon name="check" />
+              {t("danger.confirm")}
+            </button>
+          </>
+        ))}
+      {mode === "issue" && (
+        <div className="rounded-xl border-2 border-line">
+          <button
+            type="button"
+            aria-expanded={listOpen}
+            className="flex min-h-[52px] w-full items-center justify-between gap-2 px-3 text-left font-semibold"
+            onClick={() => setListOpen(!listOpen)}
+          >
+            {picked.length ? t("danger.selected", { count: picked.length }) : t("danger.select")}
+            <Icon name="down" size={18} />
+          </button>
+          {listOpen && (
+            <div className="flex flex-col gap-2 border-t border-line p-2">
+              {options.map((option) => (
+                <CheckRow
+                  key={option.value}
+                  label={option.label}
+                  checked={values.includes(option.value)}
+                  onChange={(checked) =>
+                    onChange(checked ? [...values, option.value] : values.filter((item) => item !== option.value))
+                  }
+                />
+              ))}
+            </div>
+          )}
+          {!listOpen && picked.length > 0 && (
+            <p className="flex flex-wrap gap-1.5 border-t border-line p-2">
+              {picked.map((option) => (
+                <Tag key={option.value} tone="danger">{option.label}</Tag>
+              ))}
+            </p>
+          )}
+        </div>
+      )}
     </fieldset>
   );
 }

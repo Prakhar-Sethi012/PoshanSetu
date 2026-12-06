@@ -9,7 +9,7 @@ import type {
 } from "../../api/types";
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { newEventId, saveEvent, type OutboxState } from "../../core/outbox";
-import { CheckRow, Checks, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
+import { CheckRow, DangerSigns, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
 import { Icon, type IconName } from "../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
@@ -17,6 +17,8 @@ import { PhotoProof, type Photo } from "../../core/ui/proof";
 import { ageInMonths, toDateKey } from "./aww/dates";
 import { fetchChild, useChildId } from "./ChildPages";
 import { DANGER_SIGNS, flagTone, measureProblem, OEDEMA, personName, type MeasureProblem } from "./people";
+import { guideForFlag } from "./guides/guides";
+import { GuideBanner } from "./guides/GuideBanner";
 
 type Oedema = (typeof OEDEMA)[number];
 type YesNo = "yes" | "no";
@@ -334,7 +336,7 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
           error={fieldError("temperature")}
           onChange={(event) => setTemperature(event.target.value)}
         />
-        <Checks label={t("measure.danger")} options={signs} values={danger} onChange={setDanger} />
+        <DangerSigns label={t("measure.danger")} options={signs} values={danger} onChange={setDanger} />
         <CheckRow label={t("measure.health_done")} checked={healthDone} onChange={setHealthDone} />
         </fieldset>
       </section>
@@ -428,6 +430,9 @@ function MeasureResult({
             <Notice tone="danger" icon="warning">
               {t("result.urgent")}
             </Notice>
+          )}
+          {[...new Set(evaluation.tier1_flags.map((flag) => guideForFlag(flag)))].map(
+            (guide) => guide && <GuideBanner key={guide} guide={guide} to={`/guides/${guide}`} />,
           )}
         </>
       )}

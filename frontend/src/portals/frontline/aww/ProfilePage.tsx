@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useLocalName } from "../../../i18n/names";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import avatar from "../../../assets/art/avatar-worker.jpg";
@@ -73,6 +74,7 @@ const PLACE_KEY: Record<string, string> = {
 const UPDATE_PAGE: Record<string, string> = { mobile: "/profile/mobile", address: "/profile/address" };
 
 export default function ProfilePage() {
+  const local = useLocalName();
   const { t } = useTranslation("common");
   const principal = usePrincipal();
   const { logout } = useAuth();
@@ -83,7 +85,7 @@ export default function ProfilePage() {
     .join(" · ");
 
   const details: Array<{ key: string; icon: IconName; value: string }> = [
-    { key: "name", icon: "user", value: profile.name },
+    { key: "name", icon: "user", value: local(profile.name) },
     { key: "mobile", icon: "phone", value: showMobile(profile.mobile) },
     { key: "address", icon: "home", value: profile.address || "—" },
     { key: "aadhaar", icon: "id", value: `XXXX XXXX ${profile.aadhaarLast4}` },
@@ -104,7 +106,7 @@ export default function ProfilePage() {
             alt=""
             className="h-24 w-24 rounded-full border-4 border-brand-soft bg-white object-cover"
           />
-          <p className="break-words text-xl font-bold">{profile.name}</p>
+          <p className="break-words text-xl font-bold">{local(profile.name)}</p>
           <p className="font-semibold text-muted">{t(`roles.${principal.role}`)}</p>
           <Link to="/profile/edit" className="btn-primary mt-2 w-full">
             {t("profile.edit")}
@@ -222,7 +224,7 @@ export function ProfileEditPage() {
       <Main>
         <section className="card flex flex-col gap-3 p-4">
           <h2 className="font-bold">{t("profile.photo")}</h2>
-          <PhotoProof label={t("profile.take_photo")} value={photo} onChange={setPhoto} />
+          <PhotoProof label={t("profile.take_photo")} value={photo} onChange={setPhoto} allowFile />
         </section>
         <section className="card flex flex-col gap-4 p-4">
           <TextField label={`${t("profile.name")} *`} value={name} maxLength={80} error={err("name")} onChange={(event) => setName(event.target.value)} />

@@ -24,6 +24,14 @@ import type {
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { downloadQrPdf, QrImage } from "../../../core/ui/capture";
 import { AskBox, Choices, Notice, Row, Tag, TextField, type Tone } from "../../../core/ui/forms";
+import infantArt from "../../../assets/art/cat-infant.jpg";
+import lactatingArt from "../../../assets/art/cat-lactating.jpg";
+import pregnantArt from "../../../assets/art/cat-pregnant.jpg";
+import preschoolArt from "../../../assets/art/cat-preschool.jpg";
+import toddlerArt from "../../../assets/art/cat-toddler.jpg";
+import beneficiaryArt from "../../../assets/art/role-beneficiary.jpg";
+import supervisorArt from "../../../assets/art/role-supervisor.jpg";
+import workerArt from "../../../assets/art/role-worker.jpg";
 import { Icon, type IconName } from "../../../core/ui/Icon";
 import { Empty, FieldError, Header, LanguageSelect, Main, OnlinePill, Screen, SectionTitle } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
@@ -39,34 +47,34 @@ import { expiryCode, OfficerScreen, Tile } from "../shared";
 const WEAK_SCORE = 70;
 
 /** The supervisor's main jobs as big picture tiles, laid out like the worker's home page. */
-type Tile = { to: string; icon: IconName; key: string; colour: string; count?: "urgent" | "weak" | "same" };
+type Tile = { to: string; icon: IconName; key: string; colour: string; art: string; count?: "urgent" | "weak" | "same" };
 
 /** The supervisor's tools, grouped by what they are about. */
 const SUP_GROUPS: Array<{ key: string; icon: IconName; tiles: Tile[] }> = [
   {
     key: "supgroup.children",
-    icon: "people",
+    icon: "calendar",
     tiles: [
-      { to: "/emergency", icon: "warning", key: "glance.emergency", colour: "bg-[#FDECEC] text-[#B42318]", count: "urgent" },
-      { to: "/same-child", icon: "people", key: "same.title", colour: "bg-[#F3E8FF] text-[#6D28D9]", count: "same" },
-      { to: "/quality", icon: "scale", key: "quality.title", colour: "bg-[#ECFDF5] text-[#047857]", count: "weak" },
+      { to: "/emergency", icon: "warning", key: "glance.emergency", colour: "bg-[#FDECEC] text-[#B42318]", art: infantArt, count: "urgent" },
+      { to: "/same-child", icon: "people", key: "same.title", colour: "bg-[#F3E8FF] text-[#6D28D9]", art: preschoolArt, count: "same" },
+      { to: "/quality", icon: "scale", key: "quality.title", colour: "bg-[#ECFDF5] text-[#047857]", art: toddlerArt, count: "weak" },
     ],
   },
   {
     key: "supgroup.centres",
     icon: "home",
     tiles: [
-      { to: "/centre-report", icon: "calendar", key: "creport.title", colour: "bg-[#EFF6FF] text-[#1D4ED8]" },
-      { to: "/centre-compare", icon: "list", key: "compare.title", colour: "bg-[#E6F7F8] text-[#0B7F8A]" },
-      { to: "/stock", icon: "box", key: "stock.title", colour: "bg-[#FEF9E7] text-[#B45309]" },
+      { to: "/centre-report", icon: "calendar", key: "creport.title", colour: "bg-[#EFF6FF] text-[#1D4ED8]", art: workerArt },
+      { to: "/centre-compare", icon: "list", key: "compare.title", colour: "bg-[#E6F7F8] text-[#0B7F8A]", art: supervisorArt },
+      { to: "/stock", icon: "box", key: "stock.title", colour: "bg-[#FEF9E7] text-[#B45309]", art: lactatingArt },
     ],
   },
   {
     key: "supgroup.records",
     icon: "cloud",
     tiles: [
-      { to: "/ration-report", icon: "box", key: "report.title", colour: "bg-[#FEF9E7] text-[#B45309]" },
-      { to: "/upload", icon: "cloud", key: "upload.title", colour: "bg-[#ECFDF5] text-[#047857]" },
+      { to: "/ration-report", icon: "box", key: "report.title", colour: "bg-[#FEF9E7] text-[#B45309]", art: beneficiaryArt },
+      { to: "/upload", icon: "cloud", key: "upload.title", colour: "bg-[#ECFDF5] text-[#047857]", art: pregnantArt },
     ],
   },
 ];
@@ -98,21 +106,13 @@ export function SupervisorHome() {
       />
       <Main>
         <LoadView result={result} reload={reload}>
-          {({ scores, same, cases, kpi, scorecards, grievances }) => {
+          {({ scores, same, cases, grievances }) => {
             // Every open express-lane case in the sector.
             const emergency = cases.items.filter((item) => item.is_express_lane && matchesTab(item, "all"));
-            const notVisited = scorecards.filter((s) => !s.visited_this_month).length;
             const openGrievances = grievances.filter((g) => g.status !== "RESOLVED");
             const counts = { urgent: emergency.length, weak: scores.filter(isWeak).length, same: same.total };
             return (
               <>
-                <SectionTitle icon="calendar">{t("sup.today")}</SectionTitle>
-                <div className="grid grid-cols-3 gap-2">
-                  <Glance to="/emergency" icon="warning" value={counts.urgent} label={t("glance.s_emergency")} tone={counts.urgent ? "danger" : "ok"} />
-                  <Glance to="/ration-report" icon="close" value={kpi.disputed} label={t("glance.s_not_received")} tone={kpi.disputed ? "danger" : "ok"} />
-                  <Glance to="/centre-report" icon="home" value={notVisited} label={t("glance.s_not_visited")} tone={notVisited ? "warn" : "ok"} />
-                </div>
-
                 {SUP_GROUPS.map((group) => (
                   <section key={group.key} className="flex flex-col gap-3">
                     <SectionTitle icon={group.icon}>{t(group.key)}</SectionTitle>
@@ -125,8 +125,9 @@ export function SupervisorHome() {
                             to={item.to}
                             className="card relative flex min-h-[124px] flex-col items-center justify-center gap-2 p-2 text-center font-bold leading-tight transition-transform active:scale-95"
                           >
-                            <span className={`flex h-14 w-14 items-center justify-center rounded-2xl ${item.colour}`}>
-                              <Icon name={item.icon} size={30} />
+                            <img src={item.art} alt="" className="h-14 w-14 rounded-full bg-white object-cover" />
+                            <span className={`absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full ${item.colour}`}>
+                              <Icon name={item.icon} size={16} />
                             </span>
                             {badge > 0 && (
                               <span className="absolute left-2 top-2 min-w-[26px] rounded-full bg-coral px-2 py-0.5 text-sm font-bold text-white">
@@ -142,7 +143,7 @@ export function SupervisorHome() {
                 ))}
 
                 <SectionTitle icon="warning">
-                  Citizen Grievances ({openGrievances.length} open)
+                  {`Citizen Grievances (${openGrievances.length} open)`}
                 </SectionTitle>
                 {grievances.length === 0 ? (
                   <Empty>No citizen grievances reported.</Empty>
@@ -221,7 +222,6 @@ export function SupervisorHome() {
   );
 }
 
-/** One "today" number that opens the page behind it. */
 /** Every open emergency case in the sector, grouped by centre, most overdue first. */
 export function EmergencyCasesPage() {
   const { t } = useTranslation("common");
@@ -437,31 +437,6 @@ export function RiskCheckPage() {
         }}
       </LoadView>
     </OfficerScreen>
-  );
-}
-
-function Glance({
-  to,
-  icon,
-  value,
-  label,
-  tone,
-}: {
-  to: string;
-  icon: IconName;
-  value: number;
-  label: string;
-  tone: "ok" | "warn" | "danger";
-}) {
-  const colour = tone === "danger" ? "text-danger" : tone === "warn" ? "text-warn" : "text-ok";
-  return (
-    <Link to={to} className="card flex min-h-[112px] flex-col items-center justify-center gap-1 p-2 text-center">
-      <span className={`flex h-9 w-9 items-center justify-center rounded-full bg-brand-soft ${colour}`}>
-        <Icon name={icon} size={18} />
-      </span>
-      <span className={`text-2xl font-bold leading-none ${colour}`}>{value}</span>
-      <span className="text-xs font-semibold leading-tight">{label}</span>
-    </Link>
   );
 }
 

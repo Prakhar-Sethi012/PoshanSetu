@@ -12,7 +12,7 @@ import {
   FamilyVerifyPage,
 } from "./portals/citizen/CitizenPages";
 import { FamilyConsentPage } from "./portals/citizen/FamilyConsent";
-import { FamilyDashboardPage } from "./portals/citizen/FamilyDashboard";
+import { FamilyDashboardPage, FamilyQrPage, FamilyServicePage } from "./portals/citizen/FamilyDashboard";
 import { FamilyLoginPage, FamilyOnly } from "./portals/citizen/FamilyLogin";
 import AckPage from "./portals/entry/AckPage";
 import DemoPage from "./portals/entry/DemoPage";
@@ -49,6 +49,7 @@ import { MeasurePage } from "./portals/frontline/MeasurePages";
 import { HelpPage, OutboxPage } from "./portals/frontline/MorePages";
 import { GiveRationPage, RationConfirmPage } from "./portals/frontline/RationPages";
 import { HomeVisitPage, HomeVisitsPage } from "./portals/frontline/VisitPages";
+import { GuideListPage, GuidePage } from "./portals/frontline/guides/GuidePages";
 import WorklistPage from "./portals/frontline/WorklistPage";
 import {
   FieldVisitPage,
@@ -169,6 +170,8 @@ export default function App() {
         <Route path="/family/register" element={<FamilyRegisterPage />} />
         <Route path="/family/login" element={<FamilyLoginPage />} />
         <Route path="/family/services" element={<FamilyOnly><FamilyDashboardPage /></FamilyOnly>} />
+        <Route path="/family/s/:page" element={<FamilyOnly><FamilyServicePage /></FamilyOnly>} />
+        <Route path="/family/qr" element={<FamilyOnly><FamilyQrPage /></FamilyOnly>} />
         <Route path="/family/verify" element={<FamilyOnly><FamilyVerifyPage /></FamilyOnly>} />
         <Route path="/family/consent" element={<FamilyOnly><FamilyConsentPage /></FamilyOnly>} />
         <Route path="/family/profile" element={<FamilyOnly><FamilyProfilePage /></FamilyOnly>} />
@@ -262,6 +265,8 @@ export default function App() {
         </Route>
         <Route element={<RoleOnly roles={["AWW"]} />}>
           <Route path="/worklist" element={<WorklistPage />} />
+          <Route path="/guides" element={<GuideListPage />} />
+          <Route path="/guides/:id" element={<GuidePage />} />
           <Route path="/growth" element={<GrowthPage />} />
           <Route path="/growth/:pid" element={<GrowthChildPage />} />
           <Route path="/child/:pid/measure" element={<MeasurePage />} />

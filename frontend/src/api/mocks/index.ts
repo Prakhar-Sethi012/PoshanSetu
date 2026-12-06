@@ -2132,6 +2132,37 @@ function withMockRecords(item: HandoverEvent): HandoverEvent {
   };
 }
 
+const SPLINK_DONE_KEY = "ps:mock:splink-resolved";
+
+/** "Same child?" pairs already joined or kept apart on this phone. */
+function splinkResolved(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(SPLINK_DONE_KEY) ?? "[]") as string[];
+  } catch {
+    return [];
+  }
+}
+
+const MEASURED_KEY = "ps:mock:measurements";
+
+/** Measurements saved from the phone, so the child's growth record shows them straight away. */
+function mockMeasured(): MeasurementRecord[] {
+  try {
+    return JSON.parse(localStorage.getItem(MEASURED_KEY) ?? "[]") as MeasurementRecord[];
+  } catch {
+    return [];
+  }
+}
+
+function saveMockMeasured(item: MeasurementRecord) {
+  try {
+    const rest = mockMeasured().filter((one) => one.measurement_id !== item.measurement_id);
+    localStorage.setItem(MEASURED_KEY, JSON.stringify([item, ...rest].slice(0, 200)));
+  } catch {
+    // The demo keeps working without the saved list.
+  }
+}
+
 const GIVEN_KEY = "ps:mock:given";
 
 function mockGiven(): MockGiven[] {
@@ -2474,6 +2505,32 @@ export function getMockFixture<T>(
               };
             }
           }
+          if (et.startsWith("MEASUREMENT") && typeof payload.pseudonym_id === "string" && typeof payload.weight_kg === "number") {
+            const known = [...MOCK_MEASUREMENTS, ...mockMeasured()].find((one) => one.pseudonym_id === payload.pseudonym_id);
+            const now = new Date().toISOString();
+            saveMockMeasured({
+              measurement_id: `MEAS-${cid}`,
+              pseudonym_id: payload.pseudonym_id,
+              awc_id: known?.awc_id ?? "AWC-GDC-001",
+              measurement_date: typeof payload.measurement_date === "string" ? payload.measurement_date : now.slice(0, 10),
+              poshan_sync_timestamp: null,
+              ingested_at: now,
+              weight_kg: payload.weight_kg,
+              height_cm: typeof payload.height_cm === "number" ? payload.height_cm : null,
+              posture: typeof payload.posture === "string" ? payload.posture : null,
+              muac_cm: typeof payload.muac_cm === "number" ? payload.muac_cm : null,
+              oedema_grade: typeof payload.oedema_grade === "string" ? payload.oedema_grade : "NONE",
+              feeding_difficulty_flag: Boolean(payload.feeding_difficulty_flag),
+              whz: null,
+              waz: null,
+              haz: null,
+              baz: null,
+              quality_status: "VALID",
+              source: "REMEASURE",
+              client_event_id: cid,
+              consent_active: true,
+            });
+          }
           if (et === "CONSENT_OFFLINE_WITNESS") {
             // The "No phone" consent is a real consent too: it becomes the active one and joins the history.
             const pid = String(payload.pseudonym_id ?? "PS-GDC-104A2B");
@@ -2543,9 +2600,12 @@ export function getMockFixture<T>(
     return MOCK_SPLINK_RUN as T;
   }
   if (m === "GET" && normalized === "/api/v1/splink/queue") {
+    // A pair that was joined or kept apart leaves the "to check" list.
+    const done = splinkResolved();
+    const open = MOCK_SPLINK_CANDIDATES.filter((c) => !done.includes(c.review_id));
     if (effectiveRole === "CDPO") {
       return {
-        items: MOCK_SPLINK_CANDIDATES.map((c) => ({
+        items: open.map((c) => ({
           view: "pseudonymised",
           review_id: c.review_id,
           left_pseudonym_id: c.left_pseudonym_id,
@@ -2556,15 +2616,21 @@ export function getMockFixture<T>(
           resolved_by: c.resolved_by,
           resolved_at: c.resolved_at,
         })),
-        total: MOCK_SPLINK_CANDIDATES.length,
+        total: open.length,
       } as T;
     }
-    return MOCK_SPLINK_QUEUE as T;
+    const items = MOCK_SPLINK_QUEUE.items.filter((c) => !done.includes(c.review_id));
+    return { ...MOCK_SPLINK_QUEUE, items, total: items.length } as T;
   }
   const splinkResolveMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/splink\/([^/]+)\/resolve$/) : null;
   if (splinkResolveMatch) {
     const { decision } = mockBody(body);
+    try {
+      localStorage.setItem(SPLINK_DONE_KEY, JSON.stringify([...splinkResolved(), decodeURIComponent(splinkResolveMatch[1])]));
+    } catch {
+      // The demo keeps working without the saved list.
+    }
     return {
       ...MOCK_SPLINK_RESOLVE,
       review_id: splinkResolveMatch[1],
@@ -3290,7 +3356,7 @@ export function getMockFixture<T>(
   if (m === "GET" && normalized === "/api/v1/measurements") {
     const qp = new URLSearchParams(queryString);
     const wantedPid = qp.get("pseudonym_id");
-    const items = [...MOCK_MEASUREMENTS, ...sectorExtra(effectiveRole).measurements].filter((item) => {
+    const items = [...mockMeasured(), ...MOCK_MEASUREMENTS, ...sectorExtra(effectiveRole).measurements].filter((item) => {
       if (wantedPid && item.pseudonym_id !== wantedPid) return false;
       if (effectiveRole === "PHC_MO" && !isPhcConsentActive(item.pseudonym_id)) return false;
       return true;

@@ -197,12 +197,15 @@ export function PhotoProof({
   onChange,
   error,
   children,
+  allowFile = false,
 }: {
   label: string;
   value: Photo | null;
   onChange: (photo: Photo | null) => void;
   error?: string | null;
   children?: ReactNode;
+  /** Also let the person pick a picture already on the phone (profile photo), not only the camera. */
+  allowFile?: boolean;
 }) {
   const { t } = useTranslation("common");
   const [busy, setBusy] = useState(false);
@@ -261,6 +264,13 @@ export function PhotoProof({
             className="sr-only"
             onChange={(event) => void take(event.target.files?.[0])}
           />
+        </label>
+      )}
+      {allowFile && (
+        <label className="btn-outline cursor-pointer">
+          <Icon name="download" />
+          {t("photo.choose_file")}
+          <input type="file" accept="image/*" className="sr-only" onChange={(event) => void take(event.target.files?.[0])} />
         </label>
       )}
       {error && !value && (
