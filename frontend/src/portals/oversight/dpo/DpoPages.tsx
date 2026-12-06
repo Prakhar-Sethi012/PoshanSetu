@@ -109,6 +109,7 @@ const EXPORT = "/api/v1/governance/ndgfp-export";
 export function LegacyRecordsPage() {
   const { t } = useTranslation("common");
   const { user_id } = usePrincipal();
+  const dateText = useDateText();
   const check = useSubmit();
   const save = useSubmit();
   const [audit, setAudit] = useState<AuditVerifyResult | null>(null);

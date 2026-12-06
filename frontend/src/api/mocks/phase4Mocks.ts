@@ -677,7 +677,7 @@ export function handlePhase4Mock(
     const days = Number(params.get("days") ?? "30");
     return {
       window_days: Number.isFinite(days) ? days : 30,
-      scope_level: role ?? "DPO",
+      scope_level: "DPO",
       computed_at: now.toISOString(),
       total_cases: 28,
       acknowledged_count: 25,

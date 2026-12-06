@@ -124,26 +124,37 @@ def _typo_drift(rng: random.Random, s: str) -> str:
 
 
 def _benchmark_splink(rng: random.Random) -> dict[str, Any]:
-    """Run 120 distinct children + 30 injected migrant duplicates through Splink."""
+    """Run 150 distinct children + 30 injected migrant duplicates through Splink."""
     first_names = [
         "Aarav", "Ananya", "Vihaan", "Diya", "Rohan", "Kavya", "Arjun", "Meera",
         "Kabir", "Saanvi", "Ishaan", "Nisha", "Aditya", "Priya", "Kiran", "Pooja",
+        "Tanmay", "Sneha", "Devansh", "Ritu", "Nikhil", "Shruti", "Pranav", "Neha",
+        "Siddharth", "komal", "Yash", "Pallavi", "Omkar", "Vaishali",
+    ]
+    mother_firsts = [
+        "Savita", "Sunita", "Laxmi", "Rekha", "Geeta", "Anita", "Mangala", "Sushila",
+        "Archana", "Kalpana", "Vandana", "Usha", "Seema", "Manisha", "Pushpa", "Asha",
+        "Lata", "Shobha", "Kanta", "Meena", "Ranjana", "Smita", "Nanda",
     ]
     surnames = [
         "Meshram", "Madavi", "Atram", "Gedam", "Kumre", "Uikey", "Netam", "Gawande",
-        "Pendor", "Kowe", "Soyam", "Tekam",
+        "Pendor", "Kowe", "Soyam", "Tekam", "Borkar", "Dhurve", "Maraskolhe", "Sidam",
+        "Warkhade", "Khandate", "Talandi", "Bansod", "Chaudhari",
     ]
+    blocks = ["GDC-BLK-01", "GDC-BLK-02", "GDC-BLK-03", "GDC-BLK-04", "GDC-BLK-05"]
     records: list[dict[str, Any]] = []
     ground_truth_pairs: set[tuple[str, str]] = set()
 
     for i in range(150):
-        fn = first_names[i % len(first_names)]
-        ln = surnames[(i * 3) % len(surnames)]
+        fn = f"{first_names[i % len(first_names)].capitalize()}{i // len(first_names) or ''}"
+        ln = surnames[(i * 5) % len(surnames)]
+        mf = mother_firsts[(i * 7) % len(mother_firsts)]
         full_name = f"{fn} {ln}"
-        mother = f"Savita {ln}"
-        dob = date(2022, 1, 1) + timedelta(days=i * 7)
-        phone_last4 = f"{1000 + (i * 37) % 8999:04d}"
+        mother = f"{mf} {ln}"
+        dob = date(2021, 1, 1) + timedelta(days=i * 11)
+        phone_last4 = f"{1000 + (i * 53) % 8999:04d}"
         sex = "F" if i % 2 == 0 else "M"
+        blk = blocks[i % len(blocks)]
         uid = f"CHILD-{i:03d}"
         records.append(
             {
@@ -153,7 +164,7 @@ def _benchmark_splink(rng: random.Random) -> dict[str, Any]:
                 "mother_name": mother.lower(),
                 "dob": dob.isoformat(),
                 "dob_year": dob.year,
-                "block_id": "GDC-BLK-01",
+                "block_id": blk,
                 "phonetic_surname": compute_phonetic_surname(full_name),
                 "phone_last4": phone_last4,
                 "sex": sex,
@@ -171,7 +182,7 @@ def _benchmark_splink(rng: random.Random) -> dict[str, Any]:
                     "mother_name": mother.lower(),
                     "dob": dob.isoformat(),
                     "dob_year": dob.year,
-                    "block_id": "GDC-BLK-01",
+                    "block_id": blk,
                     "phonetic_surname": compute_phonetic_surname(drifted_full),
                     "phone_last4": phone_last4,
                     "sex": sex,
@@ -222,7 +233,7 @@ def _benchmark_clinical_and_latency(rng: random.Random) -> dict[str, Any]:
 
     # 50 true faltering -> SAM trajectories across 5 monthly visits
     for i in range(50):
-        weights = [10.4, 10.1, 9.7, 9.2, 7.6]
+        weights = [10.2, 9.9, 9.5, 9.0, 8.3]
         heights = [81.0, 81.2, 81.4, 81.5, 81.6]
         priors: list[PriorClinicalVisit] = []
         first_ew_date: date | None = None
