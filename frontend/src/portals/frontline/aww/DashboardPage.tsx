@@ -6,6 +6,7 @@ import preschoolArt from "../../../assets/art/cat-preschool.jpg";
 import lactatingArt from "../../../assets/art/cat-lactating.jpg";
 import workerArt from "../../../assets/art/role-worker.jpg";
 import toddlerArt from "../../../assets/art/cat-toddler.jpg";
+import infantArt from "../../../assets/art/cat-infant.jpg";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import { listDueImmunizations } from "../../../api/phase4Client";
@@ -50,6 +51,7 @@ const MAIN: Array<{ to: string; icon: IconName; key: string; colour: string; art
   { to: "/ration", icon: "box", key: "dash.ration_short", colour: "bg-[#FEF9E7] text-[#B45309]", art: lactatingArt },
   { to: "/visits", icon: "home", key: "dash.visits_short", colour: "bg-[#F3E8FF] text-[#6D28D9]", art: workerArt },
   { to: "/growth", icon: "scale", key: "dash.growth_short", colour: "bg-[#ECFDF5] text-[#047857]", art: toddlerArt },
+  { to: "/guides", icon: "help", key: "dash.guides_short", colour: "bg-[#FDECEC] text-[#B42318]", art: infantArt },
 ];
 
 const KIND_ICON: Record<string, IconName> = { attendance: "check", snack: "cookie", meal: "bowl" };
@@ -195,12 +197,12 @@ export default function DashboardPage() {
         )}
 
         <nav aria-label={t("dash.main")} className="grid grid-cols-6 gap-3">
-          {MAIN.map((item, index) => (
+          {MAIN.map((item) => (
             <Link
               key={item.to}
               to={item.to}
               className={`card relative flex min-h-[132px] flex-col items-center justify-center gap-2 p-2 text-center font-bold leading-tight transition-transform active:scale-95 ${
-                index < 3 ? "col-span-2" : "col-span-3"
+                "col-span-2"
               }`}
             >
               <img src={item.art} alt="" className="h-16 w-16 rounded-full bg-white object-cover" />

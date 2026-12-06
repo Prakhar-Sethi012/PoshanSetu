@@ -17,6 +17,8 @@ import { PhotoProof, type Photo } from "../../core/ui/proof";
 import { ageInMonths, toDateKey } from "./aww/dates";
 import { fetchChild, useChildId } from "./ChildPages";
 import { DANGER_SIGNS, flagTone, measureProblem, OEDEMA, personName, type MeasureProblem } from "./people";
+import { guideForFlag } from "./guides/guides";
+import { GuideBanner } from "./guides/GuideBanner";
 
 type Oedema = (typeof OEDEMA)[number];
 type YesNo = "yes" | "no";
@@ -428,6 +430,9 @@ function MeasureResult({
             <Notice tone="danger" icon="warning">
               {t("result.urgent")}
             </Notice>
+          )}
+          {[...new Set(evaluation.tier1_flags.map((flag) => guideForFlag(flag)))].map(
+            (guide) => guide && <GuideBanner key={guide} guide={guide} to={`/guides/${guide}`} />,
           )}
         </>
       )}
