@@ -22,12 +22,12 @@ export function familySignedIn(): boolean {
   return true;
 }
 
-export function familyPhone(): string | null {
-  return readJson<FamilySession | null>(KEY, null)?.phone ?? null;
+export function familySignIn(phone: string): boolean {
+  return writeJson(KEY, { phone, at: new Date().toISOString() });
 }
 
-export function familySignIn(phone: string): void {
-  writeJson(KEY, { phone, at: new Date().toISOString() } satisfies FamilySession);
+export function familyPhone(): string | null {
+  return readJson<FamilySession | null>(KEY, null)?.phone ?? null;
 }
 
 /** Changes the family's registered number, keeping the rest of the sign-in. */

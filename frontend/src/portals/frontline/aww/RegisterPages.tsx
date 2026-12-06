@@ -89,7 +89,6 @@ function WomanForm({ category }: { category: WomanCategory }) {
   const [babyDob, setBabyDob] = useState("");
   const [babyName, setBabyName] = useState("");
   const [problems, setProblems] = useState<Problems>({});
-  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<WomanAdolescentRecord | null>(null);
   const girl = category === "adolescent";
   const err = (field: keyof Problems) => (problems[field] ? t(problems[field] as string, { ns: "errors" }) : null);
@@ -114,7 +113,6 @@ function WomanForm({ category }: { category: WomanCategory }) {
       toast(t("add.fix_red"));
       return;
     }
-    setSaving(true);
     try {
       const cleanName = name.trim().replace(/\s+/g, " ");
       const cleanRel = relative.trim().replace(/\s+/g, " ");
@@ -140,8 +138,6 @@ function WomanForm({ category }: { category: WomanCategory }) {
       setSaved(res);
     } catch {
       toast(t("unknown", { ns: "errors" }));
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -275,7 +271,7 @@ function WomanForm({ category }: { category: WomanCategory }) {
             {t("add.check_later")}
           </Notice>
         )}
-        <button type="button" className="btn-primary" onClick={save} disabled={saving}>
+        <button type="button" className="btn-primary" onClick={() => void save()}>
           {t("add.save")}
         </button>
       </Main>

@@ -13,6 +13,7 @@ import hmac
 from uuid import uuid4
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.auth.models import User
 from app.auth.security import hash_mpin
@@ -77,7 +78,7 @@ async def seed_phase3() -> None:
                     Beneficiary.status == "ACTIVE",
                     Beneficiary.deleted_at.is_(None),
                 )
-                .order_by(Beneficiary.created_at.asc())
+                .order_by(Beneficiary.created_at.asc(), Beneficiary.pseudonym_id.asc())
                 .limit(10)
             )
         ).all()
@@ -117,22 +118,17 @@ async def seed_phase3() -> None:
             await db.flush()
 
         for idx, ben in enumerate(bens[:4]):
-            existing_hm = await db.scalar(
-                select(HouseholdMember).where(
-                    HouseholdMember.account_id == account.account_id,
-                    HouseholdMember.pseudonym_id == ben.pseudonym_id,
+            await db.execute(
+                pg_insert(HouseholdMember)
+                .values(
+                    link_id=f"HM-SEED-{idx + 1:02d}",
+                    account_id=account.account_id,
+                    pseudonym_id=ben.pseudonym_id,
+                    relation="MOTHER" if ben.beneficiary_type in {"PREGNANT", "LACTATING"} else "CHILD",
+                    category=ben.beneficiary_type,
                 )
+                .on_conflict_do_nothing()
             )
-            if existing_hm is None:
-                db.add(
-                    HouseholdMember(
-                        link_id=f"HM-SEED-{idx + 1:02d}",
-                        account_id=account.account_id,
-                        pseudonym_id=ben.pseudonym_id,
-                        relation="MOTHER" if ben.beneficiary_type in {"PREGNANT", "LACTATING"} else "CHILD",
-                        category=ben.beneficiary_type,
-                    )
-                )
 
         existing_kyc = await db.scalar(
             select(BeneficiaryKycFrs).where(

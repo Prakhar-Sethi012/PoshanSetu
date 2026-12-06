@@ -187,7 +187,6 @@ function MigratedOut() {
   const { navigate, toast } = useStitch();
   const [who, setWho] = useState("");
   const [reason, setReason] = useState(0);
-  const [busy, setBusy] = useState(false);
 
   const handleMigrateOut = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -195,7 +194,6 @@ function MigratedOut() {
       toast("Enter beneficiary pseudonym ID");
       return;
     }
-    setBusy(true);
     try {
       const res = await phase3Client.migrateBeneficiary(who.trim(), {
         direction: "OUT",
@@ -205,8 +203,6 @@ function MigratedOut() {
       setWho("");
     } catch {
       toast("Could not mark beneficiary migrated out");
-    } finally {
-      setBusy(false);
     }
   };
   return (
@@ -287,7 +283,7 @@ function MigratedOut() {
               </label>
               <input id="destination-input" className="w-full min-h-[48px] px-4 rounded-lg bg-surface-container-low text-ink placeholder:text-muted font-outfit text-a-body-md focus:outline-none focus:bg-surface-container transition-colors" placeholder={x("e.g. AWC-GDC-007 or village name")} type="text" />
             </div>
-            <button type="submit" disabled={busy} className="w-full min-h-[52px] mt-1 rounded-lg bg-primary text-on-primary font-outfit text-a-label-lg flex items-center justify-center gap-2 shadow-sm hover:bg-primary-container transition-all active:scale-[0.98]" style={{ backgroundColor: "rgb(11, 127, 138)", color: "rgb(255, 255, 255)", borderRadius: "8px" }}>
+            <button type="submit" className="w-full min-h-[52px] mt-1 rounded-lg bg-primary text-on-primary font-outfit text-a-label-lg flex items-center justify-center gap-2 shadow-sm hover:bg-primary-container transition-all active:scale-[0.98]" style={{ backgroundColor: "rgb(11, 127, 138)", color: "rgb(255, 255, 255)", borderRadius: "8px" }}>
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">how_to_reg</span>
               <span>
                 {x("Mark as Migrated Out")}
