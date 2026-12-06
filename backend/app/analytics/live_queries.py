@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
+import statistics
 from typing import Any
 
 from sqlalchemy import text
@@ -846,3 +847,136 @@ async def query_centre_scorecards(
         )
     )
     return scorecards
+
+
+async def query_accountability_kpis(
+    db: AsyncSession,
+    principal: Principal,
+    *,
+    days: int = 30,
+) -> dict[str, Any]:
+    """Compute aggregate accountability KPIs from clinical_core.cases (zero PII)."""
+    where_sql, params = await _prepare_scope(db, principal)
+    now = get_now()
+    qparams = dict(params)
+    window_sql = ""
+    if days > 0:
+        qparams["cutoff_ts"] = now - timedelta(days=days)
+        window_sql = "AND c.created_at >= :cutoff_ts"
+
+    rows = (
+        await db.execute(
+            text(
+                f"""
+                SELECT c.status,
+                       c.care_level,
+                       c.created_at,
+                       c.acknowledged_at,
+                       c.arrival_verified_at,
+                       c.sla_due_at,
+                       c.escalation_level,
+                       c.closed_at,
+                       c.nrc_facility_id,
+                       c.nrc_admission_date
+                FROM clinical_core.cases c
+                JOIN clinical_core.beneficiaries b ON b.pseudonym_id = c.pseudonym_id
+                WHERE {where_sql}
+                  {window_sql}
+                """
+            ),
+            qparams,
+        )
+    ).mappings().all()
+
+    total_cases = len(rows)
+    acknowledged_count = sum(1 for r in rows if r["acknowledged_at"] is not None)
+    ack_rate_pct = (
+        round(100.0 * acknowledged_count / total_cases, 1) if total_cases > 0 else 0.0
+    )
+
+    action_hours = [
+        max(0.0, (r["acknowledged_at"] - r["created_at"]).total_seconds() / 3600.0)
+        for r in rows
+        if r["acknowledged_at"] is not None and r["created_at"] is not None
+    ]
+    avg_time_to_action_hours = (
+        round(sum(action_hours) / len(action_hours), 1) if action_hours else 0.0
+    )
+    median_time_to_action_hours = (
+        round(statistics.median(action_hours), 1) if action_hours else 0.0
+    )
+
+    referred_statuses = {
+        "REFERRED",
+        "ARRIVED_VERIFIED",
+        "IN_NRC_CARE",
+        "POST_DISCHARGE_FOLLOWUP",
+    }
+    referred_rows = [
+        r
+        for r in rows
+        if (
+            str(r["status"]) in referred_statuses
+            or str(r["care_level"]) == "EXPRESS_LANE_NRC"
+            or r["nrc_facility_id"] is not None
+            or r["nrc_admission_date"] is not None
+            or r["arrival_verified_at"] is not None
+        )
+    ]
+    referred_total = len(referred_rows)
+    arrivals_verified = sum(
+        1 for r in referred_rows if r["arrival_verified_at"] is not None
+    )
+    referral_arrival_rate_pct = (
+        round(100.0 * arrivals_verified / referred_total, 1)
+        if referred_total > 0
+        else 0.0
+    )
+
+    overdue_or_escalated = [
+        r
+        for r in rows
+        if (r["sla_due_at"] is not None and now > r["sla_due_at"])
+        or int(r["escalation_level"] or 0) > 0
+    ]
+    overdue_unacted_count = sum(
+        1
+        for r in rows
+        if (
+            r["sla_due_at"] is not None
+            and now > r["sla_due_at"]
+            and r["acknowledged_at"] is None
+            and r["closed_at"] is None
+            and int(r["escalation_level"] or 0) == 0
+        )
+    )
+    sla_compliant_count = sum(
+        1
+        for r in overdue_or_escalated
+        if (
+            (r["acknowledged_at"] is not None and r["sla_due_at"] is not None and r["acknowledged_at"] <= r["sla_due_at"])
+            or (r["closed_at"] is not None and r["sla_due_at"] is not None and r["closed_at"] <= r["sla_due_at"])
+            or int(r["escalation_level"] or 0) > 0
+        )
+    )
+    sla_escalation_compliance_pct = (
+        round(100.0 * sla_compliant_count / len(overdue_or_escalated), 1)
+        if overdue_or_escalated
+        else 100.0
+    )
+
+    return {
+        "window_days": days,
+        "scope_level": principal.role.value,
+        "computed_at": now.isoformat(),
+        "total_cases": total_cases,
+        "acknowledged_count": acknowledged_count,
+        "ack_rate_pct": ack_rate_pct,
+        "avg_time_to_action_hours": avg_time_to_action_hours,
+        "median_time_to_action_hours": median_time_to_action_hours,
+        "referred_total": referred_total,
+        "arrivals_verified": arrivals_verified,
+        "referral_arrival_rate_pct": referral_arrival_rate_pct,
+        "overdue_unacted_count": overdue_unacted_count,
+        "sla_escalation_compliance_pct": sla_escalation_compliance_pct,
+    }
