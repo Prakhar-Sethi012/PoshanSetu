@@ -309,3 +309,5 @@ def run_gadchiroli_convergence_demo(
         rch_events = [e for e in rch_events if e.awc_id == awc_id]
         awc_visits = [v for v in awc_visits if v.awc_id == awc_id]
     return detect_cross_portal_dropoffs(rch_events, awc_visits, reference_date=ref_date)
+
+

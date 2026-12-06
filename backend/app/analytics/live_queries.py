@@ -329,8 +329,56 @@ async def query_live_supply_forecast(
         elif hb < 11.0:
             anaemic_pw[blk] += 1
 
+    # Live stock balances from clinical_core.stock_ledger (BLOCK + AWC scopes)
+    block_list = sorted(str(b) for b in present_blocks)
+    rutf_stock: dict[str, int] = defaultdict(int)
+    ifa_stock: dict[str, int] = defaultdict(int)
+    stock_rows = (
+        await db.execute(
+            text(
+                f"""
+                WITH awc_blocks AS (
+                    SELECT DISTINCT b.awc_id, b.block_id
+                    FROM clinical_core.beneficiaries b
+                    WHERE {where_sql}
+                ),
+                latest_ledger AS (
+                    SELECT DISTINCT ON (sl.scope_type, sl.scope_id, sl.item_type)
+                           sl.scope_type,
+                           sl.scope_id,
+                           sl.item_type,
+                           sl.balance_after
+                    FROM clinical_core.stock_ledger sl
+                    WHERE sl.item_type IN ('RUTF', 'IFA')
+                    ORDER BY sl.scope_type, sl.scope_id, sl.item_type, sl.recorded_at DESC, sl.entry_id DESC
+                )
+                SELECT
+                    CASE
+                        WHEN ll.scope_type = 'BLOCK' THEN ll.scope_id
+                        ELSE ab.block_id
+                    END AS block_id,
+                    ll.item_type,
+                    ll.balance_after
+                FROM latest_ledger ll
+                LEFT JOIN awc_blocks ab
+                  ON ll.scope_type = 'AWC' AND ll.scope_id = ab.awc_id
+                WHERE (ll.scope_type = 'BLOCK' AND ll.scope_id = ANY(:block_ids))
+                   OR (ll.scope_type = 'AWC' AND ab.block_id IS NOT NULL)
+                """
+            ),
+            {**params, "block_ids": block_list},
+        )
+    ).mappings().all()
+    for srow in stock_rows:
+        blk = str(srow["block_id"])
+        bal = int(srow["balance_after"] or 0)
+        if srow["item_type"] == "RUTF":
+            rutf_stock[blk] += bal
+        elif srow["item_type"] == "IFA":
+            ifa_stock[blk] += bal
+
     forecasts: list[BlockSupplyForecast] = []
-    for blk_id in sorted(str(b) for b in present_blocks):
+    for blk_id in block_list:
         forecasts.append(
             build_block_supply_forecast(
                 block_id=blk_id,
@@ -339,8 +387,8 @@ async def query_live_supply_forecast(
                 complicated_sam_count=comp_sam[blk_id],
                 anaemic_pw_count=anaemic_pw[blk_id],
                 severe_anaemic_pw_count=severe_anaemic_pw[blk_id],
-                current_rutf_stock=0,
-                current_ifa_stock=0,
+                current_rutf_stock=rutf_stock[blk_id],
+                current_ifa_stock=ifa_stock[blk_id],
             )
         )
     return forecasts
@@ -478,3 +526,323 @@ async def query_random_audit_sample(
         "criteria": "NORMAL_VALID_UNFLAGGED",
         "items": items,
     }
+
+
+def _shift_month(year: int, month: int, delta: int) -> tuple[str, date, date]:
+    """Return ('YYYY-MM', first_day, next_month_first_day) shifted by delta months."""
+    total = year * 12 + (month - 1) + delta
+    y, m_zero = divmod(total, 12)
+    m = m_zero + 1
+    start = date(y, m, 1)
+    ny, nm_zero = divmod(total + 1, 12)
+    end = date(ny, nm_zero + 1, 1)
+    return f"{y:04d}-{m:02d}", start, end
+
+
+async def query_centre_scorecards(
+    db: AsyncSession,
+    principal: Principal,
+    *,
+    month: str | None = None,
+    awc_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Aggregate server-side centre scorecards (growth, cases, handovers, quality, 3-month trend), weakest-first."""
+    where_sql, params = await _prepare_scope(db, principal)
+    now = get_now()
+    if month:
+        y_str, m_str = month.split("-")
+        sel_year, sel_month = int(y_str), int(m_str)
+    else:
+        sel_year, sel_month = now.year, now.month
+
+    month_specs = [
+        _shift_month(sel_year, sel_month, -2),
+        _shift_month(sel_year, sel_month, -1),
+        _shift_month(sel_year, sel_month, 0),
+    ]
+    target_label, target_start, target_end = month_specs[-1]
+    trend_start = month_specs[0][1]
+
+    awc_filter_sql = "AND b.awc_id = :filter_awc_id" if awc_id else ""
+    qparams = {
+        **params,
+        "trend_start": trend_start,
+        "target_start": target_start,
+        "target_end": target_end,
+    }
+    if awc_id:
+        qparams["filter_awc_id"] = awc_id
+
+    awc_rows = (
+        await db.execute(
+            text(
+                f"""
+                SELECT DISTINCT b.awc_id, b.sector_id, b.block_id
+                FROM clinical_core.beneficiaries b
+                WHERE {where_sql}
+                  {awc_filter_sql}
+                ORDER BY b.awc_id ASC
+                """
+            ),
+            qparams,
+        )
+    ).mappings().all()
+
+    if not awc_rows:
+        return []
+
+    awc_ids = [str(r["awc_id"]) for r in awc_rows]
+    meta_by_awc = {
+        str(r["awc_id"]): {
+            "sector_id": str(r["sector_id"]),
+            "block_id": str(r["block_id"]),
+        }
+        for r in awc_rows
+    }
+    qparams["awc_ids"] = awc_ids
+
+    # 1. Growth monitoring & clinical flags across the 3-month window
+    meas_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT m.awc_id,
+                       to_char(m.measurement_date, 'YYYY-MM') AS ym,
+                       m.quality_status,
+                       ev.tier1_flags_json
+                FROM clinical_core.measurements m
+                LEFT JOIN LATERAL (
+                    SELECT ev.tier1_flags_json
+                    FROM clinical_core.clinical_evaluations ev
+                    WHERE ev.measurement_id = m.measurement_id
+                    ORDER BY ev.evaluated_at DESC
+                    LIMIT 1
+                ) ev ON TRUE
+                WHERE m.awc_id = ANY(:awc_ids)
+                  AND m.measurement_date >= :trend_start
+                  AND m.measurement_date < :target_end
+                """
+            ),
+            qparams,
+        )
+    ).mappings().all()
+
+    gm_stats: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    trend_meas: dict[tuple[str, str], dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for r in meas_rows:
+        a = str(r["awc_id"])
+        ym = str(r["ym"])
+        flags = _parse_flags(r["tier1_flags_json"])
+        is_sam = (
+            ClinicalFlag.SAM_UNCOMPLICATED.value in flags
+            or ClinicalFlag.SAM_COMPLICATED.value in flags
+        )
+        is_mam = ClinicalFlag.MAM.value in flags
+        trend_meas[(a, ym)]["measured_count"] += 1
+        if is_sam:
+            trend_meas[(a, ym)]["sam_count"] += 1
+        if ym == target_label:
+            gm_stats[a]["measured_count"] += 1
+            if str(r["quality_status"]) == "VALID":
+                gm_stats[a]["valid_count"] += 1
+            else:
+                gm_stats[a]["flagged_count"] += 1
+            if is_sam:
+                gm_stats[a]["sam_count"] += 1
+            if is_mam:
+                gm_stats[a]["mam_count"] += 1
+
+    # 2. Cases breakdown
+    case_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT c.awc_id, c.status, COUNT(*) AS cnt
+                FROM clinical_core.cases c
+                WHERE c.awc_id = ANY(:awc_ids)
+                GROUP BY c.awc_id, c.status
+                """
+            ),
+            qparams,
+        )
+    ).mappings().all()
+    case_stats: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for r in case_rows:
+        a = str(r["awc_id"])
+        st = str(r["status"])
+        cnt = int(r["cnt"])
+        if st in {"FLAGGED", "PENDING_REMEASURE", "CONFIRMED_CASE", "IN_FOLLOWUP"}:
+            case_stats[a]["open_cases"] += cnt
+        elif st in {"REFERRED", "ARRIVED_VERIFIED"}:
+            case_stats[a]["referred_cases"] += cnt
+        elif st == "IN_NRC_CARE":
+            case_stats[a]["in_nrc_cases"] += cnt
+        elif st == "POST_DISCHARGE_FOLLOWUP":
+            case_stats[a]["discharged_cases"] += cnt
+        elif st.startswith("CLOSED_"):
+            case_stats[a]["closed_cases"] += cnt
+
+    # 3. Handovers across 3-month window
+    ho_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT h.awc_id,
+                       to_char(h.initiated_at, 'YYYY-MM') AS ym,
+                       h.status,
+                       h.flagged_for_review
+                FROM clinical_core.handover_events h
+                WHERE h.awc_id = ANY(:awc_ids)
+                  AND h.initiated_at >= :trend_start
+                  AND h.initiated_at < :target_end
+                """
+            ),
+            qparams,
+        )
+    ).mappings().all()
+    ho_stats: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    trend_ho: dict[tuple[str, str], int] = defaultdict(int)
+    for r in ho_rows:
+        a = str(r["awc_id"])
+        ym = str(r["ym"])
+        st = str(r["status"])
+        is_confirmed = st in {"VERIFIED_COMPLETED", "VERIFIED_BY_ASHA_COSIGN"}
+        if is_confirmed:
+            trend_ho[(a, ym)] += 1
+        if ym == target_label:
+            ho_stats[a]["total_handovers"] += 1
+            if is_confirmed:
+                ho_stats[a]["confirmed_count"] += 1
+            elif st == "DISPUTED":
+                ho_stats[a]["disputed_count"] += 1
+            elif st == "FALLBACK_COMPLETED":
+                ho_stats[a]["fallback_completed_count"] += 1
+            if bool(r["flagged_for_review"]) or st == "FLAGGED_FOR_REVIEW":
+                ho_stats[a]["flagged_for_review_count"] += 1
+
+    # 4. Quality scores, supervision visits, open grievances & fraud alerts
+    qual_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT DISTINCT ON (q.awc_id) q.awc_id, q.quality_score
+                FROM clinical_core.awc_quality_scores q
+                WHERE q.awc_id = ANY(:awc_ids)
+                ORDER BY q.awc_id, q.computed_date DESC
+                """
+            ),
+            qparams,
+        )
+    ).mappings().all()
+    qual_map = {str(r["awc_id"]): float(r["quality_score"]) for r in qual_rows}
+
+    sup_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT DISTINCT ON (sv.awc_id) sv.awc_id, sv.score_pct
+                FROM clinical_core.supervision_visits sv
+                WHERE sv.awc_id = ANY(:awc_ids)
+                  AND sv.visited_at >= :target_start
+                  AND sv.visited_at < :target_end
+                ORDER BY sv.awc_id, sv.visited_at DESC
+                """
+            ),
+            qparams,
+        )
+    ).mappings().all()
+    sup_map = {str(r["awc_id"]): int(r["score_pct"]) for r in sup_rows}
+
+    grv_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT g.awc_id, COUNT(*) AS cnt
+                FROM clinical_core.grievance_tickets g
+                WHERE g.awc_id = ANY(:awc_ids)
+                  AND g.status != 'RESOLVED'
+                GROUP BY g.awc_id
+                """
+            ),
+            qparams,
+        )
+    ).mappings().all()
+    grv_map = {str(r["awc_id"]): int(r["cnt"]) for r in grv_rows}
+
+    frd_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT f.awc_id, COUNT(*) AS cnt
+                FROM clinical_core.handover_anticollusion_alerts f
+                WHERE f.awc_id = ANY(:awc_ids)
+                  AND f.status = 'OPEN'
+                GROUP BY f.awc_id
+                """
+            ),
+            qparams,
+        )
+    ).mappings().all()
+    frd_map = {str(r["awc_id"]): int(r["cnt"]) for r in frd_rows}
+
+    scorecards: list[dict[str, Any]] = []
+    for a in awc_ids:
+        gm = gm_stats[a]
+        cs = case_stats[a]
+        ho = ho_stats[a]
+        if a in qual_map:
+            q_score = qual_map[a]
+        elif gm["measured_count"] > 0:
+            q_score = round(100.0 * gm["valid_count"] / gm["measured_count"], 1)
+        else:
+            q_score = 100.0
+
+        trend = [
+            {
+                "month": ym_label,
+                "measured_count": trend_meas[(a, ym_label)]["measured_count"],
+                "confirmed_rations": trend_ho[(a, ym_label)],
+                "sam_count": trend_meas[(a, ym_label)]["sam_count"],
+            }
+            for ym_label, _, _ in month_specs
+        ]
+        open_grv = grv_map.get(a, 0)
+        open_frd = frd_map.get(a, 0)
+        scorecards.append(
+            {
+                "awc_id": a,
+                "sector_id": meta_by_awc[a]["sector_id"],
+                "block_id": meta_by_awc[a]["block_id"],
+                "month": target_label,
+                "measured_count": gm["measured_count"],
+                "valid_count": gm["valid_count"],
+                "flagged_count": gm["flagged_count"],
+                "sam_count": gm["sam_count"],
+                "mam_count": gm["mam_count"],
+                "open_cases": cs["open_cases"],
+                "referred_cases": cs["referred_cases"],
+                "in_nrc_cases": cs["in_nrc_cases"],
+                "discharged_cases": cs["discharged_cases"],
+                "closed_cases": cs["closed_cases"],
+                "total_handovers": ho["total_handovers"],
+                "confirmed_count": ho["confirmed_count"],
+                "disputed_count": ho["disputed_count"],
+                "flagged_for_review_count": ho["flagged_for_review_count"],
+                "fallback_completed_count": ho["fallback_completed_count"],
+                "quality_score": q_score,
+                "visited_this_month": a in sup_map,
+                "last_visit_score_pct": sup_map.get(a),
+                "open_grievances_count": open_grv,
+                "open_fraud_alerts_count": open_frd,
+                "trend": trend,
+            }
+        )
+
+    scorecards.sort(
+        key=lambda x: (
+            x["quality_score"],
+            -(x["open_grievances_count"] + x["open_fraud_alerts_count"] + x["open_cases"]),
+            x["awc_id"],
+        )
+    )
+    return scorecards

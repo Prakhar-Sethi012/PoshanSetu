@@ -13,6 +13,7 @@ from app.auth.security import (
     hash_refresh_token,
     refresh_expiry_from_now,
 )
+from app.auth import otp_store as auth_otp_store
 from app.cases.tasks import run_sla_watchdog
 from app.cases.triage_controls import reset_local_mo_caps, reset_mo_caps_async
 from app.consent import otp_store as consent_otp_store
@@ -27,6 +28,7 @@ from app.demo.schemas import (
 )
 from app.handovers import otp_store as handover_otp_store
 from app.handovers.tasks import run_handover_anticollusion_check
+from app.ml_ranker.scorer import set_tier2_mode
 from app.shared import clock
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import Principal, set_system_rls_context
@@ -56,9 +58,11 @@ def reset_mo_cap_store() -> None:
 async def _clear_otp_stores() -> None:
     consent_otp_store._LOCAL_OTP_FALLBACK.clear()
     handover_otp_store._LOCAL_HANDOVER_OTP.clear()
+    auth_otp_store._LOCAL_AUTH_OTP.clear()
+    auth_otp_store._LOCAL_AUTH_COOLDOWN.clear()
     try:
         client = get_async_redis_client()
-        for pattern in ("consent:otp:*", "handover:otp:*"):
+        for pattern in ("consent:otp:*", "handover:otp:*", "auth:otp:*"):
             keys = [k async for k in client.scan_iter(pattern)]
             if keys:
                 await client.delete(*keys)
@@ -74,6 +78,8 @@ class DemoService:
     ) -> DemoSwitchRoleResponse:
         await set_system_rls_context(db)
         persona_id, scope_field, default_scope = _DEMO_PERSONAS[req.role]
+        if req.role == Role.PHC_MO and req.persona_id in {"demo-mo-01", "demo-phc-01"}:
+            persona_id = req.persona_id
         effective_scope = (req.scope_id or default_scope).strip()
 
         scope_kwargs = {
@@ -194,6 +200,7 @@ class DemoService:
         await set_system_rls_context(db)
         clock.reset_time_offset()
         await reset_mo_caps_async()
+        set_tier2_mode(None)
         await _clear_otp_stores()
         await reset_rate_limits()
 

@@ -17,6 +17,7 @@ export interface OutboxItem {
   payload: Record<string, unknown>;
   label: string;
   state: OutboxState;
+  conflict?: boolean;
 }
 
 type Owner = { role: string; user_id: string };
@@ -65,7 +66,9 @@ let flushing: Promise<void> | null = null;
 export function flushOutbox(owner: Owner, retryProblems = false): Promise<void> {
   flushing ??= (async () => {
     const queue = readOutbox(owner).filter(
-      (item) => item.state === "waiting" || (retryProblems && item.state === "problem"),
+      (item) =>
+        !item.conflict &&
+        (item.state === "waiting" || (retryProblems && item.state === "problem")),
     );
     for (const item of queue) {
       const { client_event_id, event_type, captured_at_device_utc, payload } = item;
@@ -79,16 +82,90 @@ export function flushOutbox(owner: Owner, retryProblems = false): Promise<void> 
         if (!result) continue; // No answer for this record: keep it waiting.
         const states = { APPLIED: "sent", DUPLICATE_SKIPPED: "already", CONFLICT: "problem" } as const;
         finish(owner, client_event_id, states[result.status]);
+        if (result.status === "CONFLICT") {
+          store(
+            owner,
+            readOutbox(owner).map((queued) =>
+              queued.client_event_id === client_event_id ? { ...queued, conflict: true } : queued,
+            ),
+          );
+        }
       } catch (error) {
         const rejected = error instanceof ApiError && [403, 409, 422].includes(error.status);
         if (!rejected) return; // No server or signed out: try again later.
         finish(owner, client_event_id, "problem");
+        if (error instanceof ApiError && error.status === 409) {
+          store(
+            owner,
+            readOutbox(owner).map((queued) =>
+              queued.client_event_id === client_event_id ? { ...queued, conflict: true } : queued,
+            ),
+          );
+        }
       }
     }
+
   })().finally(() => {
     flushing = null;
   });
   return flushing;
+}
+
+export function pendingOutboxCount(owner: Owner): number {
+  return readOutbox(owner).filter(
+    (item) => item.state === "waiting" || item.state === "problem",
+  ).length;
+}
+
+function countAllPendingOutboxItems(): number {
+  if (typeof localStorage === "undefined") return 0;
+  let total = 0;
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (!key?.toLowerCase().includes("outbox")) continue;
+    const items = readJson<OutboxItem[]>(key, []);
+    total += items.filter((item) => item.state === "waiting" || item.state === "problem").length;
+  }
+  return total;
+}
+
+let onlineListenerRegistered = false;
+if (typeof window !== "undefined" && !onlineListenerRegistered) {
+  window.addEventListener("online", () => {
+    const principal = apiClient.getPrincipal();
+    if (!principal) return;
+    void flushOutbox({ role: principal.role, user_id: principal.user_id }, true).catch(
+      (error: unknown) => console.error("Automatic outbox flush failed", error),
+    );
+  });
+  onlineListenerRegistered = true;
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("poshan:session-cleared", (event: Event) => {
+    const detail = (event as CustomEvent<Owner | null>).detail;
+    const pending = detail?.role && detail.user_id
+      ? pendingOutboxCount(detail)
+      : countAllPendingOutboxItems();
+    if (pending > 0) {
+      const message = `${pending} offline record(s) remain queued locally for sync.`;
+      window.dispatchEvent(new CustomEvent("poshan:logout-notice", {
+        detail: { message },
+      }));
+      if (typeof document !== "undefined" && document.body) {
+        document.getElementById("poshan-outbox-logout-notice")?.remove();
+        const notice = document.createElement("div");
+        notice.id = "poshan-outbox-logout-notice";
+        notice.setAttribute("role", "status");
+        notice.setAttribute("aria-live", "polite");
+        notice.className =
+          "fixed bottom-4 left-4 right-4 z-[100] mx-auto max-w-lg rounded-xl bg-slate-900 p-4 text-sm font-semibold text-white shadow-xl";
+        notice.textContent = message;
+        document.body.appendChild(notice);
+        window.setTimeout(() => notice.remove(), 8000);
+      }
+    }
+  });
 }
 
 /** Keeps the record on the phone first, then tries to send it. Null means it could not be kept. */

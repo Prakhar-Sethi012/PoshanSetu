@@ -13,7 +13,6 @@ import type {
   ConsentHistoryResponse,
   MeasurementListResponse,
 } from "../../../api/types";
-import { newEventId } from "../../../core/outbox";
 import { Choices, Notice, Tag, TextField } from "../../../core/ui/forms";
 import { Icon } from "../../../core/ui/Icon";
 import { Empty, FieldError, Header, LanguageSelect, Main, Screen, SectionTitle } from "../../../core/ui/layout";
@@ -81,9 +80,9 @@ export default function AshaReferralsPage() {
 
   const markAccompanied = (caseId: string) =>
     void submit.run(async () => {
-      await apiClient.post(`/api/v1/cases/${encodeURIComponent(caseId)}/acknowledge`, {
-        notes: "ASHA accompanied family to PHC/NRC",
-        transition_key: newEventId(),
+      await apiClient.post(`/api/v1/cases/${encodeURIComponent(caseId)}/escort`, {
+        escort_status: "ACCOMPANIED",
+        escort_notes: "ASHA accompanied family to PHC/NRC",
       });
       updateEscortTracking({
         case_id: caseId,
@@ -92,13 +91,15 @@ export default function AshaReferralsPage() {
       });
       setDelayCaseId(null);
       toast(t("asha.escort_accompanied_done"));
+      reload();
     });
 
   const submitDelay = (caseId: string) =>
     void submit.run(async () => {
-      await apiClient.post(`/api/v1/cases/${encodeURIComponent(caseId)}/acknowledge`, {
-        notes: `ASHA escort delayed (${barrier})${delayNote.trim() ? `: ${delayNote.trim()}` : ""}`,
-        transition_key: newEventId(),
+      await apiClient.post(`/api/v1/cases/${encodeURIComponent(caseId)}/escort`, {
+        escort_status: "DELAYED",
+        escort_barrier_reason: barrier,
+        escort_notes: delayNote.trim() || undefined,
       });
       updateEscortTracking({
         case_id: caseId,
@@ -110,6 +111,7 @@ export default function AshaReferralsPage() {
       setDelayCaseId(null);
       setDelayNote("");
       toast(t("asha.escort_delayed_done"));
+      reload();
     });
 
   const homeReferrals = portal.ashaVisits.filter((v) => v.status === "REFERRED_PHC");
@@ -141,8 +143,25 @@ export default function AshaReferralsPage() {
             if (rows.length === 0) return <Empty>{t("work.none")}</Empty>;
             return rows.map(({ item, sig8, growth, consentActive }) => {
               const { name, mother } = namesOf(item);
-              const escort = portal.escorts[item.case_id];
+              const escortStatus =
+                ("escort_status" in item && item.escort_status) ||
+                portal.escorts[item.case_id]?.status ||
+                null;
+              const escortBarrier =
+                ("escort_barrier_reason" in item && item.escort_barrier_reason) ||
+                portal.escorts[item.case_id]?.barrier_reason ||
+                null;
+              const isDischarged =
+                item.status === "POST_DISCHARGE_FOLLOWUP" || item.status.startsWith("CLOSED_");
               const careNote = portal.counterReferrals[item.case_id];
+              const liveCareText =
+                ("counter_referral_note" in item && item.counter_referral_note) ||
+                careNote?.care_note ||
+                null;
+              const liveFeedText =
+                ("counter_referral_feeding_plan" in item && item.counter_referral_feeding_plan) ||
+                careNote?.feeding_instructions ||
+                null;
               const open = expandedCaseId === item.case_id;
               return (
                 <article key={item.case_id} className="card flex flex-col gap-3 p-4">
@@ -164,55 +183,57 @@ export default function AshaReferralsPage() {
                     <Tag tone={item.status === "ARRIVED_VERIFIED" || item.status === "IN_NRC_CARE" ? "ok" : "warn"}>
                       {t(`status.${item.status}`)}
                     </Tag>
-                    {escort?.status === "ACCOMPANIED" && (
+                    {escortStatus === "ACCOMPANIED" && (
                       <Tag tone="ok">{t("asha.escort_status_ACCOMPANIED")}</Tag>
                     )}
-                    {escort?.status === "DELAYED" && (
+                    {escortStatus === "DELAYED" && (
                       <Tag tone="danger">
                         {t("asha.escort_status_DELAYED")}:{" "}
-                        {escort.barrier_reason ? t(`asha.barrier_${escort.barrier_reason}`) : ""}
+                        {escortBarrier ? t(`asha.barrier_${escortBarrier}`) : ""}
                       </Tag>
                     )}
                   </div>
 
-                  {/* The chosen answer stays filled in (green or red), so the ASHA sees what she picked. */}
-                  <div className="grid grid-cols-2 gap-2">
-                    {(() => {
-                      const accompanied = escort?.status === "ACCOMPANIED";
-                      const delayed = escort?.status === "DELAYED" || delayCaseId === item.case_id;
-                      return (
-                        <>
-                          <button
-                            type="button"
-                            aria-pressed={accompanied}
-                            className={`flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border-2 px-2 text-sm font-bold leading-tight transition-colors ${
-                              accompanied ? "border-green-700 bg-green-700 text-white" : "border-brand-dark bg-card text-ink"
-                            }`}
-                            disabled={submit.busy || accompanied}
-                            onClick={() => {
-                              setDelayCaseId(null);
-                              markAccompanied(item.case_id);
-                            }}
-                          >
-                            {accompanied && <Icon name="check" size={18} />}
-                            {t("asha.accompanied_btn")}
-                          </button>
-                          <button
-                            type="button"
-                            aria-pressed={delayed}
-                            className={`flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border-2 px-2 text-sm font-bold leading-tight transition-colors ${
-                              delayed && !accompanied ? "border-red-700 bg-red-700 text-white" : "border-brand-dark bg-card text-ink"
-                            }`}
-                            disabled={submit.busy}
-                            onClick={() => setDelayCaseId((cur) => (cur === item.case_id ? null : item.case_id))}
-                          >
-                            {delayed && !accompanied && <Icon name="check" size={18} />}
-                            {t("asha.escort_delayed_btn")}
-                          </button>
-                        </>
-                      );
-                    })()}
-                  </div>
+                  {/* Hide escort actions on already-discharged cases (e.g. POST_DISCHARGE_FOLLOWUP / CLOSED_*). */}
+                  {!isDischarged && (
+                    <div className="grid grid-cols-2 gap-2">
+                      {(() => {
+                        const accompanied = escortStatus === "ACCOMPANIED";
+                        const delayed = escortStatus === "DELAYED" || delayCaseId === item.case_id;
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              aria-pressed={accompanied}
+                              className={`flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border-2 px-2 text-sm font-bold leading-tight transition-colors ${
+                                accompanied ? "border-green-700 bg-green-700 text-white" : "border-brand-dark bg-card text-ink"
+                              }`}
+                              disabled={submit.busy || accompanied}
+                              onClick={() => {
+                                setDelayCaseId(null);
+                                markAccompanied(item.case_id);
+                              }}
+                            >
+                              {accompanied && <Icon name="check" size={18} />}
+                              {t("asha.accompanied_btn")}
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={delayed}
+                              className={`flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border-2 px-2 text-sm font-bold leading-tight transition-colors ${
+                                delayed && !accompanied ? "border-red-700 bg-red-700 text-white" : "border-brand-dark bg-card text-ink"
+                              }`}
+                              disabled={submit.busy}
+                              onClick={() => setDelayCaseId((cur) => (cur === item.case_id ? null : item.case_id))}
+                            >
+                              {delayed && !accompanied && <Icon name="check" size={18} />}
+                              {t("asha.escort_delayed_btn")}
+                            </button>
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
 
                   {delayCaseId === item.case_id && (
                     <div className="flex flex-col gap-3 rounded-xl border border-line bg-canvas p-3">
@@ -274,13 +295,16 @@ export default function AshaReferralsPage() {
                         <GrowthTable items={growth} />
                       </div>
                       {consentActive ? (
-                        careNote ? (
+                        liveCareText ? (
                           <div className="rounded-xl bg-brand-soft p-3 text-sm">
                             <p className="font-bold text-brand-dark">{t("asha.counter_referral_note")}</p>
-                            <p className="mt-1">{careNote.care_note}</p>
-                            <p className="mt-1 text-xs text-muted">
-                              {careNote.feeding_instructions} · {careNote.signed_by}
-                            </p>
+                            <p className="mt-1">{liveCareText}</p>
+                            {liveFeedText && (
+                              <p className="mt-1 text-xs text-muted">
+                                {liveFeedText}
+                                {careNote?.signed_by ? ` · ${careNote.signed_by}` : ""}
+                              </p>
+                            )}
                           </div>
                         ) : (
                           <p className="text-sm text-muted">{t("asha.no_counter_note")}</p>

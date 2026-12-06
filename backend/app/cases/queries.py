@@ -34,6 +34,7 @@ from app.cases.schemas import (
     PostDischargeTimelineResponse,
 )
 from app.cases.triage_controls import get_mo_daily_cap_limit, get_mo_urgent_cap_count
+from app.consent.service import active_consent_filters
 from app.handovers.qr import sign_referral_slip_qr
 from app.identity.crypto import decrypt_pii
 from app.identity.models import BeneficiaryPii, ConsentGrant
@@ -85,6 +86,50 @@ class CaseQueryService:
             action="CASE_READ",
             target_id=case_id,
             payload={"role": principal.role.value},
+        )
+        await db.commit()
+        return await project_case_detail(db, principal, case)
+
+    async def get_case_by_referral_code(
+        self, db: AsyncSession, principal: Principal, sig8: str
+    ) -> CaseDetailProjection:
+        await apply_rls_context(db, principal)
+        normalized = sig8.strip().upper()
+        if not normalized:
+            raise HTTPException(status_code=400, detail="Referral code sig8 is required")
+        if ":" in normalized:
+            normalized = normalized.split(":")[-1]
+
+        case = await db.scalar(
+            select(CaseRecord).where(
+                func.upper(CaseRecord.referral_qr_sig8) == normalized
+            )
+        )
+        if case is None:
+            referred_cases = (
+                await db.scalars(
+                    select(CaseRecord).where(
+                        CaseRecord.status == CaseStatus.REFERRED.value
+                    )
+                )
+            ).all()
+            for candidate in referred_cases:
+                _, computed_sig8 = sign_referral_slip_qr(
+                    candidate.case_id, candidate.pseudonym_id
+                )
+                if computed_sig8.upper() == normalized:
+                    case = candidate
+                    break
+        if case is None:
+            raise HTTPException(
+                status_code=404, detail="Case not found for referral code"
+            )
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CASE_REFERRAL_LOOKUP",
+            target_id=case.case_id,
+            payload={"role": principal.role.value, "sig8": normalized},
         )
         await db.commit()
         return await project_case_detail(db, principal, case)
@@ -174,8 +219,8 @@ class CaseQueryService:
                     )
                     .where(
                         BeneficiaryPii.pseudonym_id.in_(pids),
-                        ConsentGrant.status == "ACTIVE",
                         ConsentGrant.phc_referral_sharing.is_(True),
+                        *active_consent_filters(clock.get_now()),
                     )
                 )
             ).all()
@@ -189,6 +234,16 @@ class CaseQueryService:
                 )
             ).all()
             pii_map = {row.pseudonym_id: row for row in pii_rows}
+            consented_pids = (
+                await db.scalars(
+                    select(ConsentGrant.pseudonym_id).where(
+                        ConsentGrant.pseudonym_id.in_(pids),
+                        ConsentGrant.phc_referral_sharing.is_(True),
+                        *active_consent_filters(clock.get_now()),
+                    )
+                )
+            ).all()
+            active_consent_pids = set(consented_pids)
 
         items: list[CaseListItemProjection] = [
             project_case_list_item(
@@ -213,11 +268,9 @@ class CaseQueryService:
     ) -> PostDischargeTimelineResponse:
         case = await fetch_scoped_case(db, principal, case_id)
 
-        redacted = False
-        if principal.role == Role.PHC_MO:
-            consented = await get_active_phc_consent(db, case.pseudonym_id)
-            if consented is None:
-                redacted = True
+        consented_row = await get_active_phc_consent(db, case.pseudonym_id)
+        phc_consented = consented_row is not None
+        redacted = principal.role == Role.PHC_MO and not phc_consented
 
         tasks = (
             await db.scalars(
@@ -241,6 +294,10 @@ class CaseQueryService:
             admission_weight_kg=None if redacted else case.admission_weight_kg,
             discharge_weight_kg=None if redacted else case.discharge_weight_kg,
             target_weight_kg=None if redacted else case.target_weight_kg,
+            counter_referral_note=case.counter_referral_note if phc_consented else None,
+            counter_referral_feeding_plan=case.counter_referral_feeding_plan if phc_consented else None,
+            counter_referral_signed_by=None if redacted else case.counter_referral_signed_by,
+            counter_referral_signed_at=None if redacted else case.counter_referral_signed_at,
             tasks=[
                 PostDischargeTaskItem(
                     task_id=t.task_id,
@@ -368,18 +425,24 @@ class CaseQueryService:
         if principal.block_id:
             block_ids.add(principal.block_id)
         batch_triage_active = False
+        shadow_mode_until: datetime | None = None
         if block_ids:
-            active_batch = await db.scalar(
-                select(BlockTriageState).where(
-                    BlockTriageState.block_id.in_(list(block_ids)),
-                    BlockTriageState.batch_triage_active.is_(True),
+            block_states = (
+                await db.scalars(
+                    select(BlockTriageState).where(
+                        BlockTriageState.block_id.in_(list(block_ids)),
+                    )
                 )
-            )
-            if active_batch is not None and (
-                active_batch.batch_triage_expires_at is None
-                or active_batch.batch_triage_expires_at > now
-            ):
-                batch_triage_active = True
+            ).all()
+            for state in block_states:
+                if state.batch_triage_active and (
+                    state.batch_triage_expires_at is None
+                    or state.batch_triage_expires_at > now
+                ):
+                    batch_triage_active = True
+                if state.shadow_mode_until is not None and state.shadow_mode_until > now:
+                    if shadow_mode_until is None or state.shadow_mode_until > shadow_mode_until:
+                        shadow_mode_until = state.shadow_mode_until
 
         return PhcInboxResponse(
             express_lane=express_lane,
@@ -389,6 +452,8 @@ class CaseQueryService:
             daily_cap_used=await get_mo_urgent_cap_count(mo_id, now),
             daily_cap_limit=get_mo_daily_cap_limit(),
             batch_triage_active=batch_triage_active,
+            shadow_mode_until=shadow_mode_until,
+            shadow_mode_active=shadow_mode_until is not None,
         )
 
     async def get_referral_qr(

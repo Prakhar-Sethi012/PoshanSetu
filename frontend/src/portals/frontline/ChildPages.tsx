@@ -1,7 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
+import {
+  getBeneficiaryImmunizations,
+  seedImmunizationSchedule,
+  upsertImmunizationRecord,
+} from "../../api/phase4Client";
+import type {
+  BeneficiaryImmunizationsResponse,
+  ImmunizationRecordItem,
+  ImmunizationUpsertInput,
+} from "../../api/phase4Types";
 import type {
   BeneficiaryDetailNamedResponse,
   BeneficiaryDetailResponse,
@@ -194,6 +204,7 @@ export function ChildProfilePage() {
                   <h2 className="mb-2 font-bold">{t("person.growth")}</h2>
                   <GrowthTable items={growth.items.filter((item) => item.pseudonym_id === pid)} />
                 </section>
+                <ImmunizationPanel pseudonymId={pid} />
                 <Link to={`${base}/consent`} className="card flex min-h-[60px] items-center gap-3 px-4">
                   <span className="flex-1 font-bold">{t("consent.title")}</span>
                   <Tag tone={consent.active_consent ? "ok" : "grey"}>
@@ -224,6 +235,166 @@ export function ChildProfilePage() {
         </LoadView>
       </Main>
     </Screen>
+  );
+}
+
+const UIP_VACCINE_CODES: ImmunizationUpsertInput["vaccine_code"][] = [
+  "BCG", "OPV_0", "HEP_B_BIRTH", "OPV_1", "PENTA_1", "ROTA_1", "IPV_1",
+  "PENTA_2", "ROTA_2", "PENTA_3", "IPV_2", "MR_1", "MR_2", "DPT_BOOSTER", "TD_1", "TD_2",
+];
+
+function isUipVaccineCode(code: string): code is ImmunizationUpsertInput["vaccine_code"] {
+  return UIP_VACCINE_CODES.some((vaccineCode) => vaccineCode === code);
+}
+
+export function ImmunizationPanel({ pseudonymId }: { pseudonymId: string }) {
+  const [data, setData] = useState<BeneficiaryImmunizationsResponse | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, {
+    status: ImmunizationUpsertInput["status"];
+    administered_date: string;
+    batch_number: string;
+    notes: string;
+  }>>({});
+
+  const refresh = async () => {
+    setError("");
+    try {
+      setData(await getBeneficiaryImmunizations(pseudonymId));
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Could not load vaccines.");
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    setData(null);
+    setError("");
+    void getBeneficiaryImmunizations(pseudonymId)
+      .then((response) => {
+        if (active) setData(response);
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Could not load vaccines.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [pseudonymId]);
+
+  const seed = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await seedImmunizationSchedule(pseudonymId);
+      await refresh();
+    } catch (seedError) {
+      setError(seedError instanceof Error ? seedError.message : "Could not generate the UIP schedule.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async (
+    record: ImmunizationRecordItem,
+    draft: {
+      status: ImmunizationUpsertInput["status"];
+      administered_date: string;
+      batch_number: string;
+      notes: string;
+    },
+  ) => {
+    if (!isUipVaccineCode(record.vaccine_code)) {
+      setError(`Unsupported vaccine code: ${record.vaccine_code}`);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await upsertImmunizationRecord({
+        pseudonym_id: pseudonymId,
+        vaccine_code: record.vaccine_code,
+        dose_number: record.dose_number,
+        due_date: record.due_date,
+        status: draft.status,
+        administered_date: draft.administered_date || null,
+        batch_number: draft.batch_number.trim() || null,
+        notes: draft.notes.trim() || null,
+      });
+      await refresh();
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Could not save vaccine record.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card flex flex-col gap-3 p-4">
+      <h2 className="font-bold">Immunization registry</h2>
+      {data && (
+        <div className="flex flex-wrap gap-2 text-sm">
+          <Tag tone="ok">Administered: {data.summary.administered}</Tag>
+          <Tag tone="warn">Due: {data.summary.due}</Tag>
+          <Tag tone={data.summary.overdue > 0 ? "danger" : "grey"}>Overdue: {data.summary.overdue}</Tag>
+        </div>
+      )}
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      {data?.records.length === 0 && (
+        <button type="button" className="btn-primary" disabled={busy} onClick={() => void seed()}>
+          Generate UIP Schedule
+        </button>
+      )}
+      {data?.records.map((record) => {
+        const draft = drafts[record.immunization_id] ?? {
+          status: record.status,
+          administered_date: record.administered_date ?? "",
+          batch_number: record.batch_number ?? "",
+          notes: record.notes ?? "",
+        };
+        return (
+          <article key={record.immunization_id} className="space-y-2 border-t border-line pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-bold">{record.vaccine_code} · dose {record.dose_number}</p>
+              <div className="flex gap-2">
+                <Tag tone={record.status === "ADMINISTERED" ? "ok" : "warn"}>{record.status}</Tag>
+                {record.is_overdue && <Tag tone="danger">Overdue</Tag>}
+              </div>
+            </div>
+            <p className="text-sm text-muted">Due {record.due_date}{record.administered_date ? ` · Given ${record.administered_date}` : ""}</p>
+            <label className="block text-sm font-semibold">Record / Update
+              <select className="mt-1 w-full rounded-lg border border-line bg-card p-3" value={draft.status}
+                onChange={(event) => setDrafts({
+                  ...drafts,
+                  [record.immunization_id]: { ...draft, status: event.currentTarget.value as ImmunizationUpsertInput["status"] },
+                })}>
+                <option value="DUE">DUE</option><option value="ADMINISTERED">ADMINISTERED</option>
+                <option value="MISSED">MISSED</option><option value="CONTRAINDICATED">CONTRAINDICATED</option>
+              </select>
+            </label>
+            <input aria-label={`${record.vaccine_code} administered date`} type="date" className="w-full rounded-lg border border-line bg-card p-3"
+              value={draft.administered_date} onChange={(event) => setDrafts({
+                ...drafts,
+                [record.immunization_id]: { ...draft, administered_date: event.currentTarget.value },
+              })} />
+            <input aria-label={`${record.vaccine_code} batch number`} className="w-full rounded-lg border border-line bg-card p-3"
+              placeholder="Batch number (optional)" value={draft.batch_number} onChange={(event) => setDrafts({
+                ...drafts,
+                [record.immunization_id]: { ...draft, batch_number: event.currentTarget.value },
+              })} />
+            <textarea aria-label={`${record.vaccine_code} notes`} className="w-full rounded-lg border border-line bg-card p-3"
+              placeholder="Notes (optional)" rows={2} value={draft.notes} onChange={(event) => setDrafts({
+                ...drafts,
+                [record.immunization_id]: { ...draft, notes: event.currentTarget.value },
+              })} />
+            <button type="button" className="btn-outline w-full" disabled={busy} onClick={() => void save(record, draft)}>
+              Record / Update
+            </button>
+          </article>
+        );
+      })}
+    </section>
   );
 }
 

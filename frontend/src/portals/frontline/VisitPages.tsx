@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
+import { phase3Client } from "../../api/phase3Client";
+import type { HomeVisitResponse } from "../../api/phase3Types";
 import type { CaseDetail, CaseListResponse } from "../../api/types";
 import { usePrincipal } from "../../core/auth/AuthContext";
-import { readJson, scopedKey, writeJson } from "../../core/storage";
+import { errorKey } from "../../core/errors";
 import { Notice, PersonCard, Tag, TextField } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
 import { Header, LanguageSelect, Main, Screen, SectionTitle, Empty } from "../../core/ui/layout";
@@ -15,36 +17,21 @@ import { whoIs } from "./CasePages";
 import { useDateText } from "./ChildPages";
 import { dueState, flagTone, matchesTab, namesOf } from "./people";
 
-export interface HomeVisit {
-  caseId: string;
-  name: string;
-  at: string;
-  photo: Photo;
-  place: { lat: number; lng: number } | null;
-  checks: string[];
-  notes: string;
-}
-
 // "Saw the child" is not asked: the photo with the child already proves it.
 const CHECKS = ["weighed", "feeding", "danger", "ration"];
-
-function visitsKey(owner: { role: string; user_id: string }) {
-  return scopedKey(owner, "home-visits");
-}
-
-export function readVisits(owner: { role: string; user_id: string }): HomeVisit[] {
-  return readJson<HomeVisit[]>(visitsKey(owner), []);
-}
 
 /** Children to visit at home, most urgent first, and the visits already done with their photo proof. */
 export function HomeVisitsPage() {
   const { t } = useTranslation("common");
   const principal = usePrincipal();
   const dateText = useDateText();
-  const done = readVisits(principal);
+  const [done, setDone] = useState<HomeVisitResponse[]>([]);
   const [result, reload] = useLoad(`${principal.user_id}:visits`, () =>
     apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
   );
+  useEffect(() => {
+    void phase3Client.getHomeVisits().then(setDone).catch(() => setDone([]));
+  }, []);
   const order = { overdue: 0, today: 1, later: 2, none: 3 } as const;
 
   return (
@@ -65,7 +52,7 @@ export function HomeVisitsPage() {
             return open.map((item) => {
               const { name, mother } = namesOf(item);
               const due = dueState(item.sla_due_at, now);
-              const last = done.find((visit) => visit.caseId === item.case_id);
+              const last = done.find((visit) => visit.case_id === item.case_id);
               return (
                 <article key={item.case_id} className="card flex items-center gap-3 p-3">
                   <span className="min-w-0 flex-1">
@@ -74,7 +61,7 @@ export function HomeVisitsPage() {
                     <span className="mt-1 flex flex-wrap gap-1">
                       <Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>
                       {due !== "none" && <Tag tone={due === "later" ? "grey" : "danger"}>{t(`work.due_${due}`)}</Tag>}
-                      {last && <Tag tone="ok">{t("visit.last", { date: dateText(last.at) })}</Tag>}
+                      {last && <Tag tone="ok">{t("visit.last", { date: dateText(last.visited_at) })}</Tag>}
                     </span>
                   </span>
                   <Link
@@ -93,12 +80,14 @@ export function HomeVisitsPage() {
           <>
             <SectionTitle icon="check">{t("visit.done")}</SectionTitle>
             {done.slice(0, 10).map((visit) => (
-              <div key={visit.at} className="card flex items-center gap-3 p-3">
-                <img src={visit.photo.dataUrl} alt="" className="h-14 w-14 rounded-lg object-cover" />
+              <div key={visit.visit_id} className="card flex items-center gap-3 p-3">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-ok-soft text-ok">
+                  <Icon name="check" />
+                </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block font-bold">{visit.name}</span>
+                  <span className="block font-bold">{visit.pseudonym_id}</span>
                   <span className="block text-sm text-muted">
-                    {dateText(visit.at)} · {visit.place ? t("visit.place_yes") : t("visit.place_no")}
+                    {dateText(visit.visited_at)} · {visit.gps_lat !== null && visit.gps_lat !== undefined ? t("visit.place_yes") : t("visit.place_no")}
                   </span>
                 </span>
                 <Icon name="check" />
@@ -114,11 +103,10 @@ export function HomeVisitsPage() {
 /** One home visit. The photo taken at the home proves the visit; the phone's location is added when it allows. */
 export function HomeVisitPage() {
   const { t } = useTranslation(["common", "errors"]);
-  const principal = usePrincipal();
   const toast = useToast();
   const { caseId = "" } = useParams();
   const [photo, setPhoto] = useState<Photo | null>(null);
-  const [place, setPlace] = useState<HomeVisit["place"] | "asking" | "no">(null);
+  const [place, setPlace] = useState<{ lat: number; lng: number } | "asking" | "no" | null>(null);
   const [checks, setChecks] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const [needPhoto, setNeedPhoto] = useState(false);
@@ -139,21 +127,37 @@ export function HomeVisitPage() {
     );
   };
 
-  const save = (name: string) => {
+  const save = async (pseudonymId: string) => {
     if (!photo) return setNeedPhoto(true);
-    const visit: HomeVisit = {
-      caseId,
-      name,
-      at: new Date().toISOString(),
-      photo,
-      place: place && typeof place === "object" ? place : null,
-      checks,
-      notes: notes.trim(),
-    };
-    if (!writeJson(visitsKey(principal), [visit, ...readVisits(principal)].slice(0, 40))) {
-      return toast(t("storage", { ns: "errors" }));
+    try {
+      let photoMediaId = "MED-HOME-VISIT";
+      if (apiClient.getMode() === "live") {
+        const b64 = photo.dataUrl.includes(",") ? photo.dataUrl.split(",")[1] : photo.dataUrl;
+        const uploaded = await apiClient.post<{ media_id: string }>("/api/v1/media/upload", {
+          purpose: "VISIT",
+          entity_type: "HOME_VISIT",
+          entity_id: caseId,
+          pseudonym_id: pseudonymId,
+          content_type: "image/jpeg",
+          data_base64: b64,
+        });
+        photoMediaId = uploaded.media_id;
+      }
+      const checklistJson = Object.fromEntries(CHECKS.map((c) => [c, checks.includes(c)]));
+      const coords = place && typeof place === "object" ? place : null;
+      await phase3Client.saveHomeVisit({
+        pseudonym_id: pseudonymId,
+        case_id: caseId,
+        checklist_json: checklistJson,
+        photo_media_id: photoMediaId,
+        gps_lat: coords?.lat ?? null,
+        gps_lon: coords?.lng ?? null,
+        notes: notes.trim() || null,
+      });
+      setSaved(true);
+    } catch (error) {
+      toast(t(errorKey(error), { ns: "errors" }));
     }
-    setSaved(true);
   };
 
   return (
@@ -241,7 +245,7 @@ export function HomeVisitPage() {
                   label={t("case.save_visit")}
                   icon="check"
                   disabled={!photo || checks.length < CHECKS.length}
-                  onDone={() => save(who.name)}
+                  onDone={() => void save(item.pseudonym_id)}
                 />
                 {photo && checks.length < CHECKS.length && (
                   <p className="text-center text-sm text-muted">{t("visit.tick_all")}</p>

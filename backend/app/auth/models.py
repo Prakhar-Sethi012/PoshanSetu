@@ -1,6 +1,6 @@
 from datetime import datetime
 from uuid import UUID
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, text
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.shared.db import Base
@@ -26,6 +26,26 @@ class User(Base):
     )
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
+    )
+    full_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    mobile_phone: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    photo_object_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    abha_display_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    abha_hmac: Mapped[str | None] = mapped_column(String, nullable=True)
+    address_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    pin_code: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    designation_status: Mapped[str] = mapped_column(
+        String, nullable=False, server_default=text("'ACTIVE'")
+    )
+    relief_for_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    pin_reset_required: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    deactivated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
 
 
@@ -61,3 +81,10 @@ class SyncProcessedEvent(Base):
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
     status: Mapped[str] = mapped_column(String, nullable=False)
+    attempt_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("1")
+    )
+    last_error_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    retryable: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )

@@ -47,6 +47,29 @@ class CaseRecord(Base):
     target_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
     closure_outcome: Mapped[str | None] = mapped_column(String, nullable=True)
     closure_proof_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    nrc_facility_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    nrc_admission_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    cmam_regimen_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    cmam_next_followup_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    triage_complications_json: Mapped[list[str] | dict | None] = mapped_column(
+        JSONB, nullable=True
+    )
+    triage_oedema_grade: Mapped[str | None] = mapped_column(String, nullable=True)
+    triage_appetite_passed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    counter_referral_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    counter_referral_feeding_plan: Mapped[str | None] = mapped_column(Text, nullable=True)
+    counter_referral_signed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    counter_referral_signed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    escort_status: Mapped[str | None] = mapped_column(String, nullable=True)
+    escort_barrier_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    escort_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    escort_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
@@ -170,3 +193,7 @@ class MeasurementReadOnly(Base):
     client_event_id: Mapped[str | None] = mapped_column(
         PG_UUID(as_uuid=True), nullable=True
     )
+    temperature_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    recorded_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    recorded_by_role: Mapped[str | None] = mapped_column(String, nullable=True)
+    photo_object_id: Mapped[str | None] = mapped_column(String, nullable=True)

@@ -1,13 +1,14 @@
 import asyncio
 from collections import defaultdict
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import User
 from app.core.celery_app import celery_app
-from app.handovers.models import HandoverEvent
+from app.handovers.models import HandoverAnticollusionAlert, HandoverEvent
 from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared import clock
 from app.shared.audit_stub import log_audit_event
@@ -132,13 +133,54 @@ async def run_handover_anticollusion_check(
             reasons.append("RAPID_OFFLINE_CONFIRM_LT_5S")
 
         no_qr_count = sum(
-            1 for ev in events if (ev.signature_hash or "").startswith("NO_QR:")
+            1
+            for ev in events
+            if (not ev.child_qr_present) or (ev.signature_hash or "").startswith("NO_QR:")
         )
         if len(events) >= 5 and ((no_qr_count / len(events)) * 100.0) > 20.0:
             reasons.append(f"HIGH_NO_QR_FALLBACK_RATE:{no_qr_count}/{len(events)}")
 
         if reasons:
             supervisor_id = await _resolve_supervisor_for_aww(db, aww_user_id)
+            awc_id = events[0].awc_id if events else "UNKNOWN"
+            for r in reasons:
+                code = (
+                    "QR_LESS_RATE_EXCEEDED"
+                    if r.startswith("HIGH_NO_QR_FALLBACK_RATE:")
+                    else "UNUSUAL_ASHA_COSIGN_PAIRING"
+                    if r.startswith("UNUSUAL_ASHA")
+                    else "SAME_DEVICE_FALLBACK_CONCENTRATION"
+                    if r.startswith("DUPLICATE_SIGNATURE_HASH:")
+                    else "REPEATED_CARD_LOST"
+                )
+                existing_alert = await db.scalar(
+                    select(HandoverAnticollusionAlert).where(
+                        HandoverAnticollusionAlert.aww_user_id == aww_user_id,
+                        HandoverAnticollusionAlert.indicator_code == code,
+                        HandoverAnticollusionAlert.status == "OPEN",
+                        HandoverAnticollusionAlert.created_at >= window_start,
+                    )
+                )
+                if existing_alert is None:
+                    db.add(
+                        HandoverAnticollusionAlert(
+                            alert_id=f"HCA-{uuid4().hex[:10].upper()}",
+                            handover_id=events[0].handover_id if events else None,
+                            aww_user_id=aww_user_id,
+                            pseudonym_id=None,
+                            awc_id=awc_id,
+                            indicator_code=code,
+                            severity="HIGH",
+                            details_json={
+                                "action": "SUPERVISOR_ALERT",
+                                "detail": r,
+                                "expired_count_7d": expired_count,
+                                "offline_count_7d": len(offline_events),
+                            },
+                            status="OPEN",
+                            created_at=now,
+                        )
+                    )
             await log_audit_event(
                 db,
                 actor_id="system-handover-anticollusion",

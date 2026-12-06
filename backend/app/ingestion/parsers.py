@@ -75,6 +75,9 @@ _COLUMN_ALIASES: dict[str, str] = {
     "block_id": "block_id",
     "district_id": "district_id",
     "danger_signs": "danger_signs",
+    "temperature_c": "temperature_c",
+    "temp_c": "temperature_c",
+    "temperature": "temperature_c",
     "appetite_test_passed": "appetite_test_passed",
     "client_event_id": "client_event_id",
 }
@@ -285,6 +288,7 @@ def parse_register_dicts(
                     muac_cm=_parse_optional_float(norm.get("muac_cm")),
                     oedema_grade=oedema_raw,
                     feeding_difficulty_flag=_parse_bool(norm.get("feeding_difficulty_flag"), False),
+                    temperature_c=_parse_optional_float(norm.get("temperature_c")),
                     guardian_phone=(str(norm["guardian_phone"]).strip() if norm.get("guardian_phone") else None),
                     abha_raw=abha_final,
                     migration_status=migration_status,

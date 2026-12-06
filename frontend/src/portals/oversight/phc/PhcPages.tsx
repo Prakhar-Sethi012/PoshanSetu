@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiClient } from "../../../api/client";
+import { phase3Client } from "../../../api/phase3Client";
+import type { CentreWorkerItem } from "../../../api/phase3Types";
 import type {
   CaseDetail,
   CaseVerifyArrivalResponse,
@@ -19,7 +21,7 @@ import { FieldError, SectionTitle, Empty } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
-import { centreWorkers, newId, readNotes, saveNotes } from "../supervisor/supervisorStore";
+import { centreWorkers } from "../supervisor/supervisorStore";
 import { GrowthTable, useDateText } from "../../frontline/ChildPages";
 import { dueState, flagTone, personName } from "../../frontline/people";
 import { caseIdFromSlip, dischargeProblem, OfficerScreen, Tile } from "../shared";
@@ -256,23 +258,27 @@ function OfficerCase({
   const [how, setHow] = useState<"verify" | "assign" | null>(null);
   const [worker, setWorker] = useState("");
   const [childPhoto, setChildPhoto] = useState<Photo | null>(null);
-  const workers = centreWorkers(item.awc_id);
-  const assign = () => {
-    const chosen = workers.find((one) => one.id === worker);
+  const [workers, setWorkers] = useState<CentreWorkerItem[]>([]);
+
+  useEffect(() => {
+    void phase3Client.listCentreWorkers(item.awc_id).then(setWorkers).catch(() => setWorkers([]));
+  }, [item.awc_id]);
+
+  const assign = async () => {
+    const chosen = workers.find((one) => one.user_id === worker);
     if (!chosen) return;
-    const note = {
-      id: newId("NOTE"),
-      awc: item.awc_id,
-      text: t("check.assign_note", { name: who.name }),
-      due: null,
-      at: new Date().toISOString(),
-      from: role,
-      done: false,
-      to: chosen.id,
-      toName: chosen.name,
-    };
-    if (!saveNotes([note, ...readNotes()])) return;
-    void acknowledge(t("check.assigned", { name: chosen.name }));
+    try {
+      await phase3Client.createWorkerTask({
+        awc_id: item.awc_id,
+        to_user_id: chosen.user_id,
+        to_role: chosen.role === "ASHA" ? "ASHA" : "AWW",
+        case_id: item.case_id,
+        note_text: t("check.assign_note", { name: who.name }),
+      });
+      void acknowledge(t("check.assigned", { name: chosen.full_name ?? chosen.user_id }));
+    } catch {
+      toast("Could not assign worker task");
+    }
   };
 
   // The supervisor only sends the child to hospital; the doctor records the weight there.
@@ -379,21 +385,21 @@ function OfficerCase({
               <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("note.to")}>
                 {workers.map((one) => (
                   <button
-                    key={one.id}
+                    key={one.user_id}
                     type="button"
                     role="radio"
-                    aria-checked={worker === one.id}
+                    aria-checked={worker === one.user_id}
                     className={`flex min-h-[56px] flex-col items-start justify-center rounded-xl border-2 px-3 text-left ${
-                      worker === one.id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+                      worker === one.user_id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
                     }`}
-                    onClick={() => setWorker(one.id)}
+                    onClick={() => setWorker(one.user_id)}
                   >
-                    <span className="font-bold leading-tight">{one.name}</span>
+                    <span className="font-bold leading-tight">{one.full_name ?? one.user_id}</span>
                     <span className="text-sm text-muted">{t(`roles.${one.role}`)}</span>
                   </button>
                 ))}
               </div>
-              <HoldButton label={t("check.assign_done")} icon="right" disabled={submit.busy || !worker} onDone={assign} />
+              <HoldButton label={t("check.assign_done")} icon="right" disabled={submit.busy || !worker} onDone={() => void assign()} />
             </>
           )}
         </section>

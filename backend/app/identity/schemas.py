@@ -236,3 +236,62 @@ class SplinkResolveResponse(BaseModel):
     )
     resolved_by: str
     resolved_at: datetime
+
+
+class BeneficiaryListResponse(BaseModel):
+    items: list[BeneficiaryDetailProjection]
+    total: int
+    limit: int
+    offset: int
+
+
+class BeneficiaryUpdateRequest(BaseModel):
+    awc_id: str | None = Field(default=None, min_length=3, max_length=64, pattern=_ID_PATTERN)
+    village_lgd_code: str | None = Field(default=None, min_length=3, max_length=32, pattern=_ID_PATTERN)
+    sector_id: str | None = Field(default=None, min_length=2, max_length=64, pattern=_ID_PATTERN)
+    block_id: str | None = Field(default=None, min_length=2, max_length=64, pattern=_ID_PATTERN)
+    district_id: str | None = Field(default=None, min_length=2, max_length=32, pattern=_ID_PATTERN)
+    migration_status: Literal["RESIDENT", "SEASONAL_MIGRANT"] | None = None
+    school_going_flag: bool | None = None
+    beneficiary_type: Literal["CHILD", "PREGNANT_WOMAN", "LACTATING_MOTHER"] | None = None
+    status: Literal["ACTIVE", "AGED_OUT", "MIGRATED_OUT"] | None = None
+    lactating_since: date | None = None
+    baby_pseudonym_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
+    child_name: str | None = Field(default=None, min_length=1, max_length=120)
+    mother_name: str | None = Field(default=None, min_length=1, max_length=120)
+    guardian_phone: str | None = Field(default=None, pattern=r"^[6-9]\d{9}$")
+
+
+class BeneficiaryIdsBindRequest(BaseModel):
+    abha_id: str | None = Field(default=None, min_length=14, max_length=20)
+    aadhaar_number: str | None = Field(default=None, pattern=r"^(\d{12}|\d{4}\s?\d{4}\s?\d{4})$")
+
+    @model_validator(mode="after")
+    def _require_at_least_one(self) -> "BeneficiaryIdsBindRequest":
+        if not self.abha_id and not self.aadhaar_number:
+            raise ValueError("Provide at least one of abha_id or aadhaar_number")
+        return self
+
+
+class BeneficiaryIdsBindResponse(BaseModel):
+    pseudonym_id: str
+    abha_masked: str | None = None
+    aadhaar_last4: str | None = None
+    ekyc_verified_at: datetime | None = None
+
+
+class DpdpErasureRequestPayload(BaseModel):
+    reason: str = Field(
+        default="GUARDIAN_DPDP_SECTION_12_REQUEST",
+        min_length=3,
+        max_length=256,
+    )
+
+
+class DpdpErasureResponse(BaseModel):
+    erasure_id: str
+    pseudonym_id: str
+    status: str
+    requested_at: datetime
+    executed_at: datetime | None = None
+    anonymized_vault_rows: int = 0

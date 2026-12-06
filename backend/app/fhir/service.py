@@ -5,6 +5,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cases.models import CaseEvent, CaseRecord, MeasurementReadOnly, PostDischargeTask
+from app.consent.service import active_consent_filters
 from app.fhir.builder import build_discharge_bundle, build_referral_bundle
 from app.identity.models import AbhaToken, Beneficiary, ConsentGrant
 from app.shared import clock
@@ -36,8 +37,8 @@ class FhirService:
             select(ConsentGrant)
             .where(
                 ConsentGrant.pseudonym_id == case.pseudonym_id,
-                ConsentGrant.status == "ACTIVE",
                 ConsentGrant.phc_referral_sharing.is_(True),
+                *active_consent_filters(clock.get_now()),
             )
             .order_by(ConsentGrant.granted_at.desc())
             .limit(1)

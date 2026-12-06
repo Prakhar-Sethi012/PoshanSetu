@@ -8,6 +8,7 @@ class Role(StrEnum):
     CDPO = "CDPO"
     PHC_MO = "PHC_MO"
     DPO = "DPO"
+    BENEFICIARY = "BENEFICIARY"
 
 
 class QualityStatus(StrEnum):
@@ -81,6 +82,8 @@ class HandoverStatus(StrEnum):
     PENDING_BENEFICIARY_ACK = "PENDING_BENEFICIARY_ACK"
     VERIFIED_COMPLETED = "VERIFIED_COMPLETED"
     VERIFIED_BY_ASHA_COSIGN = "VERIFIED_BY_ASHA_COSIGN"
+    FALLBACK_COMPLETED = "FALLBACK_COMPLETED"
+    FLAGGED_FOR_REVIEW = "FLAGGED_FOR_REVIEW"
     DISPUTED = "DISPUTED"
     EXPIRED_UNCONFIRMED = "EXPIRED_UNCONFIRMED"
 
@@ -128,8 +131,55 @@ class CareLevel(StrEnum):
     PW_EXPRESS_PHC = "PW_EXPRESS_PHC"
 
 
+class StockItemType(StrEnum):
+    RUTF = "RUTF"
+    IFA = "IFA"
+    THR = "THR"
+    F75_F100 = "F75_F100"
+    ORS_ZINC = "ORS_ZINC"
+
+
+class GrievanceStatus(StrEnum):
+    OPEN = "OPEN"
+    IN_PROGRESS = "IN_PROGRESS"
+    RESOLVED = "RESOLVED"
+
+
+class RegistrationRequestStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+
+
+class CdpoActionType(StrEnum):
+    ISSUE_NOTICE = "ISSUE_NOTICE"
+    APPROVE_RATION_OVERRIDE = "APPROVE_RATION_OVERRIDE"
+    ASSIGN_RELIEF_WORKER = "ASSIGN_RELIEF_WORKER"
+    ROUTE_TO_NRC_MO = "ROUTE_TO_NRC_MO"
+    PAUSE_AUTO_ROUTING = "PAUSE_AUTO_ROUTING"
+
+
+class IncentiveStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    HELD = "HELD"
+
+
+class SecurityIncidentStatus(StrEnum):
+    OPEN = "OPEN"
+    INVESTIGATING = "INVESTIGATING"
+    RESOLVED = "RESOLVED"
+
+
+class ImmunizationStatus(StrEnum):
+    DUE = "DUE"
+    ADMINISTERED = "ADMINISTERED"
+    MISSED = "MISSED"
+    CONTRAINDICATED = "CONTRAINDICATED"
+
+
 # Locked Clinical & Gadchiroli Calibration Constants
-HBNC_VISIT_DAYS: tuple[int, ...] = (3, 7, 14, 21, 28, 42)
+HBNC_VISIT_DAYS: tuple[int, ...] = (1, 3, 7, 14, 21, 28, 42)
 POST_DISCHARGE_VISIT_DAYS: tuple[int, ...] = (15, 30, 45, 60)
 
 LBW_THRESHOLD_KG: float = 2.5

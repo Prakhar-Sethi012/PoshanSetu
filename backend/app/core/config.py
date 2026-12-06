@@ -53,6 +53,7 @@ _TRACKED_ENV_KEYS = frozenset(
         "ROUTINE_DAILY_CAP",
         "DIGEST_FLUSH_INTERVAL_MINUTES",
         "RATE_LIMIT_FAIL_CLOSED",
+        "MEDIA_STORAGE_DIR",
     }
 )
 
@@ -103,6 +104,7 @@ class Settings(BaseSettings):
     routine_daily_cap: int = Field(default=3, ge=1, le=100)
     digest_flush_interval_minutes: int = Field(default=240, ge=1, le=1440)
     rate_limit_fail_closed: bool = True
+    media_storage_dir: str = str(Path(__file__).resolve().parents[2] / "data" / "media_store")
 
     @field_validator("env", mode="before")
     @classmethod

@@ -1,4 +1,15 @@
-import { resetPortalState } from "./portalState";
+import { handlePhase3Mock } from "./phase3Mocks";
+import { handlePhase4Mock } from "./phase4Mocks";
+import {
+  addAwwNewCaseFlag,
+  addCommunityMuac,
+  completeAshaVisit,
+  getPortalState,
+  resetPortalState,
+  toggleVhsndMobilized,
+  updateAncAlert,
+  updateEscortTracking,
+} from "./portalState";
 import type {
   CaseStatus,
   AcknowledgementAssuranceLevel,
@@ -847,7 +858,22 @@ class MockHttpError extends Error {
 function parseMockChildQr(payload: unknown): { pseudonym_id: string; awc_id: string } {
   const raw = typeof payload === "string" ? payload.trim() : "";
   const parts = raw.split(":");
-  if (parts.length !== 5 || parts[0] !== "PS" || parts[1] !== "C" || !parts[2] || !parts[3] || parts[4].length !== 8) {
+  const isV1 =
+    parts.length === 5 &&
+    parts[0] === "PS" &&
+    parts[1] === "C" &&
+    Boolean(parts[2]) &&
+    Boolean(parts[3]) &&
+    parts[4].length === 8;
+  const isVersioned =
+    parts.length === 6 &&
+    parts[0] === "PS" &&
+    parts[1] === "C" &&
+    Boolean(parts[2]) &&
+    Boolean(parts[3]) &&
+    /^v[1-9]\d*$/.test(parts[4]) &&
+    parts[5].length === 8;
+  if (!isV1 && !isVersioned) {
     throw new MockHttpError(400, "Invalid or tampered PS:C child QR payload");
   }
   return { pseudonym_id: parts[2], awc_id: parts[3] };
@@ -2371,6 +2397,10 @@ export function getMockFixture<T>(
   const [rawPath, queryString = ""] = path.split("?");
   const normalized = rawPath.replace(/\/+$/, "") || "/";
   const m = method.toUpperCase();
+  const phase3Hit = handlePhase3Mock(m, normalized, body, queryString);
+  if (phase3Hit !== undefined) return phase3Hit as T;
+  const phase4Hit = handlePhase4Mock(m, normalized, body, queryString);
+  if (phase4Hit !== undefined) return phase4Hit as T;
   const effectiveRole: Role = role ?? MOCK_PRINCIPAL.role;
   const effectiveLocale: LocaleCode = locale ?? "mr";
 
@@ -2634,6 +2664,64 @@ export function getMockFixture<T>(
   if (m === "GET" && normalized === "/api/v1/phc/inbox") {
     return mockInbox(effectiveRole) as T;
   }
+  if (m === "GET" && normalized === "/api/v1/phc/anc-alerts") {
+    const st = getPortalState();
+    return st.ancAlerts.map((a) => ({
+      intervention_id: a.anc_id,
+      mother_pseudonym_id: a.pseudonym_id,
+      awc_id: a.awc_id,
+      phc_id: "PHC-GDC-01",
+      gestational_week: a.gestational_weeks,
+      hb_g_dl: a.hb_g_dl,
+      bp_mmhg: a.bp_mmhg,
+      hypertension_flag: a.hypertension,
+      action: a.actions_taken[0]?.action ?? "IV_IRON_SUCROSE",
+      clearance_status: a.status,
+      doctor_user_id: a.actions_taken[0]?.by ?? null,
+      note: a.actions_taken[0]?.note ?? null,
+      updated_at: a.actions_taken[0]?.at ?? new Date().toISOString(),
+      history: a.actions_taken.map((h, i) => ({
+        intervention_id: `${a.anc_id}-${i}`,
+        action: h.action,
+        clearance_status: a.status,
+        doctor_user_id: h.by,
+        note: h.note,
+        updated_at: h.at,
+      })),
+    })) as T;
+  }
+  if (m === "GET" && normalized === "/api/v1/cases/escort-barriers") {
+    const st = getPortalState();
+    return [...getLiveMockCases()]
+      .filter((c) => st.escorts[c.case_id]?.status === "DELAYED")
+      .map((c) => ({
+        case_id: c.case_id,
+        pseudonym_id: c.pseudonym_id,
+        awc_id: c.awc_id,
+        village_lgd_code: c.village_lgd_code,
+        sector_id: c.sector_id,
+        block_id: c.block_id,
+        status: c.status,
+        tier1_primary_flag: c.tier1_primary_flag,
+        escort_status: "DELAYED",
+        escort_barrier_reason: st.escorts[c.case_id]?.barrier_reason ?? "OTHER",
+        escort_notes: st.escorts[c.case_id]?.notes ?? null,
+        escort_updated_at: st.escorts[c.case_id]?.updated_at ?? new Date().toISOString(),
+        sla_due_at: c.sla_due_at,
+      })) as T;
+  }
+  const byRefMatch =
+    m === "GET" ? normalized.match(/^\/api\/v1\/cases\/by-referral-code\/([^/]+)$/) : null;
+  if (byRefMatch) {
+    const sig8 = decodeURIComponent(byRefMatch[1]).trim().toUpperCase();
+    const matched = [...getLiveMockCases(), ...sectorExtra(effectiveRole).cases].find(
+      (c) => mockSlipSig8(c.case_id).toUpperCase() === sig8,
+    );
+    if (!matched) {
+      throw new MockHttpError(404, "Case not found for referral code");
+    }
+    return projectCaseDetailForRole(mockCase(matched.case_id), effectiveRole) as T;
+  }
   if (m === "POST" && (normalized === "/api/v1/cdpo/shadow-mode" || normalized === "/api/v1/cdpo/batch-triage")) {
     const { enabled, active } = mockBody(body);
     return {
@@ -2729,6 +2817,54 @@ export function getMockFixture<T>(
       ),
     );
     return projectCaseDetailForRole(updated, effectiveRole) as T;
+  }
+  const caseTriageMatch =
+    m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/triage$/) : null;
+  if (caseTriageMatch) {
+    const cid = decodeURIComponent(caseTriageMatch[1]);
+    const req = mockBody(body);
+    const disp = String(req.disposition ?? "INPATIENT_NRC");
+    const toStatus = disp === "OUTPATIENT_CMAM" ? "IN_FOLLOWUP" : "IN_NRC_CARE";
+    return projectCaseDetailForRole(
+      changeMockCase(cid, {
+        status: toStatus,
+        is_express_lane: false,
+        ...(typeof req.arrival_weight_kg === "number"
+          ? { admission_weight_kg: req.arrival_weight_kg }
+          : {}),
+      }),
+      effectiveRole,
+    ) as T;
+  }
+  const caseCmamExitMatch =
+    m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/cmam-exit$/) : null;
+  if (caseCmamExitMatch) {
+    const cid = decodeURIComponent(caseCmamExitMatch[1]);
+    const req = mockBody(body);
+    const outcome = String(req.outcome ?? "CURED");
+    return projectCaseDetailForRole(
+      changeMockCase(cid, {
+        status: outcome === "ESCALATE_NRC" ? "IN_NRC_CARE" : "CLOSED_RECOVERED",
+        closure_outcome: outcome === "ESCALATE_NRC" ? null : "PHC_OUTPATIENT_TREATED",
+        closed_at: outcome === "ESCALATE_NRC" ? null : new Date().toISOString(),
+      }),
+      effectiveRole,
+    ) as T;
+  }
+  const caseEscortMatch =
+    m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/escort$/) : null;
+  if (caseEscortMatch) {
+    const cid = decodeURIComponent(caseEscortMatch[1]);
+    const req = mockBody(body);
+    const escortStatus = String(req.escort_status ?? "PENDING") as "PENDING" | "ACCOMPANIED" | "DELAYED";
+    updateEscortTracking({
+      case_id: cid,
+      status: escortStatus,
+      barrier_reason: req.escort_barrier_reason as never,
+      notes: typeof req.escort_notes === "string" ? req.escort_notes : undefined,
+      updated_at: new Date().toISOString(),
+    });
+    return projectCaseDetailForRole(mockCase(cid), effectiveRole) as T;
   }
   const caseFollowupMatch =
     m === "POST"
@@ -3191,6 +3327,241 @@ export function getMockFixture<T>(
   }
   if (m === "POST" && normalized === "/api/v1/clinical/appetite-test") {
     return MOCK_APPETITE_TEST as T;
+  }
+  if (m === "POST" && normalized === "/api/v1/clinical/anc-interventions") {
+    const req = mockBody(body);
+    const st = getPortalState();
+    const target = st.ancAlerts.find(
+      (a) => a.anc_id === req.intervention_id || a.pseudonym_id === req.mother_pseudonym_id,
+    );
+    const action = String(req.action ?? "IV_IRON_SUCROSE") as "IV_IRON_SUCROSE" | "BLOOD_TRANSFUSION" | "FRU_REFERRAL" | "CLINICAL_CLEARANCE";
+    const clearance = String(req.clearance_status ?? "UNDER_STABILIZATION") as "REFERRED" | "UNDER_STABILIZATION" | "STABILIZED" | "FRU_REFERRED" | "CLEARED";
+    const note = String(req.note ?? "");
+    const nowIso = new Date().toISOString();
+    if (target && (action === "IV_IRON_SUCROSE" || action === "BLOOD_TRANSFUSION" || action === "FRU_REFERRAL")) {
+      updateAncAlert(
+        target.anc_id,
+        action,
+        note,
+        clearance === "CLEARED" ? "STABILIZED" : (clearance as "REFERRED" | "UNDER_STABILIZATION" | "STABILIZED" | "FRU_REFERRED"),
+        "demo-mo-01",
+      );
+    }
+    return {
+      intervention_id: target?.anc_id ?? String(req.intervention_id ?? `ANCI-${Date.now()}`),
+      mother_pseudonym_id: String(req.mother_pseudonym_id ?? target?.pseudonym_id ?? ""),
+      awc_id: target?.awc_id ?? "AWC-GDC-001",
+      phc_id: "PHC-GDC-01",
+      action,
+      clearance_status: clearance,
+      doctor_user_id: "demo-mo-01",
+      note,
+      updated_at: nowIso,
+    } as T;
+  }
+  if (m === "POST" && normalized === "/api/v1/clinical/maternal-visits") {
+    const req = mockBody(body);
+    return {
+      anc_visit_id: `ANCV-${Date.now()}`,
+      mother_pseudonym_id: String(req.mother_pseudonym_id ?? ""),
+      awc_id: String(req.awc_id ?? "AWC-GDC-001"),
+      visit_date: String(req.visit_date ?? new Date().toISOString().slice(0, 10)),
+      hypertension_flag: false,
+      auto_alert_created: false,
+      intervention_id: null,
+    } as T;
+  }
+
+  // ASHA Phase 2 endpoints
+  if (m === "GET" && normalized === "/api/v1/asha/visits") {
+    const st = getPortalState();
+    return st.ashaVisits.map((v) => ({
+      asha_visit_id: v.visit_id,
+      pseudonym_id: v.pseudonym_id,
+      case_id: null,
+      awc_id: v.awc_id,
+      village_lgd_code: "538401",
+      visit_type: v.kind,
+      day_offset: v.hbnc_day ?? null,
+      due_date: v.due_date,
+      status: v.status,
+      vitals_json: v.visit_log ? { weight_kg: v.visit_log.weight_kg, temperature_c: v.visit_log.temperature_c } : null,
+      breastfeeding_ok: v.visit_log?.breastfeeding_ok ?? null,
+      cord_care_ok: v.visit_log?.cord_care_ok ?? null,
+      danger_signs_json: v.visit_log?.danger_signs ?? null,
+      pnc_danger_signs_json: v.visit_log?.pnc_danger_signs ?? null,
+      ifa_adherence: v.visit_log?.ifa_adherence ?? null,
+      clinical_flags_json: [],
+      urgent_phc_referred: v.visit_log?.urgent_phc_referred ?? false,
+      asha_user_id: "demo-asha-01",
+      completed_at: v.visit_log?.logged_at ?? null,
+    })) as T;
+  }
+  const ashaCompleteMatch =
+    m === "POST" ? normalized.match(/^\/api\/v1\/asha\/visits\/([^/]+)\/complete$/) : null;
+  if (ashaCompleteMatch) {
+    const vid = decodeURIComponent(ashaCompleteMatch[1]);
+    const req = mockBody(body);
+    const vitals = (req.vitals as Record<string, unknown> | undefined) ?? {};
+    completeAshaVisit(vid, {
+      visit_date: new Date().toISOString().slice(0, 10),
+      weight_kg: typeof vitals.weight_kg === "number" ? vitals.weight_kg : null,
+      temperature_c: typeof vitals.temperature_c === "number" ? vitals.temperature_c : null,
+      breastfeeding_ok: typeof req.breastfeeding_ok === "boolean" ? req.breastfeeding_ok : true,
+      cord_care_ok: typeof req.cord_care_ok === "boolean" ? req.cord_care_ok : true,
+      danger_signs: Array.isArray(req.danger_signs) ? (req.danger_signs as string[]) : [],
+      pnc_danger_signs: Array.isArray(req.pnc_danger_signs) ? (req.pnc_danger_signs as string[]) : [],
+      ifa_adherence: (req.ifa_adherence === "MISSED_DOSES" ? "MISSED" : (req.ifa_adherence as "REGULAR" | "MISSED" | "NOT_STARTED")) ?? "REGULAR",
+      urgent_phc_referred: Boolean(req.urgent_phc_referred),
+      logged_at: new Date().toISOString(),
+    });
+    const updated = getPortalState().ashaVisits.find((v) => v.visit_id === vid);
+    return {
+      asha_visit_id: vid,
+      pseudonym_id: updated?.pseudonym_id ?? null,
+      case_id: null,
+      awc_id: updated?.awc_id ?? "AWC-GDC-001",
+      village_lgd_code: "538401",
+      visit_type: updated?.kind ?? "HBNC",
+      day_offset: updated?.hbnc_day ?? null,
+      due_date: updated?.due_date ?? new Date().toISOString().slice(0, 10),
+      status: updated?.status ?? "COMPLETED",
+      vitals_json: vitals,
+      breastfeeding_ok: typeof req.breastfeeding_ok === "boolean" ? req.breastfeeding_ok : true,
+      cord_care_ok: typeof req.cord_care_ok === "boolean" ? req.cord_care_ok : true,
+      danger_signs_json: Array.isArray(req.danger_signs) ? req.danger_signs : [],
+      pnc_danger_signs_json: Array.isArray(req.pnc_danger_signs) ? req.pnc_danger_signs : [],
+      ifa_adherence: String(req.ifa_adherence ?? "REGULAR"),
+      clinical_flags_json: [],
+      urgent_phc_referred: Boolean(req.urgent_phc_referred),
+      asha_user_id: "demo-asha-01",
+      completed_at: new Date().toISOString(),
+    } as T;
+  }
+  if (m === "GET" && normalized === "/api/v1/asha/vhsnd") {
+    return getPortalState().vhsndDue.map((v) => ({
+      mobilization_id: v.id,
+      session_month: new Date().toISOString().slice(0, 7),
+      awc_id: v.awc_id,
+      village_lgd_code: "538401",
+      pseudonym_id: v.pseudonym_id,
+      due_category: v.category,
+      due_detail: v.detail,
+      mobilized: v.mobilized,
+      mobilized_by: v.mobilized ? "demo-asha-01" : null,
+      mobilized_at: v.mobilized ? new Date().toISOString() : null,
+    })) as T;
+  }
+  const vhsndToggleMatch =
+    m === "POST" ? normalized.match(/^\/api\/v1\/asha\/vhsnd\/([^/]+)\/toggle$/) : null;
+  if (vhsndToggleMatch) {
+    const mid = decodeURIComponent(vhsndToggleMatch[1]);
+    toggleVhsndMobilized(mid);
+    const found = getPortalState().vhsndDue.find((v) => v.id === mid);
+    return {
+      mobilization_id: mid,
+      session_month: new Date().toISOString().slice(0, 7),
+      awc_id: found?.awc_id ?? "AWC-GDC-001",
+      village_lgd_code: "538401",
+      pseudonym_id: found?.pseudonym_id ?? "",
+      due_category: found?.category ?? "OVERDUE_WEIGHING",
+      due_detail: found?.detail ?? null,
+      mobilized: Boolean(found?.mobilized),
+      mobilized_by: found?.mobilized ? "demo-asha-01" : null,
+      mobilized_at: found?.mobilized ? new Date().toISOString() : null,
+    } as T;
+  }
+  if (m === "GET" && normalized === "/api/v1/asha/flags") {
+    return getPortalState().awwFlags.map((f) => ({
+      flag_id: f.flag_id,
+      flag_type: f.kind,
+      awc_id: "AWC-GDC-001",
+      village_lgd_code: "538401",
+      pseudonym_id: null,
+      mother_name: f.mother_name,
+      husband_name: f.guardian_name,
+      event_date: f.event_date,
+      birth_weight_kg: f.birth_weight_kg,
+      muac_cm: null,
+      notes: f.notes,
+      urgent: f.urgent,
+      status: "OPEN",
+      flagged_by: f.flagged_by,
+      acknowledged_by: null,
+      acknowledged_at: null,
+      created_at: f.created_at,
+    })) as T;
+  }
+  if (m === "POST" && normalized === "/api/v1/asha/flags") {
+    const req = mockBody(body);
+    const created = addAwwNewCaseFlag({
+      kind: (req.flag_type === "HOME_BIRTH" ? "HOME_BIRTH" : "NEW_PREGNANCY"),
+      mother_name: String(req.mother_name ?? "—"),
+      guardian_name: String(req.husband_name ?? "—"),
+      village: String(req.village_lgd_code ?? "538401"),
+      event_date: String(req.event_date ?? new Date().toISOString().slice(0, 10)),
+      birth_weight_kg: typeof req.birth_weight_kg === "number" ? req.birth_weight_kg : null,
+      notes: String(req.notes ?? ""),
+      urgent: Boolean(req.birth_weight_kg && Number(req.birth_weight_kg) < 2.5),
+      flagged_by: "demo-asha-01",
+    });
+    return {
+      flag_id: created.flag_id,
+      flag_type: created.kind,
+      awc_id: "AWC-GDC-001",
+      village_lgd_code: "538401",
+      pseudonym_id: null,
+      mother_name: created.mother_name,
+      husband_name: created.guardian_name,
+      event_date: created.event_date,
+      birth_weight_kg: created.birth_weight_kg,
+      muac_cm: null,
+      notes: created.notes,
+      urgent: created.urgent,
+      status: "OPEN",
+      flagged_by: created.flagged_by,
+      acknowledged_by: null,
+      acknowledged_at: null,
+      created_at: created.created_at,
+    } as T;
+  }
+  if (m === "POST" && normalized === "/api/v1/asha/muac-screenings") {
+    const req = mockBody(body);
+    const saved = addCommunityMuac({
+      pseudonym_id: String(req.pseudonym_id ?? "PS-GDC-CUSTOM"),
+      child_name: String(req.pseudonym_id ?? "Child"),
+      muac_cm: Number(req.muac_cm ?? 12.0),
+      screened_by: "demo-asha-01",
+    });
+    return {
+      screening_id: saved.screening_id,
+      pseudonym_id: saved.pseudonym_id,
+      awc_id: "AWC-GDC-001",
+      village_lgd_code: "538401",
+      muac_cm: saved.muac_cm,
+      band: saved.band,
+      urgent_flag_id: null,
+      screened_by: saved.screened_by,
+      screened_at: saved.screened_at,
+    } as T;
+  }
+  if (m === "POST" && normalized === "/api/v1/media/upload") {
+    const req = mockBody(body);
+    return {
+      media_id: `MED-MOCK-${Date.now()}`,
+      owner_user_id: "demo-user",
+      pseudonym_id: req.pseudonym_id ?? null,
+      entity_type: String(req.entity_type ?? "VISIT"),
+      entity_id: String(req.entity_id ?? "MOCK"),
+      purpose: String(req.purpose ?? "VISIT"),
+      content_type: "image/jpeg",
+      byte_size: 1024,
+      sha256: "0".repeat(64),
+      gps_lat: null,
+      gps_lon: null,
+      captured_at: null,
+      created_at: new Date().toISOString(),
+    } as T;
   }
 
   // ML Ranker

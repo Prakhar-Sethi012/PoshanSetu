@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rate_limit import enforce_rate_limit, get_client_ip
@@ -73,9 +73,12 @@ async def list_handovers(
 async def initiate_handover(
     payload: HandoverInitiateRequest,
     principal: AwwOversightPrincipal,
+    x_device_id: str | None = Header(default=None, alias="X-Device-Id"),
     db: AsyncSession = Depends(get_db),
 ) -> HandoverInitiateResponse:
-    return await _handover_service.initiate_handover(db, principal, payload)
+    return await _handover_service.initiate_handover(
+        db, principal, payload, device_id=payload.device_id or x_device_id
+    )
 
 
 @router.get("/kpi", response_model=HandoverKpiResponse)
@@ -100,18 +103,24 @@ async def confirm_handover_otp(
 async def offline_confirm_handover(
     payload: HandoverOfflineConfirmRequest,
     principal: AwwOversightPrincipal,
+    x_device_id: str | None = Header(default=None, alias="X-Device-Id"),
     db: AsyncSession = Depends(get_db),
 ) -> HandoverEventResponse:
-    return await _handover_service.record_offline_confirm(db, principal, payload)
+    return await _handover_service.record_offline_confirm(
+        db, principal, payload, device_id=payload.device_id or x_device_id
+    )
 
 
 @router.post("/asha-cosign", response_model=HandoverEventResponse)
 async def asha_cosign_handover(
     payload: HandoverAshaCosignRequest,
     principal: AshaOversightPrincipal,
+    x_device_id: str | None = Header(default=None, alias="X-Device-Id"),
     db: AsyncSession = Depends(get_db),
 ) -> HandoverEventResponse:
-    return await _handover_service.asha_cosign(db, principal, payload)
+    return await _handover_service.asha_cosign(
+        db, principal, payload, device_id=payload.device_id or x_device_id
+    )
 
 
 @ack_router.get("/status", dependencies=[RequireAnyAuthenticated])
@@ -194,4 +203,5 @@ async def verify_qr_endpoint(
         item_type=verified.item_type,
         exp_yymm=verified.exp_yymm,
         case_id=verified.case_id,
+        card_version=verified.card_version,
     )

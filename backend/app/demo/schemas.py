@@ -11,6 +11,7 @@ _ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
 class DemoSwitchRoleRequest(BaseModel):
     role: Role
     scope_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
+    persona_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
 
 
 class DemoSwitchRoleResponse(BaseModel):

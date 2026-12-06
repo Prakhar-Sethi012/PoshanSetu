@@ -11,6 +11,7 @@ from app.cases.models import (
     BlockTriageState,
     CaseEvent,
     CaseRecord,
+    MeasurementReadOnly,
     PostDischargeTask,
     ShadowAlertLog,
 )
@@ -131,6 +132,9 @@ async def _cleanup_express(
             )
             await db.execute(
                 delete(BeneficiaryPii).where(BeneficiaryPii.pseudonym_id.in_(pids))
+            )
+            await db.execute(
+                delete(MeasurementReadOnly).where(MeasurementReadOnly.pseudonym_id.in_(pids))
             )
             await db.execute(
                 delete(Beneficiary).where(Beneficiary.pseudonym_id.in_(pids))
