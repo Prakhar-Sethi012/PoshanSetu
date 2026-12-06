@@ -143,7 +143,7 @@ export function SupervisorHome() {
                 ))}
 
                 <SectionTitle icon="warning">
-                  Citizen Grievances ({openGrievances.length} open)
+                  {`Citizen Grievances (${openGrievances.length} open)`}
                 </SectionTitle>
                 {grievances.length === 0 ? (
                   <Empty>No citizen grievances reported.</Empty>

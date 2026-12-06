@@ -144,7 +144,8 @@
     "growth_sub_one": "{{count}} child measured this month",
     "centre_opened": "Centre opened",
     "centre_closed": "Centre closed",
-    "status_saved": "Saved for today with the centre photo."
+    "status_saved": "Saved for today with the centre photo.",
+    "guides_short": "Guides"
   },
   "cat": {
     "pregnant": "Pregnant women",
@@ -1718,5 +1719,210 @@
     "selected": "{{count}} issues selected",
     "selected_one": "{{count}} issue selected"
   },
-  "unknown": "Something went wrong. Please try again."
+  "unknown": "Something went wrong. Please try again.",
+  "guide": {
+    "title": "Guides",
+    "subtitle": "What to do for each problem",
+    "open": "What to do now",
+    "play": "Play",
+    "pause": "Pause",
+    "replay": "Play again",
+    "part": "Part {{n}} of {{total}}",
+    "parts": "Parts",
+    "no_voice": "This phone cannot read aloud in this language. Read the words on screen.",
+    "do_now": "Do now",
+    "done_count": "{{done}} of {{total}} done",
+    "danger": "Send to hospital at once if",
+    "call": "Call 108 ambulance",
+    "tell": "Tell the family",
+    "next_on": "Next visit: {{date}}",
+    "followup": "How is the child since the last visit?",
+    "better": "Better",
+    "same": "Same",
+    "worse": "Worse",
+    "check_next": "Check at the next visit",
+    "for": "For {{name}}",
+    "missing": "This guide is not found.",
+    "source": "These steps follow the ICDS and health department guidelines. Ask your supervisor if you are not sure.",
+    "sam": {
+      "name": "Very thin child (SAM)",
+      "short": "Arm tape red or swelling on feet",
+      "scenes": [
+        "Measure the arm with the MUAC tape. Red, below 11.5 cm, means very thin.",
+        "Check both feet. Press the top of the foot for 3 seconds. A dent that stays means swelling.",
+        "Do the appetite test with the RUTF packet. See if the child eats it.",
+        "If the child is very ill, will not eat, or has swelling, take the child to the PHC or NRC today."
+      ],
+      "steps": [
+        "Measure weight, height and arm (MUAC) again to confirm.",
+        "Check for swelling on both feet.",
+        "Refer to the PHC today and give the referral slip.",
+        "If the doctor says home care, give RUTF every day as told.",
+        "Visit the home every week and weigh the child."
+      ],
+      "danger": [
+        "Swelling on both feet",
+        "Child does not eat or cannot drink",
+        "Fits, very sleepy or hard to wake",
+        "Fast breathing, high fever or vomiting everything"
+      ],
+      "tell": [
+        "Your child is very thin and needs special food and a doctor's check.",
+        "Give the RUTF only to this child, as the doctor says. Do not share it.",
+        "Keep the child warm and wash hands before feeding."
+      ],
+      "check": [
+        "Weight is going up each week",
+        "Child is eating all the RUTF",
+        "No swelling on feet"
+      ],
+      "better": "Good progress. Keep RUTF and weekly weighing until the doctor says the child is well.",
+      "same": "No weight gain in 2 weeks: send the child to the PHC for a check again.",
+      "worse": "Weight fell or new danger signs: take the child to the PHC or NRC today."
+    },
+    "mam": {
+      "name": "Thin child (MAM)",
+      "short": "Arm tape yellow",
+      "scenes": [
+        "The arm tape shows yellow, 11.5 to 12.5 cm. The child is thin.",
+        "Give the take-home ration every month and check that the child eats it.",
+        "Add one extra meal a day, with oil or ghee and dal.",
+        "Weigh the child every 2 weeks and mark the growth chart."
+      ],
+      "steps": [
+        "Give the take-home ration and show how to cook it.",
+        "Tell the mother to give 1 extra meal and 2 snacks a day.",
+        "Check for illness: diarrhoea, cough, fever. Refer if ill.",
+        "Give deworming and vitamin A if due.",
+        "Weigh the child every 2 weeks."
+      ],
+      "danger": [
+        "Arm tape shows red",
+        "Swelling on both feet",
+        "Child stops eating or drinking",
+        "Weight falls two times in a row"
+      ],
+      "tell": [
+        "Your child is a little thin. Extra food every day will help.",
+        "Give the ration only to this child, not to the whole family.",
+        "Keep coming to the Anganwadi for weighing."
+      ],
+      "check": [
+        "Weight went up",
+        "The child is eating the ration",
+        "Arm tape is moving to green"
+      ],
+      "better": "Good. Continue extra meals and weigh every 2 weeks until the tape is green for 2 visits.",
+      "same": "No change: check that the child eats the ration, look for illness, and tell the supervisor.",
+      "worse": "Weight fell or tape shows red: refer to the PHC today."
+    },
+    "falter": {
+      "name": "Weight not going up",
+      "short": "No weight gain for 2 months",
+      "scenes": [
+        "The growth line has stayed flat for 2 months.",
+        "Ask what the child eats in a day and how many times.",
+        "Ask about illness: diarrhoea, cough, fever or worms.",
+        "Show the mother small meals, 5 times a day."
+      ],
+      "steps": [
+        "Weigh again on the same scale to confirm.",
+        "Ask about food, illness and breastfeeding in the last 2 weeks.",
+        "Advise 3 meals and 2 snacks a day, with oil, dal and green leaves.",
+        "Give deworming if due. Refer if ill.",
+        "Weigh again after 2 weeks."
+      ],
+      "danger": [
+        "Weight has fallen",
+        "Arm tape is yellow or red",
+        "Diarrhoea or fever for more than 2 weeks",
+        "Child is very weak or not playing"
+      ],
+      "tell": [
+        "Your child's weight has not gone up. Small meals many times a day will help.",
+        "Keep breastfeeding if the child is under 2 years.",
+        "Wash hands with soap before cooking and feeding."
+      ],
+      "check": [
+        "Weight went up",
+        "Child eats 5 times a day",
+        "No illness"
+      ],
+      "better": "Weight is going up. Continue the meals and weigh every month.",
+      "same": "Still flat: tell the supervisor and refer to the PHC for a check.",
+      "worse": "Weight fell: check the arm tape and refer to the PHC today."
+    },
+    "lbw": {
+      "name": "Small baby (low birth weight)",
+      "short": "Birth weight below 2.5 kg",
+      "scenes": [
+        "The baby weighs less than 2.5 kg at birth. Small babies get cold fast.",
+        "Keep the baby skin to skin on the mother's chest. This is kangaroo care.",
+        "Breastfeed every 2 hours, day and night. Only breast milk.",
+        "Do not bathe the baby. Keep the cord clean and dry."
+      ],
+      "steps": [
+        "Check the baby's weight and temperature.",
+        "Show the mother kangaroo care, many hours a day.",
+        "Breastfeed every 2 hours. Wake the baby if needed.",
+        "Keep the baby covered: cap, socks and a warm room.",
+        "Visit with the ASHA on days 3, 7, 14, 21 and 28."
+      ],
+      "danger": [
+        "Baby is cold or has fever",
+        "Baby is not feeding or feeding poorly",
+        "Fast breathing or chest pulling in",
+        "Yellow palms or soles, or fits"
+      ],
+      "tell": [
+        "Your baby is small and needs warmth and frequent breast milk.",
+        "Keep the baby on your chest as much as you can.",
+        "Give only breast milk, not even water."
+      ],
+      "check": [
+        "Baby gained weight",
+        "Feeding well every 2 hours",
+        "Baby is warm"
+      ],
+      "better": "The baby is gaining weight. Continue kangaroo care and breastfeeding.",
+      "same": "Not gaining: watch how the baby feeds and ask the ASHA to visit with you.",
+      "worse": "Weight fell or danger signs: send the baby to the PHC or hospital at once."
+    },
+    "diarrhoea": {
+      "name": "Diarrhoea",
+      "short": "Loose stools 3 or more times a day",
+      "scenes": [
+        "Loose stools 3 or more times a day is diarrhoea.",
+        "Mix one ORS packet in 1 litre of clean drinking water.",
+        "Give ORS after each loose stool, and one zinc tablet every day for 14 days.",
+        "Keep breastfeeding and giving food. Watch for danger signs."
+      ],
+      "steps": [
+        "Ask for how many days, and how many times a day.",
+        "Check for sunken eyes, thirst, and skin pinch going back slowly.",
+        "Give ORS and show how to mix it.",
+        "Give zinc for 14 days (half a tablet below 6 months).",
+        "Continue breast milk and normal food."
+      ],
+      "danger": [
+        "Blood in the stool",
+        "Child cannot drink or vomits everything",
+        "Very sleepy, sunken eyes, skin pinch goes back very slowly",
+        "Diarrhoea for 14 days or more"
+      ],
+      "tell": [
+        "Give ORS after every loose stool.",
+        "Do not stop breast milk or food.",
+        "Wash hands with soap after the toilet and before feeding."
+      ],
+      "check": [
+        "Fewer loose stools",
+        "Child is drinking and eating",
+        "Zinc tablets taken"
+      ],
+      "better": "Getting better. Finish all 14 days of zinc.",
+      "same": "No change after 2 days: refer to the PHC.",
+      "worse": "Danger signs: take the child to the PHC at once."
+    }
+  }
 }
