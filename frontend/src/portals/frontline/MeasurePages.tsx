@@ -9,7 +9,7 @@ import type {
 } from "../../api/types";
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { newEventId, saveEvent, type OutboxState } from "../../core/outbox";
-import { CheckRow, Checks, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
+import { CheckRow, DangerSigns, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
 import { Icon, type IconName } from "../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
@@ -334,7 +334,7 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
           error={fieldError("temperature")}
           onChange={(event) => setTemperature(event.target.value)}
         />
-        <Checks label={t("measure.danger")} options={signs} values={danger} onChange={setDanger} />
+        <DangerSigns label={t("measure.danger")} options={signs} values={danger} onChange={setDanger} />
         <CheckRow label={t("measure.health_done")} checked={healthDone} onChange={setHealthDone} />
         </fieldset>
       </section>

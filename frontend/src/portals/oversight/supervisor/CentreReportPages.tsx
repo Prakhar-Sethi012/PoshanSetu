@@ -613,9 +613,14 @@ export function CentreVisitPage() {
       </section>
       <section className={`card flex flex-col gap-2 p-4 transition-opacity ${photo ? "" : "opacity-50"}`}>
         <h2 className="font-bold">2. {t("visit2.checklist")}</h2>
-        <fieldset disabled={!photo} className="flex flex-col divide-y divide-line">
+        <fieldset disabled={!photo} className="flex flex-col gap-2">
           {VISIT_ITEMS.map((item) => (
-            <div key={item} className="flex min-h-[60px] items-center justify-between gap-3 py-2">
+            <div
+              key={item}
+              className={`flex min-h-[60px] items-center justify-between gap-3 rounded-xl border px-3 py-2 transition-colors ${
+                answers[item] === undefined ? "border-transparent bg-[#E5E7EB] text-muted" : "border-line bg-white text-ink"
+              }`}
+            >
               <span className="font-semibold">{t(`visit2.i_${item}`)}</span>
               <span className="grid shrink-0 grid-cols-2 gap-1.5">
                 {[true, false].map((value) => (

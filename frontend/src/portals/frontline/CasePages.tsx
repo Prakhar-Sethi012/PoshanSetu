@@ -13,7 +13,7 @@ import type {
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { newEventId } from "../../core/outbox";
 import { downloadQrPdf, QrImage } from "../../core/ui/capture";
-import { AskBox, Checks, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
+import { AskBox, DangerSigns, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
@@ -512,7 +512,7 @@ export function VisitPage() {
                         options={oedema}
                         onChange={setSwelling}
                       />
-                      <Checks label={t("measure.danger")} options={signs} values={danger} onChange={setDanger} />
+                      <DangerSigns label={t("measure.danger")} options={signs} values={danger} onChange={setDanger} />
                     </section>
                     <FieldError id="visit-error">{submit.error}</FieldError>
                     <button type="button" className="btn-primary" disabled={submit.busy || !photo} onClick={save}>

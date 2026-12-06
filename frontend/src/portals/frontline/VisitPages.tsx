@@ -17,6 +17,7 @@ import { whoIs } from "./CasePages";
 import { useDateText } from "./ChildPages";
 import { dueState, flagTone, matchesTab, namesOf } from "./people";
 
+
 // "Saw the child" is not asked: the photo with the child already proves it.
 const CHECKS = ["weighed", "feeding", "danger", "ration"];
 
@@ -63,6 +64,11 @@ export function HomeVisitsPage() {
                       {due !== "none" && <Tag tone={due === "later" ? "grey" : "danger"}>{t(`work.due_${due}`)}</Tag>}
                       {last && <Tag tone="ok">{t("visit.last", { date: dateText(last.visited_at) })}</Tag>}
                     </span>
+                    {nextDue && (
+                      <span className={`mt-1 block text-sm font-semibold ${Date.parse(nextDue) < now.getTime() ? "text-danger" : "text-brand-dark"}`}>
+                        {t("visit.next_due", { date: dateText(nextDue) })}
+                      </span>
+                    )}
                   </span>
                   <Link
                     to={`/home-visit/${encodeURIComponent(item.case_id)}`}
@@ -108,6 +114,9 @@ export function HomeVisitPage() {
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [place, setPlace] = useState<{ lat: number; lng: number } | "asking" | "no" | null>(null);
   const [checks, setChecks] = useState<string[]>([]);
+  // Each step needs its own photo before it counts, and the weight is typed, never filled in.
+  const [stepPhotos, setStepPhotos] = useState<Record<string, Photo | null>>({});
+  const [weight, setWeight] = useState("");
   const [notes, setNotes] = useState("");
   const [needPhoto, setNeedPhoto] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -209,31 +218,65 @@ export function HomeVisitPage() {
                       <legend className="mb-2 font-semibold">{t("visit.checked_sub")}</legend>
                       <div className="flex flex-col gap-2">
                         {CHECKS.map((value, index) => {
-                          // A step opens only after every step before it is ticked.
+                          // A step opens only after every step before it is done (photo taken).
                           const open = CHECKS.slice(0, index).every((before) => checks.includes(before));
                           const ticked = checks.includes(value);
+                          const shot = stepPhotos[value] ?? null;
+                          const weightOk = value !== "weighed" || (Number(weight) >= 0.5 && Number(weight) <= 60);
                           return (
-                            <label
+                            <div
                               key={value}
-                              className={`flex min-h-[52px] items-center gap-3 rounded-xl border px-3 transition-opacity ${
+                              className={`flex flex-col gap-2 rounded-xl border px-3 py-2 transition-opacity ${
                                 open ? "border-line" : "border-line opacity-40"
                               } ${ticked ? "bg-ok-soft" : ""}`}
                             >
-                              <input
-                                type="checkbox"
-                                className="h-6 w-6 accent-[var(--brand-dark)]"
-                                checked={ticked}
-                                disabled={!open}
-                                onChange={(event) =>
-                                  // Unticking a step also unticks the steps after it.
-                                  setChecks(event.target.checked ? CHECKS.slice(0, index + 1) : CHECKS.slice(0, index))
-                                }
-                              />
-                              <span className="flex-1 font-semibold">
-                                {index + 1}. {t(`visit.c_${value}`)}
+                              <span className="flex min-h-[40px] items-center gap-2 font-semibold">
+                                <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${ticked ? "bg-green-700 text-white" : "bg-line"}`}>
+                                  {ticked ? <Icon name="check" size={16} /> : index + 1}
+                                </span>
+                                <span className="flex-1">{t(`visit.c_${value}`)}</span>
+                                {!open && <Icon name="lock" size={18} />}
                               </span>
-                              {!open && <Icon name="lock" size={18} />}
-                            </label>
+                              {open && !ticked && (
+                                <>
+                                  {value === "weighed" && (
+                                    <TextField
+                                      label={t("asha.weight_kg")}
+                                      inputMode="decimal"
+                                      autoComplete="off"
+                                      value={weight}
+                                      onChange={(event) => setWeight(event.target.value.replace(/[^\d.]/g, ""))}
+                                    />
+                                  )}
+                                  <PhotoProof
+                                    label={t("visit.step_photo")}
+                                    value={shot}
+                                    onChange={(next) => setStepPhotos({ ...stepPhotos, [value]: next })}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="btn-primary"
+                                    disabled={!shot || !weightOk}
+                                    onClick={() => setChecks(CHECKS.slice(0, index + 1))}
+                                  >
+                                    <Icon name="check" />
+                                    {t("visit.step_done")}
+                                  </button>
+                                </>
+                              )}
+                              {ticked && (
+                                <button
+                                  type="button"
+                                  className="self-start text-sm font-semibold underline"
+                                  onClick={() => {
+                                    // Undoing a step also undoes the steps after it.
+                                    setChecks(CHECKS.slice(0, index));
+                                  }}
+                                >
+                                  {t("visit.step_redo")}
+                                </button>
+                              )}
+                            </div>
                           );
                         })}
                       </div>

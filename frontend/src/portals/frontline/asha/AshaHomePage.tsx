@@ -1,5 +1,9 @@
 import { useState } from "react";
+import { SyncReminder } from "../MorePages";
 import { useTranslation } from "react-i18next";
+import ashaArt from "../../../assets/art/role-asha.svg";
+import pregnantArt from "../../../assets/art/cat-pregnant.jpg";
+import toddlerArt from "../../../assets/art/cat-toddler.jpg";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import { usePortalState } from "../../../api/mocks/portalState";
@@ -89,6 +93,7 @@ export default function AshaHomePage() {
         action={<LanguageSelect />}
       />
       <Main>
+        <SyncReminder />
         <LoadView result={result} reload={reload}>
           {({ pendingHandovers, postNrcEntries, referralCases, apiVisits }) => {
             const visitsSource =
@@ -146,9 +151,9 @@ export default function AshaHomePage() {
                 </div>
 
                 <div className="grid grid-cols-3 gap-2">
-                  <QuickAction to="/asha/vhsnd" icon="calendar" label={t("asha.vhsnd_due")} />
-                  <QuickAction to="/asha/vhsnd?tab=flag" icon="plus" label={t("asha.flag_birth_preg")} />
-                  <QuickAction to="/asha/vhsnd?tab=muac" icon="scale" label={t("asha.community_muac")} />
+                  <QuickAction to="/asha/vhsnd" icon="calendar" art={ashaArt} label={t("asha.vhsnd_due")} />
+                  <QuickAction to="/asha/vhsnd?tab=flag" icon="plus" art={pregnantArt} label={t("asha.flag_birth_preg")} />
+                  <QuickAction to="/asha/vhsnd?tab=muac" icon="scale" art={toddlerArt} label={t("asha.community_muac")} />
                 </div>
 
                 <div className="grid grid-cols-4 gap-1" role="tablist">
@@ -349,14 +354,15 @@ function SummaryLink({
   );
 }
 
-function QuickAction({ to, icon, label }: { to: string; icon: IconName; label: string }) {
+function QuickAction({ to, icon, label, art }: { to: string; icon: IconName; label: string; art: string }) {
   return (
     <Link
       to={to}
-      className="card flex min-h-[80px] flex-col items-center justify-center gap-1.5 p-2 text-center text-xs font-bold leading-tight active:bg-brand-soft"
+      className="card relative flex min-h-[96px] flex-col items-center justify-center gap-1.5 p-2 text-center text-xs font-bold leading-tight active:bg-brand-soft"
     >
-      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-soft text-brand-dark">
-        <Icon name={icon} size={18} />
+      <img src={art} alt="" className="h-12 w-12 rounded-full bg-white object-cover" />
+      <span className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-brand-soft text-brand-dark">
+        <Icon name={icon} size={14} />
       </span>
       {label}
     </Link>

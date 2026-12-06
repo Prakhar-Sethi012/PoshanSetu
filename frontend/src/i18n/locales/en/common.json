@@ -655,7 +655,15 @@
     "CONSENT_OFFLINE_WITNESS": "Consent",
     "HANDOVER_OFFLINE_CONFIRM": "Ration",
     "MEASUREMENT_REMEASURE": "Measurement",
-    "CASE_CLOSURE_PROOF": "Close case"
+    "CASE_CLOSURE_PROOF": "Close case",
+    "report": "Work saved on this phone: {{count}} records waiting",
+    "report_one": "Work saved on this phone: {{count}} record waiting",
+    "reminder": "{{count}} records not sent yet. Press Sync now.",
+    "reminder_one": "{{count}} record not sent yet. Press Sync now.",
+    "sync_now": "Sync now",
+    "synced": "All records sent.",
+    "still_waiting": "{{count}} records still waiting.",
+    "still_waiting_one": "{{count}} record still waiting."
   },
   "help": {
     "title": "Help",
@@ -1087,7 +1095,8 @@
   "photo": {
     "taken": "Photo taken",
     "time": "At {{time}}",
-    "retake": "Take again"
+    "retake": "Take again",
+    "choose_file": "Choose from files"
   },
   "visit": {
     "title": "Home visits",
@@ -1111,7 +1120,11 @@
     "c_feeding": "Gave feeding advice",
     "c_danger": "Explained danger signs",
     "c_ration": "Checked the ration is used",
-    "tick_all": "Tick every step in order to save the visit."
+    "tick_all": "Tick every step in order to save the visit.",
+    "next_due": "Next visit due {{date}}",
+    "step_photo": "Take a photo for this step",
+    "step_done": "Done, next step",
+    "step_redo": "Do again"
   },
   "growth": {
     "this_month": "Measured this month",
@@ -1141,7 +1154,7 @@
     "otp_sent": "OTP sent to +91 {{phone}}",
     "otp": "4-digit OTP",
     "change": "Change number",
-    "new": "Register new family member",
+    "new": "Register as new Member",
     "logout": "Log out",
     "login": "Log in",
     "account": "Family account",
@@ -1262,7 +1275,8 @@
     "otp": "OTP",
     "confirm": "Confirm my consent",
     "choose_one": "Turn on at least one to give consent. To stop all, use Take back.",
-    "core": "Food, weighing and check-ups continue even if you say no."
+    "core": "Food, weighing and check-ups continue even if you say no.",
+    "change_first": "Turn a switch on or off to change your consent."
   },
   "asha": {
     "home_title": "Today's Visits",
@@ -1434,7 +1448,8 @@
     "admission_locked": "Recorded at admission; cannot be changed.",
     "watch_done": "Done",
     "watch_late": "Late",
-    "anc_choose_action": "Choose an action"
+    "anc_choose_action": "Choose an action",
+    "watch_day": "Day {{day}} of 60"
   },
   "creport": {
     "title": "Monthly centre report",
@@ -1539,7 +1554,7 @@
     "s_not_visited": "Centres not visited"
   },
   "supgroup": {
-    "children": "Children & cases",
+    "children": "Today's Work",
     "centres": "Centres",
     "records": "Ration & records"
   },
@@ -1640,7 +1655,10 @@
     "day5": "S",
     "done": "Done",
     "due": "Due",
-    "late": "Late"
+    "late": "Late",
+    "qr_show": "Show my QR card",
+    "qr_hide": "Hide QR card",
+    "qr_use": "Show this at the Anganwadi or to the ASHA for ration and checkups."
   },
   "sms": {
     "grievance": "Complaint updates",
@@ -1685,5 +1703,20 @@
     "solved_on": "Checked and solved on {{date}}.",
     "assigned_on": "Given to {{name}} on {{date}}."
   },
-  "unknown": "Something went wrong. Please try again."
+  "ticket": {
+    "raise": "Raise a ticket",
+    "photo": "Attach photo (optional)"
+  },
+  "danger": {
+    "none": "No issues",
+    "issue": "There is an issue",
+    "other": "Other issues (type if any)",
+    "confirm": "Confirm",
+    "confirmed": "No issues — confirmed.",
+    "confirmed_note": "No listed issues — confirmed. Other: {{note}}",
+    "select": "Select the issues",
+    "selected": "{{count}} issues selected",
+    "selected_one": "{{count}} issue selected"
+  },
+"unknown": "Something went wrong. Please try again."
 }
