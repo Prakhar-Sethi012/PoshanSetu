@@ -9,6 +9,7 @@ from app.analytics.convergence import (
     CrossPortalConvergenceResponse,
     CrossPortalReconcileRequest,
     detect_cross_portal_dropoffs,
+    query_live_cross_portal_dropoffs,
     run_gadchiroli_convergence_demo,
 )
 from app.analytics.district_summary import DistrictSummaryKPI
@@ -23,6 +24,7 @@ from app.analytics.supply_forecast import (
     suppress_supply_forecasts,
 )
 from app.shared.auth_stub import (
+    AnyAuthenticatedPrincipal,
     DistrictExecutivePrincipal,
     DistrictQualityAlertsPrincipal,
     RequireAnyAuthenticated,
@@ -88,12 +90,15 @@ async def random_audit_sample(
 @router.get(
     "/cross-portal-dropoffs",
     response_model=CrossPortalConvergenceResponse,
-    dependencies=[RequireAnyAuthenticated],
 )
 async def cross_portal_dropoffs(
+    principal: AnyAuthenticatedPrincipal = None,  # type: ignore[assignment]
     awc_id: str | None = Query(default=None, max_length=64),
+    db: AsyncSession = Depends(get_db),
 ) -> CrossPortalConvergenceResponse:
-    return run_gadchiroli_convergence_demo(awc_id=awc_id)
+    if db is None or not hasattr(db, "execute") or principal is None:
+        return run_gadchiroli_convergence_demo(awc_id=awc_id)
+    return await query_live_cross_portal_dropoffs(db, principal, awc_id=awc_id)
 
 
 @router.post(

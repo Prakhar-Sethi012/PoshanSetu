@@ -42,6 +42,18 @@ class CaseNamedResponse(BaseModel):
     admission_weight_kg: float | None = None
     discharge_weight_kg: float | None = None
     target_weight_kg: float | None = None
+    nrc_facility_id: str | None = None
+    nrc_admission_date: date | None = None
+    cmam_regimen_json: dict[str, Any] | None = None
+    cmam_next_followup_at: datetime | None = None
+    triage_appetite_passed: bool | None = None
+    escort_status: str | None = None
+    escort_barrier_reason: str | None = None
+    escort_notes: str | None = None
+    counter_referral_note: str | None = None
+    counter_referral_feeding_plan: str | None = None
+    counter_referral_signed_by: str | None = None
+    counter_referral_signed_at: datetime | None = None
     closure_outcome: str | None = None
     closed_at: datetime | None = None
     idempotent_replay: bool = False
@@ -103,6 +115,18 @@ class CasePhcConsentedResponse(BaseModel):
     admission_weight_kg: float | None = None
     discharge_weight_kg: float | None = None
     target_weight_kg: float | None = None
+    nrc_facility_id: str | None = None
+    nrc_admission_date: date | None = None
+    cmam_regimen_json: dict[str, Any] | None = None
+    cmam_next_followup_at: datetime | None = None
+    triage_appetite_passed: bool | None = None
+    escort_status: str | None = None
+    escort_barrier_reason: str | None = None
+    escort_notes: str | None = None
+    counter_referral_note: str | None = None
+    counter_referral_feeding_plan: str | None = None
+    counter_referral_signed_by: str | None = None
+    counter_referral_signed_at: datetime | None = None
     closure_outcome: str | None = None
     closed_at: datetime | None = None
     idempotent_replay: bool = False
@@ -130,19 +154,72 @@ class CaseAcknowledgeRequest(BaseModel):
 
 
 class CaseDischargeRequest(BaseModel):
-    admission_weight_kg: float = Field(gt=0, le=50.0)
+    admission_weight_kg: float | None = Field(default=None, gt=0, le=50.0)
     discharge_weight_kg: float = Field(gt=0, le=50.0)
     target_weight_kg: float | None = Field(default=None, gt=0, le=50.0)
+    counter_referral_note: str | None = Field(default=None, max_length=2000)
+    counter_referral_feeding_plan: str | None = Field(default=None, max_length=2000)
     notes: str | None = Field(default=None, max_length=1000)
     transition_key: str | None = Field(default=None, max_length=128)
 
     @model_validator(mode="after")
     def _validate_weight_progression(self) -> "CaseDischargeRequest":
-        if self.discharge_weight_kg < self.admission_weight_kg:
+        if self.admission_weight_kg is not None and self.discharge_weight_kg < self.admission_weight_kg:
             raise ValueError("discharge_weight_kg must be >= admission_weight_kg")
         if self.target_weight_kg is not None and self.target_weight_kg < self.discharge_weight_kg:
             raise ValueError("target_weight_kg must be >= discharge_weight_kg")
         return self
+
+
+class CaseTriageRequest(BaseModel):
+    disposition: Literal["OUTPATIENT_CMAM", "INPATIENT_NRC", "SNCU_NEWBORN"]
+    arrival_weight_kg: float | None = Field(default=None, gt=0, le=50.0)
+    oedema_grade: Literal["NONE", "+", "++", "+++"] | None = None
+    complications: list[str] = Field(default_factory=list, max_length=20)
+    appetite_consumed_g: float | None = Field(default=None, ge=0.0, le=500.0)
+    appetite_passed: bool | None = None
+    cmam_regimen: dict[str, Any] | None = None
+    cmam_next_followup_at: datetime | None = None
+    nrc_facility_id: str | None = Field(default=None, max_length=64)
+    nrc_admission_date: date | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+    transition_key: str | None = Field(default=None, max_length=128)
+
+
+class CaseCmamExitRequest(BaseModel):
+    final_weight_kg: float = Field(gt=0, le=50.0)
+    final_muac_cm: float | None = Field(default=None, ge=5.0, le=30.0)
+    outcome: Literal["CURED", "ESCALATE_NRC"] = "CURED"
+    nrc_facility_id: str | None = Field(default=None, max_length=64)
+    notes: str | None = Field(default=None, max_length=1000)
+    transition_key: str | None = Field(default=None, max_length=128)
+
+
+class CaseEscortRequest(BaseModel):
+    escort_status: Literal["PENDING", "ACCOMPANIED", "DELAYED"]
+    escort_barrier_reason: Literal[
+        "TRANSPORT_UNAVAILABLE",
+        "FAMILY_WAGE_WORK",
+        "REFUSAL_HESITATION",
+        "OTHER",
+    ] | None = None
+    escort_notes: str | None = Field(default=None, max_length=1000)
+
+
+class EscortBarrierItem(BaseModel):
+    case_id: str
+    pseudonym_id: str
+    awc_id: str
+    village_lgd_code: str
+    sector_id: str
+    block_id: str
+    status: str
+    tier1_primary_flag: str
+    escort_status: str
+    escort_barrier_reason: str | None = None
+    escort_notes: str | None = None
+    escort_updated_at: datetime | None = None
+    sla_due_at: datetime | None = None
 
 
 class PostDischargeTaskItem(BaseModel):
@@ -174,6 +251,10 @@ class PostDischargeTimelineResponse(BaseModel):
     admission_weight_kg: float | None = None
     discharge_weight_kg: float | None = None
     target_weight_kg: float | None = None
+    counter_referral_note: str | None = None
+    counter_referral_feeding_plan: str | None = None
+    counter_referral_signed_by: str | None = None
+    counter_referral_signed_at: datetime | None = None
     tasks: list[PostDischargeTaskItem]
     measurements: list[PostDischargeMeasurementItem]
 
@@ -335,6 +416,17 @@ class CaseNamedListItem(BaseModel):
     created_at: datetime
     child_name: str | None = None
     mother_name: str | None = None
+    admission_weight_kg: float | None = None
+    discharge_weight_kg: float | None = None
+    target_weight_kg: float | None = None
+    nrc_facility_id: str | None = None
+    nrc_admission_date: date | None = None
+    cmam_regimen_json: dict[str, Any] | None = None
+    triage_appetite_passed: bool | None = None
+    escort_status: str | None = None
+    escort_barrier_reason: str | None = None
+    counter_referral_note: str | None = None
+    counter_referral_feeding_plan: str | None = None
 
 
 class CasePseudonymisedListItem(BaseModel):
@@ -390,6 +482,17 @@ class CasePhcConsentedListItem(BaseModel):
     created_at: datetime
     child_name: str | None = None
     mother_name: str | None = None
+    admission_weight_kg: float | None = None
+    discharge_weight_kg: float | None = None
+    target_weight_kg: float | None = None
+    nrc_facility_id: str | None = None
+    nrc_admission_date: date | None = None
+    cmam_regimen_json: dict[str, Any] | None = None
+    triage_appetite_passed: bool | None = None
+    escort_status: str | None = None
+    escort_barrier_reason: str | None = None
+    counter_referral_note: str | None = None
+    counter_referral_feeding_plan: str | None = None
 
 
 CaseListItemProjection = Annotated[

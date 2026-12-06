@@ -131,7 +131,7 @@ class CareLevel(StrEnum):
 
 
 # Locked Clinical & Gadchiroli Calibration Constants
-HBNC_VISIT_DAYS: tuple[int, ...] = (3, 7, 14, 21, 28, 42)
+HBNC_VISIT_DAYS: tuple[int, ...] = (1, 3, 7, 14, 21, 28, 42)
 POST_DISCHARGE_VISIT_DAYS: tuple[int, ...] = (15, 30, 45, 60)
 
 LBW_THRESHOLD_KG: float = 2.5

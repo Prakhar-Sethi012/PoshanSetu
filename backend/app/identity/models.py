@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, text
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from app.cases.models import CaseRecord  # noqa: F401
@@ -209,6 +209,17 @@ class MaternalProfile(Base):
     anc_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
     prior_anc_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
     ifa_compliant: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String, nullable=False, server_default=text("'PREGNANT'")
+    )
+    delivery_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    miscarriage_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    outcome_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_bp_mmhg: Mapped[str | None] = mapped_column(String, nullable=True)
+    hypertension_flag: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    photo_object_id: Mapped[str | None] = mapped_column(String, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )

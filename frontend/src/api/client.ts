@@ -100,7 +100,7 @@ export class ApiError extends Error {
 
 const isDemoFrontendEnv = (): boolean => import.meta.env.VITE_ENV === "demo";
 
-const API_MODE: ApiMode =
+export const API_MODE: ApiMode =
   import.meta.env.VITE_USE_MOCKS === "true" || import.meta.env.VITE_API_MODE !== "live"
     ? "mock"
     : "live";

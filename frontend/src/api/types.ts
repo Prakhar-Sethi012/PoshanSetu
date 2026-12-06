@@ -277,6 +277,17 @@ export interface CaseNamedListItem {
   created_at: string;
   child_name: string | null;
   mother_name: string | null;
+  admission_weight_kg?: number | null;
+  discharge_weight_kg?: number | null;
+  target_weight_kg?: number | null;
+  nrc_facility_id?: string | null;
+  nrc_admission_date?: string | null;
+  cmam_regimen_json?: Record<string, unknown> | null;
+  triage_appetite_passed?: boolean | null;
+  escort_status?: string | null;
+  escort_barrier_reason?: string | null;
+  counter_referral_note?: string | null;
+  counter_referral_feeding_plan?: string | null;
 }
 
 export interface CasePseudonymisedListItem {
@@ -321,6 +332,17 @@ export interface CasePhcConsentedListItem {
   created_at: string;
   child_name: string | null;
   mother_name: string | null;
+  admission_weight_kg?: number | null;
+  discharge_weight_kg?: number | null;
+  target_weight_kg?: number | null;
+  nrc_facility_id?: string | null;
+  nrc_admission_date?: string | null;
+  cmam_regimen_json?: Record<string, unknown> | null;
+  triage_appetite_passed?: boolean | null;
+  escort_status?: string | null;
+  escort_barrier_reason?: string | null;
+  counter_referral_note?: string | null;
+  counter_referral_feeding_plan?: string | null;
 }
 
 export type CaseWorklistItem =
@@ -362,6 +384,18 @@ export interface CaseNamedResponse {
   admission_weight_kg: number | null;
   discharge_weight_kg: number | null;
   target_weight_kg: number | null;
+  nrc_facility_id?: string | null;
+  nrc_admission_date?: string | null;
+  cmam_regimen_json?: Record<string, unknown> | null;
+  cmam_next_followup_at?: string | null;
+  triage_appetite_passed?: boolean | null;
+  escort_status?: string | null;
+  escort_barrier_reason?: string | null;
+  escort_notes?: string | null;
+  counter_referral_note?: string | null;
+  counter_referral_feeding_plan?: string | null;
+  counter_referral_signed_by?: string | null;
+  counter_referral_signed_at?: string | null;
   closure_outcome: ClosureOutcome | string | null;
   closed_at: string | null;
   idempotent_replay: boolean;
@@ -412,6 +446,18 @@ export interface CasePhcConsentedResponse {
   admission_weight_kg: number | null;
   discharge_weight_kg: number | null;
   target_weight_kg: number | null;
+  nrc_facility_id?: string | null;
+  nrc_admission_date?: string | null;
+  cmam_regimen_json?: Record<string, unknown> | null;
+  cmam_next_followup_at?: string | null;
+  triage_appetite_passed?: boolean | null;
+  escort_status?: string | null;
+  escort_barrier_reason?: string | null;
+  escort_notes?: string | null;
+  counter_referral_note?: string | null;
+  counter_referral_feeding_plan?: string | null;
+  counter_referral_signed_by?: string | null;
+  counter_referral_signed_at?: string | null;
   closure_outcome: ClosureOutcome | string | null;
   closed_at: string | null;
   idempotent_replay: boolean;
@@ -508,6 +554,10 @@ export interface PostDischargeTimelineResponse {
   admission_weight_kg: number | null;
   discharge_weight_kg: number | null;
   target_weight_kg: number | null;
+  counter_referral_note?: string | null;
+  counter_referral_feeding_plan?: string | null;
+  counter_referral_signed_by?: string | null;
+  counter_referral_signed_at?: string | null;
   tasks: PostDischargeTaskItem[];
   measurements: PostDischargeMeasurementItem[];
 }
@@ -608,6 +658,112 @@ export interface QualityEvaluationResult {
 export interface AppetiteTestResponse {
   required_min_dose_g: number;
   passed: boolean;
+  age_months_used?: number;
+}
+
+export interface PhcAncAlertHistoryItem {
+  intervention_id: string;
+  action: string;
+  clearance_status: string;
+  doctor_user_id: string | null;
+  note: string | null;
+  updated_at: string;
+}
+
+export interface PhcAncAlertItem {
+  intervention_id: string | null;
+  mother_pseudonym_id: string;
+  awc_id: string;
+  phc_id: string;
+  gestational_week: number | null;
+  hb_g_dl: number | null;
+  bp_mmhg: string | null;
+  hypertension_flag: boolean;
+  action: string;
+  clearance_status: string;
+  doctor_user_id: string | null;
+  note: string | null;
+  updated_at: string | null;
+  history: PhcAncAlertHistoryItem[];
+}
+
+export interface AncInterventionResponse {
+  intervention_id: string;
+  mother_pseudonym_id: string;
+  awc_id: string;
+  phc_id: string;
+  action: string;
+  clearance_status: string;
+  doctor_user_id: string | null;
+  note: string | null;
+  updated_at: string;
+}
+
+export interface AshaVisitApiItem {
+  asha_visit_id: string;
+  pseudonym_id: string | null;
+  case_id: string | null;
+  awc_id: string;
+  village_lgd_code: string;
+  visit_type: "HBNC" | "HIGH_RISK_ANC" | string;
+  day_offset: number | null;
+  due_date: string;
+  status: "DUE" | "COMPLETED" | "REFERRED_PHC" | string;
+  vitals_json: Record<string, unknown> | null;
+  breastfeeding_ok: boolean | null;
+  cord_care_ok: boolean | null;
+  danger_signs_json: string[] | null;
+  pnc_danger_signs_json: string[] | null;
+  ifa_adherence: string | null;
+  clinical_flags_json: string[] | null;
+  urgent_phc_referred: boolean;
+  asha_user_id: string | null;
+  completed_at: string | null;
+}
+
+export interface VhsndItemApi {
+  mobilization_id: string;
+  session_month: string;
+  awc_id: string;
+  village_lgd_code: string;
+  pseudonym_id: string;
+  due_category: string;
+  due_detail: string | null;
+  mobilized: boolean;
+  mobilized_by: string | null;
+  mobilized_at: string | null;
+}
+
+export interface FrontlineFlagApi {
+  flag_id: string;
+  flag_type: string;
+  awc_id: string;
+  village_lgd_code: string;
+  pseudonym_id: string | null;
+  mother_name: string | null;
+  husband_name: string | null;
+  event_date: string;
+  birth_weight_kg: number | null;
+  muac_cm: number | null;
+  notes: string | null;
+  urgent: boolean;
+  status: string;
+  flagged_by: string;
+  acknowledged_by: string | null;
+  acknowledged_at: string | null;
+  created_at: string;
+}
+
+export interface CommunityMuacApi {
+  screening_id: string;
+  pseudonym_id: string;
+  awc_id: string;
+  village_lgd_code: string;
+  muac_cm: number;
+  band: "RED" | "AMBER" | "GREEN" | string;
+  urgent_flag_id: string | null;
+  screened_by: string;
+  screened_at: string;
 }
 
 export type NotificationDeliveryStatus =
@@ -1329,4 +1485,109 @@ export interface CrossPortalConvergenceResponse {
   silent_dropoff_count: number;
   sla_14d_breach_rate_pct: number;
   alerts: CrossPortalDropoffAlert[];
+}
+
+export interface AncInterventionHistoryItem {
+  intervention_id: string;
+  action: string;
+  clearance_status: string;
+  doctor_user_id: string | null;
+  note: string | null;
+  updated_at: string;
+}
+
+export interface PhcAncAlertItem {
+  intervention_id: string | null;
+  mother_pseudonym_id: string;
+  awc_id: string;
+  phc_id: string;
+  gestational_week: number | null;
+  hb_g_dl: number | null;
+  bp_mmhg: string | null;
+  hypertension_flag: boolean;
+  action: string;
+  clearance_status: string;
+  doctor_user_id: string | null;
+  note: string | null;
+  updated_at: string | null;
+  history: AncInterventionHistoryItem[];
+}
+
+export interface AncInterventionResponse {
+  intervention_id: string;
+  mother_pseudonym_id: string;
+  awc_id: string;
+  phc_id: string;
+  action: string;
+  clearance_status: string;
+  doctor_user_id: string | null;
+  note: string | null;
+  updated_at: string;
+}
+
+export interface AshaVisitApiItem {
+  asha_visit_id: string;
+  pseudonym_id: string | null;
+  case_id: string | null;
+  awc_id: string;
+  village_lgd_code: string;
+  visit_type: string;
+  day_offset: number | null;
+  due_date: string;
+  status: string;
+  vitals_json: Record<string, unknown> | null;
+  breastfeeding_ok: boolean | null;
+  cord_care_ok: boolean | null;
+  danger_signs_json: string[] | null;
+  pnc_danger_signs_json: string[] | null;
+  ifa_adherence: string | null;
+  clinical_flags_json: string[] | null;
+  urgent_phc_referred: boolean;
+  asha_user_id: string | null;
+  completed_at: string | null;
+}
+
+export interface VhsndItemApi {
+  mobilization_id: string;
+  session_month: string;
+  awc_id: string;
+  village_lgd_code: string;
+  pseudonym_id: string;
+  due_category: string;
+  due_detail: string | null;
+  mobilized: boolean;
+  mobilized_by: string | null;
+  mobilized_at: string | null;
+}
+
+export interface FrontlineFlagApi {
+  flag_id: string;
+  flag_type: string;
+  awc_id: string;
+  village_lgd_code: string;
+  pseudonym_id: string | null;
+  mother_name: string | null;
+  husband_name: string | null;
+  event_date: string;
+  birth_weight_kg: number | null;
+  muac_cm: number | null;
+  notes: string | null;
+  urgent: boolean;
+  status: string;
+  flagged_by: string;
+  acknowledged_by: string | null;
+  acknowledged_at: string | null;
+  created_at: string;
+}
+
+export interface CommunityMuacApi {
+  screening_id: string;
+  pseudonym_id: string;
+  awc_id: string;
+  village_lgd_code: string;
+  muac_cm: number;
+  band: string;
+  urgent_flag_id: string | null;
+  screened_by: string;
+  screened_at: string;
 }

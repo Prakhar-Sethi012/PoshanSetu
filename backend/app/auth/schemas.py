@@ -112,6 +112,31 @@ class CaseClosureProofPayload(BaseModel):
     transition_key: str | None = Field(default=None, max_length=128)
 
 
+class AshaVisitOutboxPayload(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    asha_visit_id: str | None = Field(default=None, max_length=64)
+    pseudonym_id: str | None = Field(default=None, max_length=64)
+    case_id: str | None = Field(default=None, max_length=64)
+    visit_type: Literal["HBNC", "HIGH_RISK_ANC"] = "HBNC"
+    day_offset: int | None = Field(default=None, ge=1, le=90)
+    vitals: dict[str, Any] = Field(default_factory=dict)
+    breastfeeding_ok: bool | None = None
+    cord_care_ok: bool | None = None
+    danger_signs: list[str] = Field(default_factory=list, max_length=20)
+    pnc_danger_signs: list[str] = Field(default_factory=list, max_length=20)
+    ifa_adherence: Literal["REGULAR", "MISSED_DOSES", "NOT_STARTED"] | None = None
+    urgent_phc_referred: bool = False
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class AshaCosignOutboxPayload(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    handover_id: str = Field(min_length=3, max_length=64)
+    asha_device_id: str | None = Field(default=None, max_length=128)
+    device_id: str | None = Field(default=None, max_length=128)
+    notes: str | None = Field(default=None, max_length=500)
+
+
 class OutboxEventItem(BaseModel):
     client_event_id: UUID
     event_type: Literal[
@@ -119,6 +144,8 @@ class OutboxEventItem(BaseModel):
         "HANDOVER_OFFLINE_CONFIRM",
         "MEASUREMENT_REMEASURE",
         "CASE_CLOSURE_PROOF",
+        "ASHA_VISIT",
+        "ASHA_COSIGN",
     ]
     captured_at_device_utc: AwareDatetime
     payload: dict[str, Any]
@@ -130,6 +157,8 @@ class OutboxEventItem(BaseModel):
             "HANDOVER_OFFLINE_CONFIRM": HandoverOfflineConfirmPayload,
             "MEASUREMENT_REMEASURE": MeasurementRemeasurePayload,
             "CASE_CLOSURE_PROOF": CaseClosureProofPayload,
+            "ASHA_VISIT": AshaVisitOutboxPayload,
+            "ASHA_COSIGN": AshaCosignOutboxPayload,
         }
         model_map[self.event_type].model_validate(self.payload)
         return self

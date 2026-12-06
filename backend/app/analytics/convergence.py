@@ -309,3 +309,181 @@ def run_gadchiroli_convergence_demo(
         rch_events = [e for e in rch_events if e.awc_id == awc_id]
         awc_visits = [v for v in awc_visits if v.awc_id == awc_id]
     return detect_cross_portal_dropoffs(rch_events, awc_visits, reference_date=ref_date)
+
+
+async def query_live_cross_portal_dropoffs(
+    db,
+    principal,
+    *,
+    awc_id: str | None = None,
+    reference_date: date | None = None,
+) -> CrossPortalConvergenceResponse:
+    """Query live PostgreSQL RCH maternal/birth events vs AWC/ASHA follow-ups (>14d gap)."""
+    from sqlalchemy import text
+    from app.cases.intake import _load_awc_hierarchy_map
+    from app.shared.auth_stub import set_system_rls_context
+    from app.shared.enums import Role
+
+    ref_date = reference_date or get_now().date()
+    await set_system_rls_context(db)
+
+    hierarchy = _load_awc_hierarchy_map()
+
+    def _awc_in_scope(candidate_awc: str, village: str | None = None) -> bool:
+        if awc_id and candidate_awc != awc_id:
+            return False
+        sec, blk, phc = hierarchy.get(candidate_awc, ("GDC-SEC-01", "GDC-BLK-01", "PHC-GDC-01"))
+        if principal.role == Role.AWW:
+            return candidate_awc == principal.awc_id
+        if principal.role == Role.ASHA:
+            return (village or "") == principal.village_lgd_code
+        if principal.role == Role.SUPERVISOR:
+            return sec == principal.sector_id
+        if principal.role == Role.CDPO:
+            return blk == principal.block_id
+        if principal.role == Role.PHC_MO:
+            return phc == principal.phc_id
+        return True
+
+    maternal_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT mother_pseudonym_id, awc_id, village_lgd_code, hb_g_dl,
+                       hypertension_flag, updated_at
+                FROM clinical_core.maternal_profiles
+                WHERE (hb_g_dl < 9.0 OR hypertension_flag IS TRUE)
+                ORDER BY updated_at DESC
+                LIMIT 500
+                """
+            )
+        )
+    ).mappings().all()
+
+    birth_rows = (
+        await db.execute(
+            text(
+                """
+                SELECT child_pseudonym_id, awc_id, delivery_date, birth_weight_kg,
+                       gestational_age_weeks
+                FROM clinical_core.birth_records
+                WHERE child_pseudonym_id IS NOT NULL
+                  AND (birth_weight_kg < 2.5 OR gestational_age_weeks < 37)
+                ORDER BY delivery_date DESC
+                LIMIT 500
+                """
+            )
+        )
+    ).mappings().all()
+
+    rch_events: list[RchSharedEvent] = []
+    tracked_pids: set[str] = set()
+
+    for r in maternal_rows:
+        m_awc = str(r["awc_id"])
+        if not _awc_in_scope(m_awc, str(r["village_lgd_code"])):
+            continue
+        pid = str(r["mother_pseudonym_id"])
+        tracked_pids.add(pid)
+        ev_dt = r["updated_at"].date() if hasattr(r["updated_at"], "date") else ref_date
+        hb = float(r["hb_g_dl"]) if r["hb_g_dl"] is not None else None
+        rch_events.append(
+            RchSharedEvent(
+                pseudonym_id=pid,
+                awc_id=m_awc,
+                event_type="RCH_ANC_SEVERE_ANAEMIA" if (hb is not None and hb < 7.0) else "RCH_ANC_HIGH_RISK",
+                event_date=ev_dt,
+                hb_g_dl=hb,
+                distance_to_phc_km=estimate_distance_to_phc_km(str(r["village_lgd_code"])),
+            )
+        )
+
+    for r in birth_rows:
+        b_awc = str(r["awc_id"])
+        if not _awc_in_scope(b_awc):
+            continue
+        pid = str(r["child_pseudonym_id"])
+        tracked_pids.add(pid)
+        bw = float(r["birth_weight_kg"])
+        ga = int(r["gestational_age_weeks"]) if r["gestational_age_weeks"] is not None else None
+        rch_events.append(
+            RchSharedEvent(
+                pseudonym_id=pid,
+                awc_id=b_awc,
+                event_type="RCH_DELIVERY_LBW" if bw < 2.5 else "RCH_DELIVERY_PRETERM",
+                event_date=r["delivery_date"],
+                birth_weight_kg=bw,
+                gestational_weeks=ga,
+                distance_to_phc_km=5.0,
+            )
+        )
+
+    awc_visits: list[AwcVisitRecord] = []
+    if tracked_pids:
+        pid_list = list(tracked_pids)
+        meas_rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT pseudonym_id, awc_id, measurement_date
+                    FROM clinical_core.measurements
+                    WHERE pseudonym_id = ANY(:pids)
+                    """
+                ),
+                {"pids": pid_list},
+            )
+        ).mappings().all()
+        for m in meas_rows:
+            awc_visits.append(
+                AwcVisitRecord(
+                    pseudonym_id=str(m["pseudonym_id"]),
+                    awc_id=str(m["awc_id"]),
+                    visit_date=m["measurement_date"],
+                    visit_type="AWC_MEASUREMENT",
+                )
+            )
+        asha_rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT pseudonym_id, awc_id, COALESCE(completed_at::date, due_date) AS vdate
+                    FROM clinical_core.asha_visits
+                    WHERE pseudonym_id = ANY(:pids)
+                      AND status IN ('COMPLETED', 'REFERRED_PHC')
+                    """
+                ),
+                {"pids": pid_list},
+            )
+        ).mappings().all()
+        for a in asha_rows:
+            awc_visits.append(
+                AwcVisitRecord(
+                    pseudonym_id=str(a["pseudonym_id"]),
+                    awc_id=str(a["awc_id"]),
+                    visit_date=a["vdate"],
+                    visit_type="ASHA_VISIT",
+                )
+            )
+        anc_rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT mother_pseudonym_id, awc_id, visit_date
+                    FROM clinical_core.maternal_anc_visits
+                    WHERE mother_pseudonym_id = ANY(:pids)
+                    """
+                ),
+                {"pids": pid_list},
+            )
+        ).mappings().all()
+        for av in anc_rows:
+            awc_visits.append(
+                AwcVisitRecord(
+                    pseudonym_id=str(av["mother_pseudonym_id"]),
+                    awc_id=str(av["awc_id"]),
+                    visit_date=av["visit_date"],
+                    visit_type="MATERNAL_ANC_VISIT",
+                )
+            )
+
+    return detect_cross_portal_dropoffs(rch_events, awc_visits, reference_date=ref_date)

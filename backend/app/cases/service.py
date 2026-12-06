@@ -18,11 +18,14 @@ from app.cases.schemas import (
     BlockTriageStateResponse,
     CaseAcknowledgeRequest,
     CaseCloseRequest,
+    CaseCmamExitRequest,
     CaseDetailProjection,
     CaseDischargeRequest,
+    CaseEscortRequest,
     CaseListResponse,
     CaseReferralQrResponse,
     CaseTransitionRequest,
+    CaseTriageRequest,
     CaseVerifyArrivalRequest,
     CaseVerifyArrivalResponse,
     PhcInboxResponse,
@@ -126,6 +129,33 @@ class CaseService:
         req: CaseDischargeRequest,
     ) -> CaseDetailProjection:
         return await self._discharge.discharge_case(db, principal, case_id, req)
+
+    async def triage_case(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseTriageRequest,
+    ) -> CaseDetailProjection:
+        return await self._discharge.triage_case(db, principal, case_id, req)
+
+    async def cmam_exit(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseCmamExitRequest,
+    ) -> CaseDetailProjection:
+        return await self._discharge.cmam_exit(db, principal, case_id, req)
+
+    async def record_escort(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseEscortRequest,
+    ) -> CaseDetailProjection:
+        return await self._discharge.record_escort(db, principal, case_id, req)
 
     async def get_post_discharge_timeline(
         self, db: AsyncSession, principal: Principal, case_id: str

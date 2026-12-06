@@ -1083,6 +1083,109 @@ class SyncOutboxService:
             )
             return f"Case {case_id} closed with proof"
 
+        if item.event_type == "ASHA_VISIT":
+            from uuid import uuid4 as _uuid4
+            from app.asha.models import AshaVisit
+            from app.asha.router import (
+                AshaVisitCompleteRequest,
+                _derive_visit_flags,
+                _ensure_urgent_phc_case,
+            )
+            from app.identity.models import Beneficiary
+
+            visit_id = item.payload.get("asha_visit_id")
+            req = AshaVisitCompleteRequest(
+                vitals=dict(item.payload.get("vitals") or {}),
+                breastfeeding_ok=item.payload.get("breastfeeding_ok"),
+                cord_care_ok=item.payload.get("cord_care_ok"),
+                danger_signs=list(item.payload.get("danger_signs") or []),
+                pnc_danger_signs=list(item.payload.get("pnc_danger_signs") or []),
+                ifa_adherence=item.payload.get("ifa_adherence"),
+                urgent_phc_referred=bool(item.payload.get("urgent_phc_referred", False)),
+                notes=item.payload.get("notes"),
+            )
+            flags = _derive_visit_flags(req)
+            now_utc = item.captured_at_device_utc
+            visit = None
+            if visit_id:
+                visit = await db.scalar(
+                    select(AshaVisit).where(AshaVisit.asha_visit_id == str(visit_id))
+                )
+            if visit is None:
+                pid = item.payload.get("pseudonym_id")
+                awc_id = str(item.payload.get("awc_id") or "AWC-GDC-001")
+                village = str(item.payload.get("village_lgd_code") or principal.village_lgd_code or "538401")
+                if pid:
+                    ben = await db.scalar(
+                        select(Beneficiary).where(Beneficiary.pseudonym_id == str(pid))
+                    )
+                    if ben is not None:
+                        awc_id = ben.awc_id
+                        village = ben.village_lgd_code
+                visit = AshaVisit(
+                    asha_visit_id=str(visit_id or f"ASHAV-{_uuid4().hex[:12].upper()}"),
+                    pseudonym_id=str(pid) if pid else None,
+                    case_id=item.payload.get("case_id"),
+                    awc_id=awc_id,
+                    village_lgd_code=village,
+                    visit_type=str(item.payload.get("visit_type") or "HBNC"),
+                    day_offset=item.payload.get("day_offset"),
+                    due_date=now_utc.date(),
+                    status="REFERRED_PHC" if req.urgent_phc_referred else "COMPLETED",
+                    created_at=now_utc,
+                )
+                db.add(visit)
+            visit.vitals_json = req.vitals
+            visit.breastfeeding_ok = req.breastfeeding_ok
+            visit.cord_care_ok = req.cord_care_ok
+            visit.danger_signs_json = req.danger_signs
+            visit.pnc_danger_signs_json = req.pnc_danger_signs
+            visit.ifa_adherence = req.ifa_adherence
+            visit.clinical_flags_json = flags
+            visit.urgent_phc_referred = req.urgent_phc_referred
+            visit.status = "REFERRED_PHC" if req.urgent_phc_referred else "COMPLETED"
+            visit.asha_user_id = principal.user_id
+            visit.completed_at = now_utc
+            await db.flush()
+            if req.urgent_phc_referred:
+                await _ensure_urgent_phc_case(
+                    db,
+                    visit=visit,
+                    actor_id=principal.user_id,
+                    notes=req.notes,
+                    now_utc=now_utc,
+                )
+            await log_audit_event(
+                db,
+                actor_id=principal.user_id,
+                action="SYNC_ASHA_VISIT",
+                target_id=visit.asha_visit_id,
+                payload={"status": visit.status, "case_id": visit.case_id},
+            )
+            return f"ASHA visit {visit.asha_visit_id} synced"
+
+        if item.event_type == "ASHA_COSIGN":
+            from app.handovers.schemas import HandoverAshaCosignRequest
+            from app.handovers.service import HandoverService
+
+            hid = str(item.payload.get("handover_id") or "").strip()
+            if not hid:
+                raise ValueError("ASHA_COSIGN requires handover_id")
+            dev_id = (
+                item.payload.get("asha_device_id")
+                or item.payload.get("device_id")
+                or None
+            )
+            req = HandoverAshaCosignRequest(
+                handover_id=hid,
+                asha_device_id=dev_id,
+                notes=item.payload.get("notes"),
+            )
+            event = await HandoverService().asha_cosign(
+                db, principal, req, device_id=dev_id, auto_commit=False
+            )
+            return f"Handover {event.handover_id} co-signed offline"
+
         raise ValueError(f"Unsupported event_type {item.event_type}")
 
     async def process_batch(

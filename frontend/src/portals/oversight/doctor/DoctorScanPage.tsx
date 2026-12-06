@@ -1,12 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ApiError, apiClient } from "../../../api/client";
+import { API_MODE, ApiError, apiClient } from "../../../api/client";
 import type {
-  CaseListResponse,
-  CaseReferralQrResponse,
+  CaseDetail,
   CaseVerifyArrivalResponse,
-  PhcInboxResponse,
 } from "../../../api/types";
 import { newEventId } from "../../../core/outbox";
 import { QrInput } from "../../../core/ui/capture";
@@ -32,46 +30,14 @@ export default function DoctorScanPage() {
   const [verified, setVerified] = useState<CaseVerifyArrivalResponse | null>(null);
 
   const resolveCaseBySig8 = async (sig8: string): Promise<string | null> => {
-    const [casesRes, inboxRes] = await Promise.all([
-      apiClient.get<CaseListResponse>("/api/v1/cases?limit=200").catch(() => ({
-        items: [],
-        total: 0,
-        limit: 50,
-        offset: 0,
-      })),
-      apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox").catch(() => ({
-        express_lane: [],
-        same_day_overflow: [],
-        routine_referrals: [],
-        shadow_alerts_count: 0,
-        daily_cap_used: 0,
-        daily_cap_limit: 5,
-        batch_triage_active: false,
-      })),
-    ]);
-
-    const candidateIds = new Set<string>();
-    if (hintedCase) candidateIds.add(hintedCase);
-    for (const c of casesRes.items) candidateIds.add(c.case_id);
-    for (const item of [
-      ...inboxRes.express_lane,
-      ...inboxRes.same_day_overflow,
-      ...inboxRes.routine_referrals,
-    ]) {
-      candidateIds.add(item.case_id);
+    try {
+      const matched = await apiClient.get<CaseDetail>(
+        `/api/v1/cases/by-referral-code/${encodeURIComponent(sig8)}`,
+      );
+      return matched.case_id;
+    } catch {
+      return hintedCase;
     }
-
-    const qrs = await Promise.all(
-      Array.from(candidateIds).map(async (cid) => {
-        const res = await apiClient
-          .get<CaseReferralQrResponse>(`/api/v1/cases/${encodeURIComponent(cid)}/referral-qr`)
-          .catch(() => null);
-        return res;
-      }),
-    );
-
-    const match = qrs.find((q) => q && q.qr_sig8.toUpperCase() === sig8.toUpperCase());
-    return match ? match.case_id : hintedCase;
   };
 
   const verify = (overrideCode?: string) => {
@@ -100,11 +66,14 @@ export default function DoctorScanPage() {
           state: { justVerifiedArrival: arrival },
         });
       } catch (err) {
-        // If this slip was already marked arrived earlier, allow Doctor straight into Clinical Triage.
+        // Only treat 409 as "already arrived" when the backend indicates ALREADY_ARRIVED.
         if (err instanceof ApiError && err.status === 409) {
-          toast(t("doctor.arrived_at_phc"));
-          navigate(`/doctor/triage/${encodeURIComponent(targetCaseId)}`);
-          return;
+          const detailStr = typeof err.detail === "string" ? err.detail.toLowerCase() : "";
+          if (err.code === "ALREADY_ARRIVED" || detailStr.includes("already")) {
+            toast(t("doctor.arrived_at_phc"));
+            navigate(`/doctor/triage/${encodeURIComponent(targetCaseId)}`);
+            return;
+          }
         }
         throw err;
       }
@@ -154,22 +123,24 @@ export default function DoctorScanPage() {
                   value={shortCode}
                   onChange={(e) => setShortCode(e.target.value.toUpperCase())}
                 />
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-bold text-ink"
-                    onClick={() => setShortCode("A1B2C3D4")}
-                  >
-                    Aarav Madavi: A1B2C3D4
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-bold text-ink"
-                    onClick={() => setShortCode("C9D8E7F6")}
-                  >
-                    No-Consent Slip: C9D8E7F6
-                  </button>
-                </div>
+                {API_MODE === "mock" && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-bold text-ink"
+                      onClick={() => setShortCode("A1B2C3D4")}
+                    >
+                      Aarav Madavi: A1B2C3D4
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-bold text-ink"
+                      onClick={() => setShortCode("C9D8E7F6")}
+                    >
+                      No-Consent Slip: C9D8E7F6
+                    </button>
+                  </div>
+                )}
               </section>
             )}
 

@@ -1061,6 +1061,27 @@ async def seed_database(
             if reset:
                 # Reverse FK deletion order; never UPDATE/DELETE clinical_core.audit_log
                 delete_statements = (
+                    "DELETE FROM clinical_core.community_muac_screenings",
+                    "DELETE FROM clinical_core.frontline_flags",
+                    "DELETE FROM clinical_core.vhsnd_mobilizations",
+                    "DELETE FROM clinical_core.anc_interventions",
+                    "DELETE FROM clinical_core.maternal_anc_visits",
+                    "DELETE FROM clinical_core.asha_visits",
+                    "DELETE FROM clinical_core.media_objects",
+                    "DELETE FROM clinical_core.community_muac_screenings",
+                    "DELETE FROM clinical_core.frontline_flags",
+                    "DELETE FROM clinical_core.vhsnd_mobilizations",
+                    "DELETE FROM clinical_core.anc_interventions",
+                    "DELETE FROM clinical_core.maternal_anc_visits",
+                    "DELETE FROM clinical_core.asha_visits",
+                    "DELETE FROM clinical_core.media_objects",
+                    "DELETE FROM clinical_core.community_muac_screenings",
+                    "DELETE FROM clinical_core.frontline_flags",
+                    "DELETE FROM clinical_core.vhsnd_mobilizations",
+                    "DELETE FROM clinical_core.anc_interventions",
+                    "DELETE FROM clinical_core.maternal_anc_visits",
+                    "DELETE FROM clinical_core.asha_visits",
+                    "DELETE FROM clinical_core.media_objects",
                     "DELETE FROM clinical_core.post_discharge_tasks",
                     "DELETE FROM clinical_core.case_events",
                     "DELETE FROM clinical_core.shadow_alert_logs",
@@ -1470,6 +1491,188 @@ async def seed_database(
                         "district_id": district_id,
                         "full_name": full_name,
                         "mobile_phone": mobile_phone,
+                        "now_utc": now_utc,
+                    },
+                )
+
+            # Seed Phase 2 ASHA / Doctor continuity records idempotently
+            hook_pids = dataset.metadata.get("hook_pseudonym_ids", {})
+            lbw_pid = hook_pids.get(HOOK_LBW_REF) or dataset.children[0].pseudonym_id
+            db_mothers = (
+                await session.execute(
+                    text("SELECT mother_pseudonym_id FROM clinical_core.maternal_profiles ORDER BY updated_at DESC LIMIT 2")
+                )
+            ).scalars().all()
+            pw_pid = hook_pids.get(HOOK_PW_ANAEMIA_REF) or (db_mothers[0] if db_mothers else dataset.maternal_profiles[0].mother_pseudonym_id)
+            second_child_pid = dataset.children[1].pseudonym_id if len(dataset.children) > 1 else lbw_pid
+            second_mother_pid = (
+                next((m for m in db_mothers if m != pw_pid), pw_pid)
+                if db_mothers
+                else pw_pid
+            )
+            session_month = now_utc.strftime("%Y-%m")
+
+            for av_id, pid, vtype, day_off, delta_days in (
+                ("SEED-ASHAV-HBNC-D3", lbw_pid, "HBNC", 3, 0),
+                ("SEED-ASHAV-HBNC-D7", second_child_pid, "HBNC", 7, 1),
+                ("SEED-ASHAV-ANC-HR1", pw_pid, "HIGH_RISK_ANC", None, 0),
+            ):
+                await session.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.asha_visits (
+                            asha_visit_id, pseudonym_id, awc_id, village_lgd_code,
+                            visit_type, day_offset, due_date, status, created_at
+                        ) VALUES (
+                            :id, :pid, 'AWC-GDC-001', '538401',
+                            :vtype, :day_off, :due_date, 'DUE', :now_utc
+                        )
+                        ON CONFLICT (asha_visit_id) DO NOTHING
+                        """
+                    ),
+                    {
+                        "id": av_id,
+                        "pid": pid,
+                        "vtype": vtype,
+                        "day_off": day_off,
+                        "due_date": now_utc.date() + timedelta(days=delta_days),
+                        "now_utc": now_utc,
+                    },
+                )
+
+            for int_id, m_pid, hb, bp, htn, act, clr, note in (
+                (
+                    "SEED-ANCI-001",
+                    pw_pid,
+                    6.4,
+                    "118/76",
+                    False,
+                    "IV_IRON_SUCROSE",
+                    "REFERRED",
+                    "Severe maternal anaemia (Hb 6.4 g/dL); referred for IV Iron Sucrose.",
+                ),
+                (
+                    "SEED-ANCI-002",
+                    second_mother_pid,
+                    8.2,
+                    "152/98",
+                    True,
+                    "FRU_REFERRAL",
+                    "REFERRED",
+                    "Pregnancy-induced hypertension (BP 152/98 mmHg); FRU stabilisation required.",
+                ),
+            ):
+                await session.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.anc_interventions (
+                            intervention_id, mother_pseudonym_id, awc_id, phc_id,
+                            gestational_week, hb_g_dl, bp_mmhg, hypertension_flag,
+                            action, clearance_status, note, created_at, updated_at
+                        ) VALUES (
+                            :id, :m_pid, 'AWC-GDC-001', 'PHC-GDC-01',
+                            28, :hb, :bp, :htn,
+                            :act, :clr, :note, :now_utc, :now_utc
+                        )
+                        ON CONFLICT (intervention_id) DO NOTHING
+                        """
+                    ),
+                    {
+                        "id": int_id,
+                        "m_pid": m_pid,
+                        "hb": hb,
+                        "bp": bp,
+                        "htn": htn,
+                        "act": act,
+                        "clr": clr,
+                        "note": note,
+                        "now_utc": now_utc,
+                    },
+                )
+
+            for mob_id, pid, cat, detail, mob in (
+                ("SEED-VHSND-001", lbw_pid, "OVERDUE_WEIGHING", "Overdue 18d weighing", False),
+                ("SEED-VHSND-002", second_child_pid, "MISSED_VACCINE", "Penta-2 booster due", False),
+                ("SEED-VHSND-003", pw_pid, "ANC_CHECK", "3rd trimester Hb & BP check", True),
+            ):
+                await session.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.vhsnd_mobilizations (
+                            mobilization_id, session_month, awc_id, village_lgd_code,
+                            pseudonym_id, due_category, due_detail, mobilized, created_at
+                        ) VALUES (
+                            :id, :smonth, 'AWC-GDC-001', '538401',
+                            :pid, :cat, :detail, :mob, :now_utc
+                        )
+                        ON CONFLICT (mobilization_id) DO NOTHING
+                        """
+                    ),
+                    {
+                        "id": mob_id,
+                        "smonth": session_month,
+                        "pid": pid,
+                        "cat": cat,
+                        "detail": detail,
+                        "mob": mob,
+                        "now_utc": now_utc,
+                    },
+                )
+
+            for flg_id, ftype, mname, hname, bw, urgent, notes in (
+                ("SEED-FLG-001", "NEW_PREGNANCY", "Savita Gavde", "Ramesh Gavde", None, False, "10 weeks LMP; ready for MCP registration"),
+                ("SEED-FLG-002", "HOME_BIRTH", "Lata Usendi", "Suresh Usendi", 2.1, True, "Home delivery 2.1 kg; LBW HBNC started"),
+            ):
+                await session.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.frontline_flags (
+                            flag_id, flag_type, awc_id, village_lgd_code,
+                            mother_name, husband_name, event_date, birth_weight_kg,
+                            notes, urgent, status, flagged_by, created_at
+                        ) VALUES (
+                            :id, :ftype, 'AWC-GDC-001', '538401',
+                            :mname, :hname, :ev_dt, :bw,
+                            :notes, :urgent, 'OPEN', 'demo-asha-01', :now_utc
+                        )
+                        ON CONFLICT (flag_id) DO NOTHING
+                        """
+                    ),
+                    {
+                        "id": flg_id,
+                        "ftype": ftype,
+                        "mname": mname,
+                        "hname": hname,
+                        "ev_dt": now_utc.date(),
+                        "bw": bw,
+                        "notes": notes,
+                        "urgent": urgent,
+                        "now_utc": now_utc,
+                    },
+                )
+
+            for scr_id, pid, muac_cm, band in (
+                ("SEED-MUAC-001", lbw_pid, 12.1, "AMBER"),
+                ("SEED-MUAC-002", second_child_pid, 13.4, "GREEN"),
+            ):
+                await session.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.community_muac_screenings (
+                            screening_id, pseudonym_id, awc_id, village_lgd_code,
+                            muac_cm, band, screened_by, screened_at
+                        ) VALUES (
+                            :id, :pid, 'AWC-GDC-001', '538401',
+                            :muac_cm, :band, 'demo-asha-01', :now_utc
+                        )
+                        ON CONFLICT (screening_id) DO NOTHING
+                        """
+                    ),
+                    {
+                        "id": scr_id,
+                        "pid": pid,
+                        "muac_cm": muac_cm,
+                        "band": band,
                         "now_utc": now_utc,
                     },
                 )

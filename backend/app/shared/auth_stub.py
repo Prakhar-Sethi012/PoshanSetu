@@ -46,6 +46,9 @@ async def apply_rls_context(db: AsyncSession, principal: Principal) -> None:
     )
 
 
+apply_principal_rls_context = apply_rls_context
+
+
 async def set_system_rls_context(db: AsyncSession) -> None:
     """Temporarily set SYSTEM RLS context for trusted internal vault operations."""
     await db.execute(
@@ -152,6 +155,7 @@ ROUTE_ROLE_POLICY: dict[str, tuple[Role, ...]] = {
     "ingest_read": (Role.AWW, Role.SUPERVISOR, Role.CDPO, Role.DPO),
     "phc_oversight": (Role.PHC_MO, Role.SUPERVISOR, Role.CDPO),
     "phc_verification": (Role.PHC_MO, Role.SUPERVISOR),
+    "asha_only": (Role.ASHA,),
     "asha_oversight": (Role.ASHA, Role.SUPERVISOR),
     "aww_oversight": (Role.AWW, Role.SUPERVISOR),
     "linkage_oversight": (Role.SUPERVISOR, Role.CDPO),
@@ -190,6 +194,9 @@ PhcOversightPrincipal = Annotated[
 ]
 PhcVerificationPrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["phc_verification"]))
+]
+AshaPrincipal = Annotated[
+    Principal, Depends(require_role(*ROUTE_ROLE_POLICY["asha_only"]))
 ]
 AshaOversightPrincipal = Annotated[
     Principal, Depends(require_role(*ROUTE_ROLE_POLICY["asha_oversight"]))

@@ -84,14 +84,15 @@ export default function DoctorTriagePage() {
   const isComplicated =
     appetite === "FAIL" || complications.length > 0 || oedema !== "NONE";
 
-  const checkAppetiteG = (wtKg: number) => {
+  const checkAppetiteG = (detail: CaseDetail, wtKg: number) => {
     const g = readNumber(consumedG, 0, 500);
     if (g === null || Number.isNaN(g)) return;
     void submit.run(async () => {
       const res = await apiClient.post<AppetiteTestResponse>("/api/v1/clinical/appetite-test", {
         weight_kg: wtKg,
-        age_months: 15,
         consumed_g: g,
+        pseudonym_id: detail.pseudonym_id,
+        case_id: detail.case_id,
       });
       setAppetiteCalc(res);
       setAppetite(res.passed ? "PASS" : "FAIL");
@@ -104,8 +105,18 @@ export default function DoctorTriagePage() {
     setWeightErr(null);
 
     void submit.run(async () => {
-      await apiClient.post(`/api/v1/cases/${encodeURIComponent(detail.case_id)}/transition`, {
-        to_status: "IN_FOLLOWUP",
+      await apiClient.post(`/api/v1/cases/${encodeURIComponent(detail.case_id)}/triage`, {
+        disposition: "OUTPATIENT_CMAM",
+        arrival_weight_kg: wt,
+        oedema_grade: oedema,
+        complications,
+        appetite_passed: appetite === "PASS",
+        cmam_regimen: {
+          dosage: dosage.trim(),
+          protocol: protocolText.trim(),
+          followup_date: followupDate,
+        },
+        cmam_next_followup_at: `${followupDate}T10:00:00Z`,
         notes: `OUTPATIENT_CMAM: ${dosage} | ${protocolText} | Follow-up: ${followupDate}`,
         transition_key: newEventId(),
       });
@@ -134,9 +145,14 @@ export default function DoctorTriagePage() {
     setWeightErr(null);
 
     void submit.run(async () => {
-      await apiClient.post(`/api/v1/cases/${encodeURIComponent(detail.case_id)}/transition`, {
-        to_status: "IN_NRC_CARE",
-        admission_weight_kg: wt,
+      await apiClient.post(`/api/v1/cases/${encodeURIComponent(detail.case_id)}/triage`, {
+        disposition: "INPATIENT_NRC",
+        arrival_weight_kg: wt,
+        oedema_grade: oedema,
+        complications,
+        appetite_passed: appetite === "PASS",
+        nrc_facility_id: nrcFacility,
+        nrc_admission_date: admissionDate,
         notes: `Admitted to ${nrcFacility} on ${admissionDate}`,
         transition_key: newEventId(),
       });
@@ -167,7 +183,12 @@ export default function DoctorTriagePage() {
             const consentActive =
               detail.status !== "REDACTED" &&
               !("consent_active" in detail && detail.consent_active === false) &&
-              Boolean(consent.active_consent?.phc_referral_sharing ?? true);
+              Boolean(consent.active_consent?.phc_referral_sharing);
+            const alreadyTriaged =
+              detail.status === "IN_NRC_CARE" ||
+              detail.status === "IN_FOLLOWUP" ||
+              detail.status === "POST_DISCHARGE_FOLLOWUP" ||
+              detail.status.startsWith("CLOSED_");
             const redacted = detail.status === "REDACTED" || !consentActive;
             const latest = growth[0] ?? null;
             const name =
@@ -282,7 +303,7 @@ export default function DoctorTriagePage() {
                       className="btn-outline text-xs"
                       onClick={() => {
                         const wt = readNumber(arrivalWeight, 0.3, 50) ?? 6.4;
-                        checkAppetiteG(Number.isNaN(wt) ? 6.4 : wt);
+                        checkAppetiteG(detail, Number.isNaN(wt) ? 6.4 : wt);
                       }}
                     >
                       {t("ui.check")}
@@ -328,7 +349,7 @@ export default function DoctorTriagePage() {
                     <button
                       type="button"
                       className="btn-primary"
-                      disabled={submit.busy}
+                      disabled={submit.busy || alreadyTriaged}
                       onClick={() => startOutpatient(detail)}
                     >
                       {t("doctor.start_outpatient_sam")}
@@ -361,7 +382,7 @@ export default function DoctorTriagePage() {
                     <button
                       type="button"
                       className="btn-primary"
-                      disabled={submit.busy}
+                      disabled={submit.busy || alreadyTriaged}
                       onClick={() => admitNrc(detail)}
                     >
                       {t("doctor.admit_to_nrc")}

@@ -18,14 +18,19 @@ from app.cases.projection import (
 )
 from app.cases.schemas import (
     CaseCloseRequest,
+    CaseCmamExitRequest,
     CaseDetailProjection,
     CaseDischargeRequest,
+    CaseEscortRequest,
+    CaseTriageRequest,
     PostDischargeFollowupRequest,
     PostDischargeFollowupResponse,
     PostDischargeTaskItem,
 )
 from app.cases.triage_controls import apply_express_lane_routing
+from app.clinical.protocol_2023 import evaluate_appetite_test
 from app.handovers.qr import sign_referral_slip_qr
+from app.identity.models import Beneficiary
 from app.notifications.digest import is_life_threatening_emergency
 from app.shared import clock
 from app.shared.audit_stub import log_audit_event
@@ -98,6 +103,22 @@ class CaseDischargeService:
         from_status = CaseStatus(case.status)
         validate_transition(from_status, CaseStatus.POST_DISCHARGE_FOLLOWUP)
 
+        effective_admission = (
+            req.admission_weight_kg
+            if req.admission_weight_kg is not None
+            else case.admission_weight_kg
+        )
+        if effective_admission is None:
+            raise HTTPException(
+                status_code=422,
+                detail="admission_weight_kg is required when case has no prior admission weight",
+            )
+        if req.discharge_weight_kg < effective_admission:
+            raise HTTPException(
+                status_code=422,
+                detail="discharge_weight_kg must be >= admission_weight_kg",
+            )
+
         now = clock.get_now()
         aww_id = await _resolve_role_owner(
             db,
@@ -108,11 +129,18 @@ class CaseDischargeService:
             block_id=case.block_id,
             phc_id=case.phc_id or "PHC-GDC-01",
         )
-        case.admission_weight_kg = req.admission_weight_kg
+        case.admission_weight_kg = effective_admission
         case.discharge_weight_kg = req.discharge_weight_kg
         case.target_weight_kg = req.target_weight_kg or round(
-            req.admission_weight_kg * 1.15, 3
+            effective_admission * 1.15, 3
         )
+        if req.counter_referral_note is not None:
+            case.counter_referral_note = req.counter_referral_note
+        if req.counter_referral_feeding_plan is not None:
+            case.counter_referral_feeding_plan = req.counter_referral_feeding_plan
+        if req.counter_referral_note is not None or req.counter_referral_feeding_plan is not None:
+            case.counter_referral_signed_by = principal.user_id
+            case.counter_referral_signed_at = now
         case.status = CaseStatus.POST_DISCHARGE_FOLLOWUP.value
         case.owner_role = Role.AWW.value
         case.owner_user_id = aww_id
@@ -171,8 +199,33 @@ class CaseDischargeService:
         if task is None:
             raise HTTPException(status_code=404, detail="Post-discharge task not found")
 
+        now = clock.get_now()
+        meas_id = req.measurement_id or f"MEAS-PDF-{uuid4().hex[:10].upper()}"
+        existing_meas = await db.scalar(
+            select(MeasurementReadOnly).where(
+                MeasurementReadOnly.measurement_id == meas_id
+            )
+        )
+        if existing_meas is None:
+            db.add(
+                MeasurementReadOnly(
+                    measurement_id=meas_id,
+                    pseudonym_id=case.pseudonym_id,
+                    awc_id=case.awc_id,
+                    measurement_date=now.date(),
+                    ingested_at=now,
+                    weight_kg=req.weight_kg,
+                    whz=req.whz,
+                    oedema_grade=req.oedema_grade,
+                    quality_status=QualityStatus.VALID.value,
+                    source="POST_DISCHARGE_FOLLOWUP",
+                    recorded_by_user_id=principal.user_id,
+                    recorded_by_role=principal.role.value,
+                )
+            )
+            await db.flush()
         task.status = "COMPLETED"
-        task.completed_measurement_id = req.measurement_id
+        task.completed_measurement_id = meas_id
 
         weight_dropped = (
             case.discharge_weight_kg is not None
@@ -184,7 +237,6 @@ class CaseDischargeService:
             or bool(req.danger_signs)
         )
 
-        now = clock.get_now()
         routed_express = False
         if relapse_detected:
             from_status = CaseStatus(case.status)
@@ -433,4 +485,277 @@ class CaseDischargeService:
             await db.commit()
         else:
             await db.flush()
+        return await project_case_detail(db, principal, case)
+
+    async def triage_case(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseTriageRequest,
+    ) -> CaseDetailProjection:
+        case = await fetch_scoped_case(db, principal, case_id)
+        target_status = (
+            CaseStatus.IN_FOLLOWUP
+            if req.disposition == "OUTPATIENT_CMAM"
+            else CaseStatus.IN_NRC_CARE
+        )
+        if req.transition_key:
+            existing_event = await db.scalar(
+                select(CaseEvent).where(
+                    CaseEvent.case_id == case_id,
+                    CaseEvent.to_status == target_status.value,
+                    CaseEvent.transition_key == req.transition_key,
+                )
+            )
+            if existing_event is not None:
+                return await project_case_detail(
+                    db, principal, case, idempotent_replay=True
+                )
+
+        from_status = CaseStatus(case.status)
+        if from_status != target_status:
+            validate_transition(from_status, target_status)
+
+        now = clock.get_now()
+        ben = await db.scalar(
+            select(Beneficiary).where(Beneficiary.pseudonym_id == case.pseudonym_id)
+        )
+        age_months = (
+            round((now.date() - ben.dob).days / 30.4375, 2)
+            if ben is not None and ben.dob is not None
+            else 12.0
+        )
+
+        appetite_passed = req.appetite_passed
+        if (req.appetite_consumed_g is not None or req.appetite_passed is not None) and age_months < 6.0:
+            raise HTTPException(
+                status_code=422,
+                detail="RUTF appetite test is contraindicated for infants under 6 months",
+            )
+        if req.appetite_consumed_g is not None and appetite_passed is None:
+            weight_for_test = req.arrival_weight_kg or case.admission_weight_kg or 5.0
+            _, appetite_passed = evaluate_appetite_test(
+                weight_kg=weight_for_test,
+                age_months=age_months,
+                consumed_g=req.appetite_consumed_g,
+            )
+
+        if req.arrival_weight_kg is not None:
+            case.admission_weight_kg = req.arrival_weight_kg
+        if req.oedema_grade is not None:
+            case.triage_oedema_grade = req.oedema_grade
+        if req.complications:
+            case.triage_complications_json = list(req.complications)
+        if appetite_passed is not None:
+            case.triage_appetite_passed = appetite_passed
+        if req.cmam_regimen is not None:
+            case.cmam_regimen_json = dict(req.cmam_regimen)
+        if req.cmam_next_followup_at is not None:
+            case.cmam_next_followup_at = req.cmam_next_followup_at
+        if req.nrc_facility_id is not None:
+            case.nrc_facility_id = req.nrc_facility_id
+        if req.nrc_admission_date is not None:
+            case.nrc_admission_date = req.nrc_admission_date
+        elif target_status == CaseStatus.IN_NRC_CARE and case.nrc_admission_date is None:
+            case.nrc_admission_date = now.date()
+
+        case.status = target_status.value
+        case.is_express_lane = False
+        case.is_overflow_queue = False
+        if target_status == CaseStatus.IN_FOLLOWUP:
+            aww_id = await _resolve_role_owner(
+                db,
+                Role.AWW,
+                awc_id=case.awc_id,
+                village_lgd_code=case.village_lgd_code,
+                sector_id=case.sector_id,
+                block_id=case.block_id,
+                phc_id=case.phc_id or "PHC-GDC-01",
+            )
+            case.owner_role = Role.AWW.value
+            case.owner_user_id = aww_id
+            case.sla_due_at = req.cmam_next_followup_at or (now + timedelta(days=7))
+        else:
+            case.owner_role = Role.PHC_MO.value
+            case.owner_user_id = principal.user_id
+            case.sla_due_at = now + timedelta(days=14)
+
+        db.add(
+            CaseEvent(
+                event_id=f"ce-{uuid4().hex[:12]}",
+                case_id=case.case_id,
+                from_status=from_status.value,
+                to_status=target_status.value,
+                actor_id=principal.user_id,
+                notes=req.notes or f"Triaged to {req.disposition}",
+                metadata_json={
+                    "disposition": req.disposition,
+                    "age_months": age_months,
+                    "arrival_weight_kg": case.admission_weight_kg,
+                    "appetite_passed": case.triage_appetite_passed,
+                    "nrc_facility_id": case.nrc_facility_id,
+                    "cmam_regimen": case.cmam_regimen_json,
+                },
+                transition_key=req.transition_key,
+            )
+        )
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CASE_TRIAGED",
+            target_id=case.case_id,
+            payload={
+                "disposition": req.disposition,
+                "to_status": target_status.value,
+                "age_months": age_months,
+            },
+        )
+        await db.commit()
+        return await project_case_detail(db, principal, case)
+
+    async def cmam_exit(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseCmamExitRequest,
+    ) -> CaseDetailProjection:
+        case = await fetch_scoped_case(db, principal, case_id)
+        target_status = (
+            CaseStatus.CLOSED_RECOVERED
+            if req.outcome == "CURED"
+            else CaseStatus.IN_NRC_CARE
+        )
+        if req.transition_key:
+            existing_event = await db.scalar(
+                select(CaseEvent).where(
+                    CaseEvent.case_id == case_id,
+                    CaseEvent.to_status == target_status.value,
+                    CaseEvent.transition_key == req.transition_key,
+                )
+            )
+            if existing_event is not None:
+                return await project_case_detail(
+                    db, principal, case, idempotent_replay=True
+                )
+
+        from_status = CaseStatus(case.status)
+        if from_status != target_status:
+            validate_transition(from_status, target_status)
+
+        now = clock.get_now()
+        regimen = dict(case.cmam_regimen_json or {})
+        regimen["exit_outcome"] = req.outcome
+        regimen["final_weight_kg"] = req.final_weight_kg
+        if req.final_muac_cm is not None:
+            regimen["final_muac_cm"] = req.final_muac_cm
+        regimen["exited_at"] = now.isoformat()
+        case.cmam_regimen_json = regimen
+
+        if req.outcome == "ESCALATE_NRC":
+            case.status = CaseStatus.IN_NRC_CARE.value
+            case.owner_role = Role.PHC_MO.value
+            case.owner_user_id = principal.user_id
+            case.nrc_facility_id = req.nrc_facility_id or case.nrc_facility_id
+            case.nrc_admission_date = case.nrc_admission_date or now.date()
+            case.sla_due_at = now + timedelta(days=14)
+        else:
+            meas_id = f"MEAS-CMAM-{uuid4().hex[:10].upper()}"
+            db.add(
+                MeasurementReadOnly(
+                    measurement_id=meas_id,
+                    pseudonym_id=case.pseudonym_id,
+                    awc_id=case.awc_id,
+                    measurement_date=now.date(),
+                    ingested_at=now,
+                    weight_kg=req.final_weight_kg,
+                    muac_cm=req.final_muac_cm,
+                    oedema_grade="NONE",
+                    quality_status=QualityStatus.VALID.value,
+                    source="CMAM_EXIT",
+                    recorded_by_user_id=principal.user_id,
+                    recorded_by_role=principal.role.value,
+                )
+            )
+            await db.flush()
+            case.status = CaseStatus.CLOSED_RECOVERED.value
+            case.closure_outcome = ClosureOutcome.PHC_OUTPATIENT_TREATED.value
+            case.closure_proof_json = {
+                "measurement_id": meas_id,
+                "final_weight_kg": req.final_weight_kg,
+                "final_muac_cm": req.final_muac_cm,
+                "notes": req.notes,
+            }
+            case.closed_at = now
+            case.is_express_lane = False
+            case.is_overflow_queue = False
+
+        db.add(
+            CaseEvent(
+                event_id=f"ce-{uuid4().hex[:12]}",
+                case_id=case.case_id,
+                from_status=from_status.value,
+                to_status=target_status.value,
+                actor_id=principal.user_id,
+                notes=req.notes or f"CMAM exit: {req.outcome}",
+                metadata_json=regimen,
+                transition_key=req.transition_key,
+            )
+        )
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CASE_CMAM_EXIT",
+            target_id=case.case_id,
+            payload={
+                "outcome": req.outcome,
+                "final_weight_kg": req.final_weight_kg,
+                "final_muac_cm": req.final_muac_cm,
+            },
+        )
+        await db.commit()
+        return await project_case_detail(db, principal, case)
+
+    async def record_escort(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseEscortRequest,
+    ) -> CaseDetailProjection:
+        case = await fetch_scoped_case(db, principal, case_id)
+        now = clock.get_now()
+        case.escort_status = req.escort_status
+        case.escort_barrier_reason = (
+            req.escort_barrier_reason if req.escort_status == "DELAYED" else None
+        )
+        case.escort_notes = req.escort_notes
+        case.escort_updated_at = now
+
+        db.add(
+            CaseEvent(
+                event_id=f"ce-{uuid4().hex[:12]}",
+                case_id=case.case_id,
+                from_status=case.status,
+                to_status=case.status,
+                actor_id=principal.user_id,
+                notes=req.escort_notes or f"Escort status updated to {req.escort_status}",
+                metadata_json={
+                    "escort_status": req.escort_status,
+                    "escort_barrier_reason": case.escort_barrier_reason,
+                },
+            )
+        )
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CASE_ESCORT_UPDATED",
+            target_id=case.case_id,
+            payload={
+                "escort_status": req.escort_status,
+                "escort_barrier_reason": case.escort_barrier_reason,
+            },
+        )
+        await db.commit()
         return await project_case_detail(db, principal, case)

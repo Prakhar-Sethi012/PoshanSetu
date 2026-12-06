@@ -21,6 +21,8 @@ from app.identity.router import router as identity_router, splink_router
 from app.consent.router import router as consent_router
 from app.fhir.router import router as fhir_router
 from app.cases.router import router as cases_router, phc_router, cdpo_router
+from app.asha.router import router as asha_router
+from app.media.router import router as media_router
 from app.handovers.router import router as handovers_router, ack_router, qr_router
 from app.governance.router import router as governance_router, audit_router
 from app.demo.router import router as demo_router
@@ -200,6 +202,8 @@ def create_app() -> FastAPI:
     application.include_router(consent_router, prefix="/api/v1/consent")
     application.include_router(fhir_router, prefix="/api/v1/fhir")
     application.include_router(cases_router, prefix="/api/v1/cases")
+    application.include_router(asha_router, prefix="/api/v1/asha")
+    application.include_router(media_router, prefix="/api/v1/media")
     application.include_router(handovers_router, prefix="/api/v1/handovers")
     application.include_router(ack_router, prefix="/api/v1/ack")
     application.include_router(qr_router, prefix="/api/v1/qr")

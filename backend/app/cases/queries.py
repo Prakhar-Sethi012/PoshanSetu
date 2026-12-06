@@ -234,6 +234,16 @@ class CaseQueryService:
                 )
             ).all()
             pii_map = {row.pseudonym_id: row for row in pii_rows}
+            consented_pids = (
+                await db.scalars(
+                    select(ConsentGrant.pseudonym_id).where(
+                        ConsentGrant.pseudonym_id.in_(pids),
+                        ConsentGrant.phc_referral_sharing.is_(True),
+                        *active_consent_filters(clock.get_now()),
+                    )
+                )
+            ).all()
+            active_consent_pids = set(consented_pids)
 
         items: list[CaseListItemProjection] = [
             project_case_list_item(
@@ -258,11 +268,9 @@ class CaseQueryService:
     ) -> PostDischargeTimelineResponse:
         case = await fetch_scoped_case(db, principal, case_id)
 
-        redacted = False
-        if principal.role == Role.PHC_MO:
-            consented = await get_active_phc_consent(db, case.pseudonym_id)
-            if consented is None:
-                redacted = True
+        consented_row = await get_active_phc_consent(db, case.pseudonym_id)
+        phc_consented = consented_row is not None
+        redacted = principal.role == Role.PHC_MO and not phc_consented
 
         tasks = (
             await db.scalars(
@@ -286,6 +294,10 @@ class CaseQueryService:
             admission_weight_kg=None if redacted else case.admission_weight_kg,
             discharge_weight_kg=None if redacted else case.discharge_weight_kg,
             target_weight_kg=None if redacted else case.target_weight_kg,
+            counter_referral_note=case.counter_referral_note if phc_consented else None,
+            counter_referral_feeding_plan=case.counter_referral_feeding_plan if phc_consented else None,
+            counter_referral_signed_by=None if redacted else case.counter_referral_signed_by,
+            counter_referral_signed_at=None if redacted else case.counter_referral_signed_at,
             tasks=[
                 PostDischargeTaskItem(
                     task_id=t.task_id,

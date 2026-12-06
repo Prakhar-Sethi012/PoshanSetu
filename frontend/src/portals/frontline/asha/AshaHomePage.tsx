@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import { usePortalState } from "../../../api/mocks/portalState";
 import type {
+  AshaVisitApiItem,
   CaseListResponse,
   CaseWorklistItem,
   ConsentHistoryResponse,
@@ -34,9 +35,10 @@ export default function AshaHomePage() {
   const [tab, setTab] = useState<AshaTab>("all");
 
   const [result, reload] = useLoad(`asha-home:${principal.user_id}`, async () => {
-    const [casesRes, handoversRes] = await Promise.all([
+    const [casesRes, handoversRes, visitsRes] = await Promise.all([
       apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
       apiClient.get<HandoverListResponse>("/api/v1/handovers?status=PENDING_BENEFICIARY_ACK&limit=50"),
+      apiClient.get<AshaVisitApiItem[]>("/api/v1/asha/visits").catch(() => []),
     ]);
 
     const postNrcCases = casesRes.items.filter(
@@ -74,12 +76,9 @@ export default function AshaHomePage() {
       pendingHandovers: handoversRes.items.filter((h) => h.status === "PENDING_BENEFICIARY_ACK"),
       postNrcEntries,
       referralCases,
+      apiVisits: visitsRes,
     };
   });
-
-  const dueVisits = portal.ashaVisits.filter((v) => v.status === "DUE");
-  const hbncVisits = portal.ashaVisits.filter((v) => v.kind === "HBNC");
-  const ancVisits = portal.ashaVisits.filter((v) => v.kind === "HIGH_RISK_ANC");
 
   return (
     <Screen nav>
@@ -91,7 +90,29 @@ export default function AshaHomePage() {
       />
       <Main>
         <LoadView result={result} reload={reload}>
-          {({ pendingHandovers, postNrcEntries, referralCases }) => {
+          {({ pendingHandovers, postNrcEntries, referralCases, apiVisits }) => {
+            const visitsSource =
+              apiVisits.length > 0
+                ? apiVisits.map((v) => {
+                    const localMatch = portal.ashaVisits.find((p) => p.visit_id === v.asha_visit_id);
+                    return {
+                      visit_id: v.asha_visit_id,
+                      kind: (v.visit_type === "HIGH_RISK_ANC" ? "HIGH_RISK_ANC" : "HBNC") as "HBNC" | "HIGH_RISK_ANC",
+                      beneficiary_name: localMatch?.beneficiary_name ?? v.pseudonym_id ?? v.asha_visit_id,
+                      mother_name: localMatch?.mother_name,
+                      awc_id: v.awc_id,
+                      status: v.status as "DUE" | "COMPLETED" | "REFERRED_PHC",
+                      hbnc_day: v.day_offset ?? localMatch?.hbnc_day,
+                      is_lbw: localMatch?.is_lbw ?? false,
+                      birth_weight_kg: localMatch?.birth_weight_kg,
+                      hb_g_dl: localMatch?.hb_g_dl,
+                      hypertension: localMatch?.hypertension ?? false,
+                    };
+                  })
+                : portal.ashaVisits;
+            const dueVisits = visitsSource.filter((v) => v.status === "DUE");
+            const hbncVisits = visitsSource.filter((v) => v.kind === "HBNC");
+            const ancVisits = visitsSource.filter((v) => v.kind === "HIGH_RISK_ANC");
             const openNrcTasks = postNrcEntries.reduce(
               (acc, entry) =>
                 acc + entry.timeline.tasks.filter((task) => task.status !== "COMPLETED").length,
@@ -278,10 +299,10 @@ export default function AshaHomePage() {
                               </Tag>
                             ))}
                           </div>
-                          {consentActive && careNote && (
+                          {consentActive && (timeline.counter_referral_note || careNote) && (
                             <div className="rounded-xl bg-brand-soft p-3 text-sm">
                               <p className="font-bold text-brand-dark">{t("asha.counter_referral_note")}</p>
-                              <p className="mt-0.5 text-ink">{careNote.care_note}</p>
+                              <p className="mt-0.5 text-ink">{timeline.counter_referral_note ?? careNote?.care_note}</p>
                             </div>
                           )}
                           {nextTask && (
