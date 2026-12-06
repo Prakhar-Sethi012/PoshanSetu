@@ -1,4 +1,5 @@
 import type {
+  AccountabilityKpisResponse,
   AwcCreateInput,
   AwcDirectoryItem,
   AwcUpdateInput,
@@ -21,6 +22,7 @@ import type {
   SecurityIncidentItem,
   SecurityIncidentsResponse,
   SecurityIncidentUpdateInput,
+  SystemValidationReportResponse,
   UipScheduleDefault,
 } from "../phase4Types";
 
@@ -669,6 +671,47 @@ export function handlePhase4Mock(
     };
     maternalExits.set(motherId, response);
     return response;
+  }
+
+  if (path === "/api/v1/analytics/accountability-kpis" && m === "GET") {
+    const days = Number(params.get("days") ?? "30");
+    return {
+      window_days: Number.isFinite(days) ? days : 30,
+      scope_level: "DPO",
+      computed_at: now.toISOString(),
+      total_cases: 28,
+      acknowledged_count: 25,
+      ack_rate_pct: 89.3,
+      avg_time_to_action_hours: 3.4,
+      median_time_to_action_hours: 2.1,
+      referred_total: 12,
+      arrivals_verified: 10,
+      referral_arrival_rate_pct: 83.3,
+      overdue_unacted_count: 1,
+      sla_escalation_compliance_pct: 91.7,
+    } satisfies AccountabilityKpisResponse;
+  }
+
+  if (path === "/api/v1/governance/validation-report" && m === "GET") {
+    return {
+      available: true,
+      generated_at: now.toISOString(),
+      ingestion: {
+        valid_ingestion_rate_pct: 100.0,
+        malformed_isolation_rate_pct: 100.0,
+      },
+      deduplication: {
+        duplicate_precision_pct: 100.0,
+        duplicate_recall_pct: 96.7,
+      },
+      clinical_early_warning: {
+        risk_sensitivity_pct: 100.0,
+        false_positive_rate_pct: 0.0,
+        avg_early_warning_lead_time_days: 60.0,
+        avg_alert_latency_ms: 0.42,
+        p95_alert_latency_ms: 0.85,
+      },
+    } satisfies SystemValidationReportResponse;
   }
   return undefined;
 }

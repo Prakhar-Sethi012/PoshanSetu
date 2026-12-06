@@ -1,5 +1,6 @@
 import { apiClient } from "./client";
 import type {
+  AccountabilityKpisResponse,
   AwcCreateInput,
   AwcDirectoryItem,
   AwcUpdateInput,
@@ -24,6 +25,7 @@ import type {
   SecurityIncidentItem,
   SecurityIncidentsResponse,
   SecurityIncidentUpdateInput,
+  SystemValidationReportResponse,
   UipScheduleDefault,
 } from "./phase4Types";
 
@@ -215,4 +217,14 @@ export function recordMaternalExit(
     `/api/v1/clinical/maternal/${encodeURIComponent(motherPseudonymId)}/exit`,
     input,
   );
+}
+
+export function getAccountabilityKpis(days = 30): Promise<AccountabilityKpisResponse> {
+  return apiClient.get<AccountabilityKpisResponse>(
+    `/api/v1/analytics/accountability-kpis${qs({ days })}`,
+  );
+}
+
+export function getSystemValidationReport(): Promise<SystemValidationReportResponse> {
+  return apiClient.get<SystemValidationReportResponse>("/api/v1/governance/validation-report");
 }

@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import logging
+import os
+import time
 import redis
 from app.core.config import get_settings
 
@@ -16,6 +18,8 @@ _REDIS_POOL = redis.ConnectionPool.from_url(
 )
 _REDIS_CLIENT = redis.Redis(connection_pool=_REDIS_POOL)
 _LOCAL_TIME_OFFSET_SECONDS: int = 0
+_REDIS_FAILURE_COOLDOWN_SECONDS = 60.0
+_redis_retry_after: float = 0.0
 
 
 def get_redis_client() -> redis.Redis:
@@ -36,10 +40,17 @@ def get_redis_client() -> redis.Redis:
 
 def get_time_offset_seconds() -> int:
     """Read current Demo Time-Warp offset in seconds from Redis, falling back locally if unreachable."""
+    global _redis_retry_after
+    if os.getenv("DISABLE_REDIS_TIME_WARP") == "1":
+        return _LOCAL_TIME_OFFSET_SECONDS
+    now_mono = time.monotonic()
+    if now_mono < _redis_retry_after:
+        return _LOCAL_TIME_OFFSET_SECONDS
     try:
         offset = _REDIS_CLIENT.get(_TIME_WARP_KEY)
         return int(offset) if offset else 0
     except Exception as exc:
+        _redis_retry_after = now_mono + _REDIS_FAILURE_COOLDOWN_SECONDS
         logger.warning(
             "DEMO_TIME_WARP Redis lookup failed (%s); falling back to process-local offset.",
             exc,
@@ -81,16 +92,23 @@ def reset_time_offset() -> int:
 
 def get_now() -> datetime:
     """Single source of truth for UTC time across FastAPI and Celery."""
+    global _redis_retry_after
     base = datetime.now(timezone.utc)
+    if os.getenv("DISABLE_REDIS_TIME_WARP") == "1":
+        return base
     settings = get_settings()
     if not settings.demo_time_warp or settings.env not in {"demo", "development"}:
         return base
+    now_mono = time.monotonic()
+    if now_mono < _redis_retry_after:
+        return base + timedelta(seconds=_LOCAL_TIME_OFFSET_SECONDS) if _LOCAL_TIME_OFFSET_SECONDS else base
     try:
         offset = get_redis_client().get(_TIME_WARP_KEY)
         if offset:
             return base + timedelta(seconds=int(offset))
         return base
     except Exception as exc:
+        _redis_retry_after = now_mono + _REDIS_FAILURE_COOLDOWN_SECONDS
         logger.warning(
             "DEMO_TIME_WARP Redis lookup failed (%s); falling back to system UTC.",
             exc,

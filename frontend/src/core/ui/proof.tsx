@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { vibrateConfirm, vibrateHoldStep } from "./haptics";
 import { Icon, type IconName } from "./Icon";
 
 /** Press and hold for `ms`; letting go early cancels. Keyboard users hold Space or Enter. */
@@ -8,26 +9,39 @@ function useHold(ms: number, onDone: () => void, disabled: boolean) {
   const [popped, setPopped] = useState(false);
   const frame = useRef(0);
   const started = useRef(0);
+  const lastPulse = useRef(0);
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
 
   const stop = () => {
     window.clearInterval(frame.current);
     frame.current = 0;
+    lastPulse.current = 0;
+    navigator.vibrate?.(0);
     setProgress((value) => (value >= 1 ? value : 0));
   };
 
   const start = () => {
     if (disabled || frame.current) return;
     started.current = performance.now();
+    lastPulse.current = 0;
+    vibrateHoldStep(0);
     // A plain timer (not animation frames) keeps counting on every phone and browser.
     frame.current = window.setInterval(() => {
-      const value = Math.min(1, (performance.now() - started.current) / ms);
+      const now = performance.now();
+      const value = Math.min(1, (now - started.current) / ms);
       setProgress(value);
-      if (value < 1) return;
+      if (value < 1) {
+        const pulseInterval = 180 - value * 120;
+        if (now - lastPulse.current >= pulseInterval) {
+          lastPulse.current = now;
+          vibrateHoldStep(value);
+        }
+        return;
+      }
       window.clearInterval(frame.current);
       frame.current = 0;
-      navigator.vibrate?.(40);
+      vibrateConfirm();
       setPopped(true);
       doneRef.current();
       window.setTimeout(() => {
@@ -82,6 +96,7 @@ export function HoldButton({ label, onDone, icon, chosen = false, tone = "brand"
   return (
     <button
       type="button"
+      data-haptic="hold"
       aria-pressed={chosen}
       aria-label={`${label}. ${t("hold.hint")}`}
       disabled={disabled}

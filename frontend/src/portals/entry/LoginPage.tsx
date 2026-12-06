@@ -14,6 +14,14 @@ const PERSONA_ROLE: Record<string, Role> = {
   asha: "ASHA",
   doctor: "PHC_MO",
   supervisor: "SUPERVISOR",
+  cdpo: "CDPO",
+  dpo: "DPO",
+};
+
+const PERSONA_LABELS: Record<string, string> = {
+  supervisor: "Sector Supervisor",
+  cdpo: "Block Officer (CDPO)",
+  dpo: "District Officer (DPO)",
 };
 
 export default function LoginPage() {
@@ -61,7 +69,9 @@ export default function LoginPage() {
       <Main>
         <div className="flex min-h-[56px] items-center gap-3 rounded-2xl bg-brand-soft px-4">
           <Icon name="user" />
-          <span className="flex-1 font-semibold">{t(`roles.${persona}`)}</span>
+          <span className="flex-1 font-semibold">
+            {PERSONA_LABELS[persona] ?? t(`roles.${persona}`)}
+          </span>
           <Link to="/" className="tap font-semibold underline">
             {t("login.change")}
           </Link>

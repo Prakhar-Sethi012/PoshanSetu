@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
@@ -279,3 +281,19 @@ async def audit_verify(
         )
         await db.commit()
     return result.model_copy(update={"incident_id": incident.incident_id})
+
+
+_BENCHMARK_REPORT_PATH = Path(__file__).resolve().parents[2] / "benchmark_report.json"
+
+
+@router.get("/validation-report")
+async def get_validation_report(
+    principal: Principal = Depends(require_role(Role.DPO, Role.CDPO)),
+) -> dict:
+    del principal
+    if not _BENCHMARK_REPORT_PATH.exists():
+        return {
+            "available": False,
+            "detail": "Benchmark report not generated yet. Run python -m scripts.run_benchmark",
+        }
+    return json.loads(_BENCHMARK_REPORT_PATH.read_text(encoding="utf-8"))

@@ -14,6 +14,7 @@ from app.analytics.convergence import (
 from app.analytics.live_convergence import query_live_cross_portal_dropoffs
 from app.analytics.district_summary import DistrictSummaryKPI
 from app.analytics.live_queries import (
+    query_accountability_kpis,
     query_centre_scorecards,
     query_live_district_summary,
     query_live_supply_forecast,
@@ -130,3 +131,12 @@ async def centre_scorecards(
         month=month,
         awc_id=awc_id,
     )
+
+
+@router.get("/accountability-kpis")
+async def accountability_kpis(
+    principal: DistrictQualityAlertsPrincipal,
+    days: int = Query(default=30, ge=0, le=3650),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    return await query_accountability_kpis(db, principal, days=days)

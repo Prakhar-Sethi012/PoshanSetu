@@ -245,9 +245,24 @@ def parse_register_dicts(
             if weight_raw is None or str(weight_raw).strip() == "":
                 raise ValueError("Missing mandatory weight_kg")
             weight_kg = float(weight_raw)
+            if weight_kg <= 0 or weight_kg > 60.0:
+                raise ValueError(f"Impossible weight_kg: {weight_kg}")
 
             dob = _parse_date(norm.get("dob"), "dob")
             m_date = _parse_date(norm.get("measurement_date"), "measurement_date")
+            if dob > m_date:
+                raise ValueError("dob cannot be after measurement_date")
+
+            sex_val = str(norm.get("sex") or "").strip().upper()
+            if sex_val not in {"M", "F"}:
+                raise ValueError(f"Invalid sex: {sex_val!r}")
+
+            height_cm = _parse_optional_float(norm.get("height_cm"))
+            if height_cm is not None and (height_cm < 30.0 or height_cm > 150.0):
+                raise ValueError(f"Impossible height_cm: {height_cm}")
+            muac_cm = _parse_optional_float(norm.get("muac_cm"))
+            if muac_cm is not None and (muac_cm < 5.0 or muac_cm > 30.0):
+                raise ValueError(f"Impossible muac_cm: {muac_cm}")
 
             abha_raw_val = norm.get("abha_raw")
             abha_clean = str(abha_raw_val).strip() if abha_raw_val is not None else ""
@@ -264,6 +279,8 @@ def parse_register_dicts(
             oedema_raw = str(norm.get("oedema_grade") or "NONE").strip().upper()
             if oedema_raw in {"", "NO", "N", "FALSE", "0"}:
                 oedema_raw = "NONE"
+            if oedema_raw not in {"NONE", "+", "++", "+++"}:
+                raise ValueError(f"Invalid oedema_grade: {oedema_raw!r}")
 
             migration_status, school_going_flag = _parse_migration_and_school(norm)
             poshan_sync_ts = _parse_optional_datetime(norm.get("poshan_sync_timestamp"))
@@ -279,13 +296,13 @@ def parse_register_dicts(
                     source_child_ref=source_ref,
                     child_name=str(norm.get("child_name") or f"Child {source_ref}").strip(),
                     mother_name=str(norm.get("mother_name") or f"Mother {source_ref}").strip(),
-                    sex=str(norm.get("sex") or "").strip().upper(),
+                    sex=sex_val,
                     dob=dob,
                     measurement_date=m_date,
                     weight_kg=weight_kg,
-                    height_cm=_parse_optional_float(norm.get("height_cm")),
+                    height_cm=height_cm,
                     posture=(str(norm["posture"]).strip().upper() if norm.get("posture") else None),
-                    muac_cm=_parse_optional_float(norm.get("muac_cm")),
+                    muac_cm=muac_cm,
                     oedema_grade=oedema_raw,
                     feeding_difficulty_flag=_parse_bool(norm.get("feeding_difficulty_flag"), False),
                     temperature_c=_parse_optional_float(norm.get("temperature_c")),

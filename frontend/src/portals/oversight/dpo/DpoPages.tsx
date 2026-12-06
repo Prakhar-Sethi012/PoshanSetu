@@ -1,8 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, apiClient } from "../../../api/client";
 import {
   createSecurityIncident,
+  getAccountabilityKpis,
+  getSystemValidationReport,
   listSecurityIncidents,
   updateSecurityIncident,
 } from "../../../api/phase4Client";
@@ -11,6 +13,7 @@ import type {
   SecurityIncidentItem,
   SecurityIncidentUpdateInput,
   SecurityIncidentsResponse,
+  SystemValidationReportResponse,
 } from "../../../api/phase4Types";
 import type { AuditVerifyResult, DistrictSummaryKPI, NdgfpExportResponse } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
@@ -25,14 +28,51 @@ export function DpoHome() {
   const { t } = useTranslation("common");
   const { user_id } = usePrincipal();
   const dateText = useDateText();
-  const [result, reload] = useLoad(user_id, () =>
-    apiClient.get<DistrictSummaryKPI>("/api/v1/analytics/district-summary"),
-  );
+  const [result, reload] = useLoad(user_id, async () => {
+    const [summary, accountability] = await Promise.all([
+      apiClient.get<DistrictSummaryKPI>("/api/v1/analytics/district-summary"),
+      getAccountabilityKpis(30),
+    ]);
+    return { summary, accountability };
+  });
   return (
     <OfficerScreen title={t("app_name")}>
       <LoadView result={result} reload={reload}>
-        {(data) => (
+        {({ summary: data, accountability }) => (
           <>
+            <section className="card flex flex-col gap-3 p-4">
+              <h2 className="font-bold">Accountability KPIs · {accountability.window_days}d</h2>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-xl border border-line bg-surface p-3">
+                  <p className="text-xs font-semibold text-muted">Alert Ack Rate</p>
+                  <p className="text-xl font-bold">{accountability.ack_rate_pct}%</p>
+                  <p className="text-xs text-muted">
+                    {accountability.acknowledged_count} / {accountability.total_cases}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-line bg-surface p-3">
+                  <p className="text-xs font-semibold text-muted">Time to Action</p>
+                  <p className="text-xl font-bold">{accountability.median_time_to_action_hours}h</p>
+                  <p className="text-xs text-muted">
+                    avg {accountability.avg_time_to_action_hours}h
+                  </p>
+                </div>
+                <div className="rounded-xl border border-line bg-surface p-3">
+                  <p className="text-xs font-semibold text-muted">Referral Arrival</p>
+                  <p className="text-xl font-bold">{accountability.referral_arrival_rate_pct}%</p>
+                  <p className="text-xs text-muted">
+                    {accountability.arrivals_verified} / {accountability.referred_total}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-line bg-surface p-3">
+                  <p className="text-xs font-semibold text-muted">SLA Compliance</p>
+                  <p className="text-xl font-bold">{accountability.sla_escalation_compliance_pct}%</p>
+                  <p className="text-xs text-muted">
+                    {accountability.overdue_unacted_count} overdue
+                  </p>
+                </div>
+              </div>
+            </section>
             <SectionTitle>
               {data.district_id} · {dateText(data.computed_at)}
             </SectionTitle>
@@ -69,10 +109,16 @@ const EXPORT = "/api/v1/governance/ndgfp-export";
 export function LegacyRecordsPage() {
   const { t } = useTranslation("common");
   const { user_id } = usePrincipal();
+  const dateText = useDateText();
   const check = useSubmit();
   const save = useSubmit();
   const [audit, setAudit] = useState<AuditVerifyResult | null>(null);
+  const [validation, setValidation] = useState<SystemValidationReportResponse | null>(null);
   const [result, reload] = useLoad(user_id, () => apiClient.get<NdgfpExportResponse>(`${EXPORT}?format=json`));
+
+  useEffect(() => {
+    void getSystemValidationReport().then(setValidation).catch(() => setValidation(null));
+  }, []);
 
   const verify = () =>
     check.run(async () => {
@@ -113,6 +159,49 @@ export function LegacyRecordsPage() {
           {t(check.busy ? "ui.loading" : "ui.check")}
         </button>
       </section>
+
+      {validation && (
+        <section className="card flex flex-col gap-3 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-bold">System Validation (Ground-Truth Benchmark)</h2>
+            {validation.generated_at && (
+              <span className="text-xs text-muted">{dateText(validation.generated_at)}</span>
+            )}
+          </div>
+          {!validation.available ? (
+            <p className="text-sm text-muted">
+              {validation.detail ?? "Benchmark report not generated yet."}
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl border border-line bg-surface p-2">
+                <p className="text-xs text-muted">Sensitivity</p>
+                <p className="font-bold">{validation.clinical_early_warning?.risk_sensitivity_pct ?? 0}%</p>
+              </div>
+              <div className="rounded-xl border border-line bg-surface p-2">
+                <p className="text-xs text-muted">False Positive Rate</p>
+                <p className="font-bold">{validation.clinical_early_warning?.false_positive_rate_pct ?? 0}%</p>
+              </div>
+              <div className="rounded-xl border border-line bg-surface p-2">
+                <p className="text-xs text-muted">Splink Precision</p>
+                <p className="font-bold">{validation.deduplication?.duplicate_precision_pct ?? 0}%</p>
+              </div>
+              <div className="rounded-xl border border-line bg-surface p-2">
+                <p className="text-xs text-muted">Avg Lead Time</p>
+                <p className="font-bold">{validation.clinical_early_warning?.avg_early_warning_lead_time_days ?? 0} d</p>
+              </div>
+              <div className="rounded-xl border border-line bg-surface p-2">
+                <p className="text-xs text-muted">Valid Ingestion</p>
+                <p className="font-bold">{validation.ingestion?.valid_ingestion_rate_pct ?? 0}%</p>
+              </div>
+              <div className="rounded-xl border border-line bg-surface p-2">
+                <p className="text-xs text-muted">P95 Alert Latency</p>
+                <p className="font-bold">{validation.clinical_early_warning?.p95_alert_latency_ms ?? 0} ms</p>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       <SectionTitle icon="shield">{t("records.open")}</SectionTitle>
       <p className="text-muted">{t("records.open_sub")}</p>
