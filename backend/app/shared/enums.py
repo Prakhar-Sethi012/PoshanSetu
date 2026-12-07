@@ -47,6 +47,7 @@ class ClinicalFlag(StrEnum):
     PW_ANAEMIA = "PW_ANAEMIA"                           # Hb < 11.0 g/dL
     PW_SEVERE_ANAEMIA = "PW_SEVERE_ANAEMIA"             # Hb < 7.0 g/dL (Express Lane)
     PW_POOR_GWG = "PW_POOR_GWG"                         # < 1.0 kg/month from week 14
+    PW_MISSED_ANC = "PW_MISSED_ANC"                     # >15d high-risk / >30d normal missed ANC
     # Post-Discharge Loop Closure
     POST_DISCHARGE_RELAPSE = "POST_DISCHARGE_RELAPSE"   # Express Lane
 

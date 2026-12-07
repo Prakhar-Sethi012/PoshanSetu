@@ -341,3 +341,71 @@ export interface SystemValidationReportResponse {
     p95_alert_latency_ms: number;
   };
 }
+
+export interface MaternalRiskWatch {
+  has_maternal_risk: boolean;
+  maternal_anaemia_flag: boolean;
+  maternal_flags: string[];
+  watch_badge: string | null;
+  shap_reason: string | null;
+}
+
+export interface HbncScheduleItem {
+  day: number;
+  due_date: string;
+  status: "COMPLETED" | "DUE" | "OVERDUE" | "UPCOMING";
+}
+
+export interface MaternalTimelineResponse {
+  mother_pseudonym_id: string;
+  display_label: string;
+  awc_id: string;
+  block_id: string;
+  stage_1_pregnancy_care: {
+    gestational_week: number | null;
+    lmp_date: string | null;
+    edd_date: string | null;
+    hb_g_dl: number | null;
+    hb_status: "GREEN" | "AMBER" | "RED" | "UNKNOWN";
+    poor_weight_gain: boolean;
+    ifa_compliant: boolean | null;
+    thr_handover_count: number;
+    thr_handover_dates: string[];
+    missed_anc_alert: {
+      active: boolean;
+      case_id: string | null;
+      days_since_last_anc: number;
+      threshold_days: number;
+    };
+  };
+  stage_2_pre_delivery_watch: {
+    delivery_due_soon: boolean;
+    days_to_edd: number | null;
+    high_risk_delivery_prep: boolean;
+    prep_actions: {
+      institutional_delivery_plan: boolean;
+      ambulance_108_readiness: boolean;
+    };
+  };
+  stage_3_delivery_bridge: {
+    delivered: boolean;
+    delivery_date: string | null;
+    birth_weight_kg: number | null;
+    gestational_age_weeks: number | null;
+    hospital_id: string | null;
+    child_pseudonym_id: string | null;
+    day1_classification: string | null;
+  };
+  stage_4_postpartum_joint: {
+    postpartum_day: number | null;
+    in_hbnc_window: boolean;
+    hbnc_schedule: HbncScheduleItem[];
+    muac_blocked_under_6m: boolean;
+    baby_feeding_difficulty: boolean;
+    baby_oedema_grade: string;
+    baby_latest_weight_kg: number | null;
+    lactating_thr_handover_count: number;
+    postpartum_ifa_calcium_status: string;
+    transitioned_to_0_59m_growth: boolean;
+  };
+}

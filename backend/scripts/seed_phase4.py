@@ -482,8 +482,144 @@ async def seed_phase4() -> None:
         )
         await _seed_security_incidents(db, dpo_user_id, district_id)
         await _seed_immunizations(db)
+        await _seed_maternal_continuity(db)
         await db.commit()
         print("Phase 4 seed complete")
+
+
+async def _seed_maternal_continuity(db) -> None:
+    """Idempotently seed 2 maternal continuity demo records in AWC-GDC-001."""
+    from app.cases.tasks import run_missed_anc_watchdog
+
+    now = datetime.now(timezone.utc)
+    today = now.date()
+
+    # 1. Active pregnant woman with last ANC 34 days ago (Hb = 9.4) -> triggers PW_MISSED_ANC
+    pw_id = "GDC-PW-DEMO-ANC34"
+    await db.execute(
+        text(
+            """
+            INSERT INTO clinical_core.beneficiaries (
+                pseudonym_id, beneficiary_type, dob, sex, awc_id, village_lgd_code,
+                sector_id, block_id, district_id, status, updated_at
+            ) VALUES (
+                :pid, 'PREGNANT_WOMAN', :dob, 'F', 'AWC-GDC-001', '538401',
+                'GDC-SEC-01', :block_id, :district_id, 'ACTIVE', :stale_ts
+            )
+            ON CONFLICT (pseudonym_id) DO NOTHING
+            """
+        ),
+        {
+            "pid": pw_id,
+            "dob": date(1999, 5, 14),
+            "block_id": BLOCK_ID,
+            "district_id": DISTRICT_ID,
+            "stale_ts": now - timedelta(days=34),
+        },
+    )
+    await db.execute(
+        text(
+            """
+            INSERT INTO clinical_core.maternal_profiles (
+                mother_pseudonym_id, awc_id, lmp_date, edd_date, gestational_week,
+                hb_g_dl, ifa_compliant, status, updated_at
+            ) VALUES (
+                :pid, 'AWC-GDC-001', :lmp, :edd, 26,
+                9.4, true, 'ACTIVE', :stale_ts
+            )
+            ON CONFLICT (mother_pseudonym_id) DO NOTHING
+            """
+        ),
+        {
+            "pid": pw_id,
+            "lmp": today - timedelta(weeks=26),
+            "edd": today + timedelta(weeks=14),
+            "stale_ts": now - timedelta(days=34),
+        },
+    )
+
+    # 2. Delivered mother with past PW_SEVERE_ANAEMIA (Hb = 6.6) linked to 2.55 kg NORMAL newborn in HBNC window
+    mom_id = "GDC-PW-DEMO-SEV66"
+    baby_id = "GDC-CH-DEMO-NB255"
+    delivery_dt = today - timedelta(days=10)
+    for pid, btype, dob in (
+        (mom_id, "LACTATING_MOTHER", date(1997, 8, 20)),
+        (baby_id, "CHILD", delivery_dt),
+    ):
+        await db.execute(
+            text(
+                """
+                INSERT INTO clinical_core.beneficiaries (
+                    pseudonym_id, beneficiary_type, dob, sex, awc_id, village_lgd_code,
+                    sector_id, block_id, district_id, status, updated_at
+                ) VALUES (
+                    :pid, :btype, :dob, 'F', 'AWC-GDC-001', '538401',
+                    'GDC-SEC-01', :block_id, :district_id, 'ACTIVE', :now_ts
+                )
+                ON CONFLICT (pseudonym_id) DO NOTHING
+                """
+            ),
+            {
+                "pid": pid,
+                "btype": btype,
+                "dob": dob,
+                "block_id": BLOCK_ID,
+                "district_id": DISTRICT_ID,
+                "now_ts": now,
+            },
+        )
+
+    await db.execute(
+        text(
+            """
+            INSERT INTO clinical_core.maternal_profiles (
+                mother_pseudonym_id, awc_id, lmp_date, edd_date, gestational_week,
+                hb_g_dl, ifa_compliant, delivery_date, status, updated_at
+            ) VALUES (
+                :pid, 'AWC-GDC-001', :lmp, :edd, 39,
+                6.6, true, :delivery_dt, 'DELIVERED', :now_ts
+            )
+            ON CONFLICT (mother_pseudonym_id) DO NOTHING
+            """
+        ),
+        {
+            "pid": mom_id,
+            "lmp": delivery_dt - timedelta(weeks=39),
+            "edd": delivery_dt,
+            "delivery_dt": delivery_dt,
+            "now_ts": now,
+        },
+    )
+    await db.execute(
+        text(
+            """
+            INSERT INTO clinical_core.mother_child_links (
+                link_id, mother_pseudonym_id, child_pseudonym_id, linked_at
+            ) VALUES (
+                'LINK-DEMO-M1', :mom_id, :baby_id, :now_ts
+            )
+            ON CONFLICT (link_id) DO NOTHING
+            """
+        ),
+        {"mom_id": mom_id, "baby_id": baby_id, "now_ts": now},
+    )
+    await db.execute(
+        text(
+            """
+            INSERT INTO clinical_core.birth_records (
+                birth_id, mother_pseudonym_id, child_pseudonym_id, awc_id,
+                delivery_date, birth_weight_kg, gestational_age_weeks, hospital_id, created_at
+            ) VALUES (
+                'BIRTH-DEMO-M1', :mom_id, :baby_id, 'AWC-GDC-001',
+                :delivery_dt, 2.55, 39, 'PHC-GDC-01', :now_ts
+            )
+            ON CONFLICT (birth_id) DO NOTHING
+            """
+        ),
+        {"mom_id": mom_id, "baby_id": baby_id, "delivery_dt": delivery_dt, "now_ts": now},
+    )
+
+    await run_missed_anc_watchdog(db)
 
 
 if __name__ == "__main__":

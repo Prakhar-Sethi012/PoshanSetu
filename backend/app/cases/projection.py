@@ -171,6 +171,9 @@ async def project_case_detail(
         select(BeneficiaryPii).where(BeneficiaryPii.pseudonym_id == case.pseudonym_id)
     )
     phc_consented = (await get_active_phc_consent(db, case.pseudonym_id)) is not None
+    from app.clinical.maternal_continuity import get_maternal_risk_carry_forward
+
+    maternal_watch = await get_maternal_risk_carry_forward(db, case.pseudonym_id)
     return CaseNamedResponse(
         view="named",
         case_id=case.case_id,
@@ -210,6 +213,7 @@ async def project_case_detail(
         closure_outcome=case.closure_outcome,
         closed_at=case.closed_at,
         idempotent_replay=idempotent_replay,
+        maternal_risk_watch=maternal_watch if maternal_watch.get("has_maternal_risk") else None,
     )
 
 

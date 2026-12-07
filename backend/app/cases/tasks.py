@@ -1,20 +1,22 @@
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cases.fsm import TERMINAL_STATUSES
 from app.cases.intake import _resolve_role_owner
 from app.cases.models import CaseEvent, CaseRecord, PostDischargeTask
 from app.cases.service import spawn_post_discharge_tasks_for_case
+from app.clinical.models import MaternalAncVisit
 from app.core.celery_app import celery_app
+from app.identity.models import Beneficiary, BirthRecord, MaternalProfile
 from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared import clock
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import set_system_rls_context
 from app.shared.db import AsyncSessionLocal, engine
-from app.shared.enums import Role, UrgencyTier
+from app.shared.enums import CareLevel, CaseStatus, ClinicalFlag, Role, UrgencyTier
 from app.shared.notification_dto import NotificationRequestDTO, SafeTemplateVars
 from app.shared.notify_stub import NotificationDispatcherProtocol
 
@@ -275,12 +277,190 @@ async def run_sla_watchdog(
             }
         )
 
+    missed_anc_alerts = await run_missed_anc_watchdog(db, notifier=dispatcher)
+
     await db.commit()
     return {
         "checked_at_utc": now.isoformat(),
         "escalated_cases": escalated_cases,
         "overdue_post_discharge_tasks": overdue_tasks,
+        "missed_anc_alerts": missed_anc_alerts,
     }
+
+
+async def run_missed_anc_watchdog(
+    db: AsyncSession, notifier: NotificationDispatcherProtocol | None = None
+) -> list[dict[str, object]]:
+    """Detect pregnant women with >15d (high-risk) or >30d (normal) silence since last ANC."""
+    await set_system_rls_context(db)
+    now = clock.get_now()
+    dispatcher = notifier or LiveNotificationDispatcher()
+    terminal_vals = [s.value for s in TERMINAL_STATUSES]
+
+    # Active pregnant women without delivery in birth_records and not exited/migrated out
+    delivered_subq = select(BirthRecord.mother_pseudonym_id).where(
+        BirthRecord.mother_pseudonym_id.isnot(None)
+    )
+    rows = (
+        await db.execute(
+            select(MaternalProfile, Beneficiary)
+            .join(
+                Beneficiary,
+                Beneficiary.pseudonym_id == MaternalProfile.mother_pseudonym_id,
+            )
+            .where(
+                MaternalProfile.mother_pseudonym_id.notin_(delivered_subq),
+                MaternalProfile.delivery_date.is_(None),
+                MaternalProfile.miscarriage_date.is_(None),
+                MaternalProfile.status.notin_(
+                    ("DELIVERED", "MISCARRIAGE", "STILLBIRTH", "MATERNAL_DEATH")
+                ),
+                Beneficiary.status.notin_(("MIGRATED_OUT", "DECEASED")),
+            )
+        )
+    ).all()
+
+    created_alerts: list[dict[str, object]] = []
+    for profile, beneficiary in rows:
+        pid = profile.mother_pseudonym_id
+
+        # Idempotency: skip if an open PW_MISSED_ANC case already exists
+        existing_case = await db.scalar(
+            select(CaseRecord.case_id).where(
+                CaseRecord.pseudonym_id == pid,
+                CaseRecord.tier1_primary_flag == ClinicalFlag.PW_MISSED_ANC.value,
+                CaseRecord.status.notin_(terminal_vals),
+            )
+        )
+        if existing_case is not None:
+            continue
+
+        latest_visit_ts = await db.scalar(
+            select(func.max(MaternalAncVisit.created_at)).where(
+                MaternalAncVisit.mother_pseudonym_id == pid
+            )
+        )
+        last_anc_ts = latest_visit_ts or profile.updated_at
+        if last_anc_ts.tzinfo is None:
+            last_anc_ts = last_anc_ts.replace(tzinfo=timezone.utc)
+        days_since_anc = max(0, (now - last_anc_ts).days)
+
+        # High-risk check: Hb < 11.0, poor GWG, or existing PW_ANAEMIA / PW_SEVERE_ANAEMIA / PW_POOR_GWG case
+        has_high_risk_case = await db.scalar(
+            select(CaseRecord.case_id).where(
+                CaseRecord.pseudonym_id == pid,
+                CaseRecord.tier1_primary_flag.in_(
+                    (
+                        ClinicalFlag.PW_ANAEMIA.value,
+                        ClinicalFlag.PW_SEVERE_ANAEMIA.value,
+                        ClinicalFlag.PW_POOR_GWG.value,
+                    )
+                ),
+            )
+        )
+        poor_gwg = (
+            profile.anc_weight_kg is not None
+            and profile.prior_anc_weight_kg is not None
+            and (profile.anc_weight_kg - profile.prior_anc_weight_kg) < 1.0
+        )
+        is_high_risk = (
+            (profile.hb_g_dl is not None and profile.hb_g_dl < 11.0)
+            or has_high_risk_case is not None
+            or poor_gwg
+        )
+        threshold_days = 15 if is_high_risk else 30
+        if days_since_anc <= threshold_days:
+            continue
+
+        asha_id = await _resolve_role_owner(
+            db,
+            Role.ASHA,
+            awc_id=beneficiary.awc_id,
+            village_lgd_code=beneficiary.village_lgd_code,
+            sector_id=beneficiary.sector_id,
+            block_id=beneficiary.block_id,
+            phc_id="PHC-GDC-01",
+        )
+        sla_deadline = now + timedelta(hours=48)
+        case_id = f"CASE-ANC-{uuid4().hex[:10].upper()}"
+        msg = f"Pending ANC Follow-up for Beneficiary {pid}. Action due within 48h."
+
+        db.add(
+            CaseRecord(
+                case_id=case_id,
+                pseudonym_id=pid,
+                awc_id=beneficiary.awc_id,
+                village_lgd_code=beneficiary.village_lgd_code,
+                sector_id=beneficiary.sector_id,
+                block_id=beneficiary.block_id,
+                phc_id="PHC-GDC-01",
+                status=CaseStatus.FLAGGED.value,
+                tier1_primary_flag=ClinicalFlag.PW_MISSED_ANC.value,
+                care_level=CareLevel.PW_ROUTINE_JOINT.value,
+                is_express_lane=False,
+                is_overflow_queue=False,
+                owner_user_id=asha_id,
+                owner_role=Role.ASHA.value,
+                sla_due_at=sla_deadline,
+                escalation_level=0,
+            )
+        )
+        db.add(
+            CaseEvent(
+                event_id=f"ce-{uuid4().hex[:12]}",
+                case_id=case_id,
+                from_status=None,
+                to_status=CaseStatus.FLAGGED.value,
+                actor_id="system-sla-watchdog",
+                notes=msg,
+                metadata_json={
+                    "days_since_anc": days_since_anc,
+                    "threshold_days": threshold_days,
+                    "is_high_risk": is_high_risk,
+                },
+                transition_key=f"pw-missed-anc-{pid}-{now.date().isoformat()}",
+            )
+        )
+        await log_audit_event(
+            db,
+            actor_id="system-sla-watchdog",
+            action="PW_MISSED_ANC_ALERT_CREATED",
+            target_id=case_id,
+            payload={
+                "mother_pseudonym_id": pid,
+                "days_since_anc": days_since_anc,
+                "threshold_days": threshold_days,
+                "asha_id": asha_id,
+            },
+        )
+        await dispatcher.dispatch(
+            db,
+            NotificationRequestDTO(
+                recipient_user_id=asha_id,
+                beneficiary_pseudonym_id=pid,
+                channel_preference="SMS",
+                template_key="PW_MISSED_ANC_ALERT",
+                locale="mr",
+                urgency=UrgencyTier.ROUTINE,
+                template_vars=SafeTemplateVars(
+                    pseudonym_id=pid,
+                    urgency_tier="ROUTINE",
+                    sla_deadline=sla_deadline.isoformat(),
+                    deep_link=f"/cases/{case_id}",
+                ),
+            ),
+        )
+        created_alerts.append(
+            {
+                "case_id": case_id,
+                "mother_pseudonym_id": pid,
+                "days_since_anc": days_since_anc,
+                "threshold_days": threshold_days,
+                "asha_id": asha_id,
+            }
+        )
+
+    return created_alerts
 
 
 async def run_build_nightly_worklists(db: AsyncSession) -> dict:

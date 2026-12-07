@@ -17,6 +17,7 @@ from app.clinical.engine import (
     ClinicalEvaluateApiRequest,
     evaluate_clinical_measurement,
 )
+from app.clinical.maternal_continuity import build_maternal_timeline
 from app.clinical.maternal_newborn import (
     MaternalAncInput,
     NewbornBirthInput,
@@ -404,6 +405,21 @@ async def log_anc_intervention(
         doctor_user_id=row.doctor_user_id,
         note=row.note,
         updated_at=row.updated_at.isoformat(),
+    )
+
+
+@router.get("/maternal/{mother_pseudonym_id}/timeline")
+async def get_maternal_timeline(
+    mother_pseudonym_id: str,
+    by_child: bool = False,
+    principal: Principal = RequireAnyAuthenticated,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    return await build_maternal_timeline(
+        db,
+        principal,
+        mother_pseudonym_id,
+        by_child=by_child,
     )
 
 
