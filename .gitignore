@@ -26,3 +26,7 @@ build/
 .DS_Store
 Thumbs.db
 *.log
+
+#Random
+.agents/
+graphify-out/
