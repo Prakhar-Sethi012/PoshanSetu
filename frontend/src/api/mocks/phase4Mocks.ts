@@ -18,6 +18,7 @@ import type {
   IncentiveApprovalItem,
   MaternalExitInput,
   MaternalExitResponse,
+  MaternalTimelineResponse,
   SecurityIncidentCreateInput,
   SecurityIncidentItem,
   SecurityIncidentsResponse,
@@ -713,5 +714,71 @@ export function handlePhase4Mock(
       },
     } satisfies SystemValidationReportResponse;
   }
+  if (path.match(/^\/api\/v1\/clinical\/maternal\/[^/]+\/timeline$/) && m === "GET") {
+    const motherId = path.split("/")[5] || "GDC-PW-DEMO-SEV66";
+    const deliveryDate = new Date(now.getTime() - 10 * 86_400_000).toISOString().slice(0, 10);
+    return {
+      mother_pseudonym_id: motherId,
+      display_label: `Beneficiary ${motherId}`,
+      awc_id: "AWC-GDC-001",
+      block_id: "BLK-GDC-01",
+      stage_1_pregnancy_care: {
+        gestational_week: 39,
+        lmp_date: new Date(now.getTime() - 283 * 86_400_000).toISOString().slice(0, 10),
+        edd_date: deliveryDate,
+        hb_g_dl: 6.6,
+        hb_status: "RED",
+        poor_weight_gain: false,
+        ifa_compliant: true,
+        thr_handover_count: 6,
+        thr_handover_dates: [yesterday],
+        missed_anc_alert: {
+          active: false,
+          case_id: null,
+          days_since_last_anc: 10,
+          threshold_days: 15,
+        },
+      },
+      stage_2_pre_delivery_watch: {
+        delivery_due_soon: false,
+        days_to_edd: -10,
+        high_risk_delivery_prep: true,
+        prep_actions: {
+          institutional_delivery_plan: true,
+          ambulance_108_readiness: true,
+        },
+      },
+      stage_3_delivery_bridge: {
+        delivered: true,
+        delivery_date: deliveryDate,
+        birth_weight_kg: 2.55,
+        gestational_age_weeks: 39,
+        hospital_id: "PHC-GDC-01",
+        child_pseudonym_id: "GDC-CH-DEMO-NB255",
+        day1_classification: "NORMAL_BIRTH_WEIGHT",
+      },
+      stage_4_postpartum_joint: {
+        postpartum_day: 10,
+        in_hbnc_window: true,
+        hbnc_schedule: [
+          { day: 1, due_date: deliveryDate, status: "COMPLETED" },
+          { day: 3, due_date: new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10), status: "COMPLETED" },
+          { day: 7, due_date: new Date(now.getTime() - 3 * 86_400_000).toISOString().slice(0, 10), status: "COMPLETED" },
+          { day: 14, due_date: new Date(now.getTime() + 4 * 86_400_000).toISOString().slice(0, 10), status: "UPCOMING" },
+          { day: 21, due_date: new Date(now.getTime() + 11 * 86_400_000).toISOString().slice(0, 10), status: "UPCOMING" },
+          { day: 28, due_date: new Date(now.getTime() + 18 * 86_400_000).toISOString().slice(0, 10), status: "UPCOMING" },
+          { day: 42, due_date: new Date(now.getTime() + 32 * 86_400_000).toISOString().slice(0, 10), status: "UPCOMING" },
+        ],
+        muac_blocked_under_6m: true,
+        baby_feeding_difficulty: false,
+        baby_oedema_grade: "NONE",
+        baby_latest_weight_kg: 2.55,
+        lactating_thr_handover_count: 1,
+        postpartum_ifa_calcium_status: "ACTIVE",
+        transitioned_to_0_59m_growth: false,
+      },
+    } satisfies MaternalTimelineResponse;
+  }
+
   return undefined;
 }

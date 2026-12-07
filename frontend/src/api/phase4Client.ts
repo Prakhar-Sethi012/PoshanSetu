@@ -21,6 +21,7 @@ import type {
   IncentiveDecisionInput,
   MaternalExitInput,
   MaternalExitResponse,
+  MaternalTimelineResponse,
   SecurityIncidentCreateInput,
   SecurityIncidentItem,
   SecurityIncidentsResponse,
@@ -227,4 +228,15 @@ export function getAccountabilityKpis(days = 30): Promise<AccountabilityKpisResp
 
 export function getSystemValidationReport(): Promise<SystemValidationReportResponse> {
   return apiClient.get<SystemValidationReportResponse>("/api/v1/governance/validation-report");
+}
+
+export function getMaternalTimeline(
+  pseudonymId: string,
+  byChild = false,
+): Promise<MaternalTimelineResponse> {
+  return apiClient.get<MaternalTimelineResponse>(
+    `/api/v1/clinical/maternal/${encodeURIComponent(pseudonymId)}/timeline${qs({
+      by_child: byChild ? true : undefined,
+    })}`,
+  );
 }

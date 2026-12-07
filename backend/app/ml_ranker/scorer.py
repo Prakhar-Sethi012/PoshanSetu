@@ -100,7 +100,7 @@ def _format_shap_reason(feature_name: str, features: ChildMlFeatures) -> str:
     if feature_name == "birth_lbw_flag":
         return "Low birth weight (<2.5 kg) history"
     if feature_name == "maternal_anaemia_flag":
-        return "Maternal anaemia risk factor"
+        return "High-risk maternal history (Anaemia)"
     if feature_name == "is_migrant_flag":
         return "Migrant household (high referral dropout risk)"
     if feature_name == "awc_quality_score":

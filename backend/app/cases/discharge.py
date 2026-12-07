@@ -354,6 +354,52 @@ class CaseDischargeService:
         proof = req.closure_proof
         outcome = req.closure_outcome
 
+        if case.tier1_primary_flag == ClinicalFlag.PW_MISSED_ANC.value:
+            from app.clinical.models import MaternalAncVisit
+            from app.identity.models import Beneficiary, BirthRecord, MaternalProfile
+
+            has_anc_visit = await db.scalar(
+                select(MaternalAncVisit.anc_visit_id).where(
+                    MaternalAncVisit.mother_pseudonym_id == case.pseudonym_id,
+                    MaternalAncVisit.created_at > case.created_at,
+                )
+            )
+            has_meas = await db.scalar(
+                select(MeasurementReadOnly.measurement_id).where(
+                    MeasurementReadOnly.pseudonym_id == case.pseudonym_id,
+                    MeasurementReadOnly.ingested_at > case.created_at,
+                )
+            )
+            has_profile_update = await db.scalar(
+                select(MaternalProfile.mother_pseudonym_id).where(
+                    MaternalProfile.mother_pseudonym_id == case.pseudonym_id,
+                    MaternalProfile.updated_at > case.created_at,
+                )
+            )
+            has_birth = await db.scalar(
+                select(BirthRecord.birth_id).where(
+                    BirthRecord.mother_pseudonym_id == case.pseudonym_id,
+                )
+            )
+            is_migrated = outcome == ClosureOutcome.MIGRATED_OUT or (
+                await db.scalar(
+                    select(Beneficiary.pseudonym_id).where(
+                        Beneficiary.pseudonym_id == case.pseudonym_id,
+                        Beneficiary.status == "MIGRATED_OUT",
+                    )
+                )
+                is not None
+            )
+            if not (has_anc_visit or has_meas or has_profile_update or has_birth or is_migrated):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        "CLOSURE_PROOF_REQUIRED: PW_MISSED_ANC closure requires a new ANC/weight/Hb update, "
+                        "a birth_records delivery entry, or MIGRATED_OUT status"
+                    ),
+                )
+            return
+
         async def _validate_measurement(*, require_recovery_thresholds: bool) -> None:
             if not has_text(proof.measurement_id):
                 raise HTTPException(

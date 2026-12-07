@@ -65,6 +65,12 @@ export default function AshaHomePage() {
       }),
     );
 
+    const missedAncCases = casesRes.items.filter(
+      (item) =>
+        !item.status.startsWith("CLOSED_") &&
+        item.tier1_primary_flag === "PW_MISSED_ANC",
+    );
+
     const referralCases = casesRes.items.filter(
       (item) =>
         !item.status.startsWith("CLOSED_") &&
@@ -79,6 +85,7 @@ export default function AshaHomePage() {
       casesRes,
       pendingHandovers: handoversRes.items.filter((h) => h.status === "PENDING_BENEFICIARY_ACK"),
       postNrcEntries,
+      missedAncCases,
       referralCases,
       apiVisits: visitsRes,
     };
@@ -95,7 +102,7 @@ export default function AshaHomePage() {
       <Main>
         <SyncReminder />
         <LoadView result={result} reload={reload}>
-          {({ pendingHandovers, postNrcEntries, referralCases, apiVisits }) => {
+          {({ pendingHandovers, postNrcEntries, missedAncCases, referralCases, apiVisits }) => {
             const visitsSource =
               apiVisits.length > 0
                 ? apiVisits.map((v) => {
@@ -269,6 +276,26 @@ export default function AshaHomePage() {
                         >
                           {t(visit.status === "DUE" ? "visit.start" : "asha.view_log")}
                         </Link>
+                      </article>
+                    ))}
+                  </>
+                )}
+
+                {(tab === "all" || tab === "anc") && missedAncCases.length > 0 && (
+                  <>
+                    <SectionTitle icon="warning">Missed ANC Silence Alerts (48h SLA)</SectionTitle>
+                    {missedAncCases.map((mc) => (
+                      <article key={mc.case_id} className="card flex flex-col gap-2 border-l-4 border-amber-500 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-ink">Beneficiary {mc.pseudonym_id}</p>
+                            <p className="text-xs text-muted">Pending ANC Follow-up · Action due within 48h</p>
+                          </div>
+                          <Tag tone="danger">48h SLA</Tag>
+                        </div>
+                        <p className="text-xs text-slate-600">
+                          Closure requires one proof: New ANC Checkup / Hb, Delivery Recorded, or Record Migrated Out.
+                        </p>
                       </article>
                     ))}
                   </>

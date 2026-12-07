@@ -18,6 +18,7 @@ import { Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
 import { HoldButton } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
 import { ImmunizationPanel, useDateText } from "../ChildPages";
+import { MaternalTimelineCard } from "../../../components/MaternalTimelineCard";
 import { toDateKey } from "./dates";
 import { ageYears } from "./women";
 
@@ -375,6 +376,9 @@ export default function WomanPage() {
               {savingAssess ? t("ui.loading") : "Save BMI & IFA"}
             </button>
           </section>
+        )}
+        {!girl && (
+          <MaternalTimelineCard pseudonymId={woman.pseudonym_id} />
         )}
       </Main>
     </Screen>

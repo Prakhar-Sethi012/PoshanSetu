@@ -57,6 +57,7 @@ class CaseNamedResponse(BaseModel):
     closure_outcome: str | None = None
     closed_at: datetime | None = None
     idempotent_replay: bool = False
+    maternal_risk_watch: dict[str, Any] | None = None
 
 
 class CasePseudonymisedResponse(BaseModel):
@@ -88,6 +89,7 @@ class CasePseudonymisedResponse(BaseModel):
     closure_outcome: str | None = None
     closed_at: datetime | None = None
     idempotent_replay: bool = False
+    maternal_risk_watch: dict[str, Any] | None = None
 
 
 class CasePhcConsentedResponse(BaseModel):
@@ -130,6 +132,7 @@ class CasePhcConsentedResponse(BaseModel):
     closure_outcome: str | None = None
     closed_at: datetime | None = None
     idempotent_replay: bool = False
+    maternal_risk_watch: dict[str, Any] | None = None
 
 
 CaseDetailProjection = Annotated[
