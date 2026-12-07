@@ -232,20 +232,24 @@ function ReferralList({
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <Link
-                to={`/doctor/triage/${encodeURIComponent(item.case_id)}`}
-                className="btn-primary text-sm"
-              >
-                {t("doctor.open_triage")}
-              </Link>
-              {item.status === "REFERRED" || redacted ? (
+              {["ARRIVED_VERIFIED", "IN_NRC_CARE", "IN_FOLLOWUP", "POST_DISCHARGE_FOLLOWUP"].includes(
+                item.status,
+              ) && !redacted ? (
+                <Link
+                  to={`/doctor/triage/${encodeURIComponent(item.case_id)}`}
+                  className="btn-primary text-sm"
+                >
+                  {t("doctor.open_triage")}
+                </Link>
+              ) : (
                 <Link
                   to={`/doctor/scan?case=${encodeURIComponent(item.case_id)}`}
-                  className="btn-outline text-sm"
+                  className="btn-primary text-sm"
                 >
                   {t("doctor.verify_slip")}
                 </Link>
-              ) : !item.acknowledged_at ? (
+              )}
+              {!item.acknowledged_at ? (
                 <button
                   type="button"
                   disabled={busy}

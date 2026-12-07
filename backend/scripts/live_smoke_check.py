@@ -30,7 +30,7 @@ async def _find_staff_logins() -> dict[str, str]:
         for role in roles:
             user = await db.scalar(
                 select(User)
-                .where(User.role == role, User.is_active.is_(True))
+                .where(User.role == role, User.is_active.is_(True), User.user_id.like("demo-%"))
                 .order_by(User.user_id.asc())
                 .limit(1)
             )
@@ -104,7 +104,7 @@ async def run_smoke() -> None:
                 ok = r1.status_code == 200 and r2.status_code == 200
                 results.append((role, ok, f"scorecards={r1.status_code}, grievances={r2.status_code}"))
             elif role == "CDPO":
-                r1 = await client.get("/api/v1/cdpo/block-summary", headers=hdr)
+                r1 = await client.get(f"/api/v1/cdpo/block-summary?month={datetime.now(timezone.utc):%Y-%m}", headers=hdr)
                 r2 = await client.get("/api/v1/analytics/accountability-kpis", headers=hdr)
                 r_pii = await client.get("/api/v1/identity/beneficiaries?limit=5", headers=hdr)
                 pii_safe = "child_name" not in r_pii.text

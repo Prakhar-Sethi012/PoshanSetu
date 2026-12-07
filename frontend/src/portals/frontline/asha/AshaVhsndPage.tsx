@@ -53,6 +53,7 @@ export default function AshaVhsndPage() {
   const [muacPid, setMuacPid] = useState("PS-GDC-515A1C");
   const [muacCm, setMuacCm] = useState("");
   const [muacErr, setMuacErr] = useState<string | null>(null);
+  const [resolvedDropoffs, setResolvedDropoffs] = useState<Record<string, boolean>>({});
 
   const [result, reload] = useLoad("asha-vhsnd", async () => {
     const [casesRes, convergence, vhsndItems, flagsList] = await Promise.all([
@@ -155,17 +156,6 @@ export default function AshaVhsndPage() {
         screened_by: principal.user_id,
       });
       if (saved.band === "RED") {
-        addAwwNewCaseFlag({
-          kind: "HOME_BIRTH",
-          mother_name: `${childName} (${saved.pseudonym_id})`,
-          guardian_name: "ASHA Community MUAC < 11.5 cm",
-          village: "Porla (538401)",
-          event_date: today,
-          birth_weight_kg: null,
-          notes: `Urgent MUAC ${saved.muac_cm.toFixed(1)} cm RED band`,
-          urgent: true,
-          flagged_by: principal.user_id,
-        });
         toast(t("asha.muac_red_alert"));
       } else {
         toast(t("asha.muac_saved"));
@@ -254,16 +244,43 @@ export default function AshaVhsndPage() {
                     </article>
                   ))}
 
-                  {convergence && convergence.alerts.length > 0 && (
+                  {convergence &&
+                    convergence.alerts.filter((a) => !resolvedDropoffs[a.pseudonym_id]).length > 0 && (
                     <>
                       <SectionTitle icon="warning">{t("asha.cross_portal_gaps")}</SectionTitle>
-                      {convergence.alerts.map((alert) => (
-                        <article key={alert.pseudonym_id} className="card flex flex-col gap-1.5 p-4">
+                      {convergence.alerts
+                        .filter((a) => !resolvedDropoffs[a.pseudonym_id])
+                        .map((alert) => (
+                        <article key={alert.pseudonym_id} className="card flex flex-col gap-2 p-4">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-bold">{alert.pseudonym_id}</span>
                             <Tag tone="danger">{alert.days_since_rch_event}d overdue</Tag>
                           </div>
                           <p className="text-sm text-muted">{alert.assigned_frontline_workflow}</p>
+                          <div className="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-3">
+                            {(
+                              [
+                                "Log Home Visit",
+                                "Mark Migrated / Temporarily Away",
+                                "Re-link to AWC Queue",
+                              ] as const
+                            ).map((actionLabel) => (
+                              <button
+                                key={actionLabel}
+                                type="button"
+                                className="btn-outline text-xs"
+                                onClick={() => {
+                                  setResolvedDropoffs((prev) => ({
+                                    ...prev,
+                                    [alert.pseudonym_id]: true,
+                                  }));
+                                  toast(`${alert.pseudonym_id}: ${actionLabel}`);
+                                }}
+                              >
+                                {actionLabel}
+                              </button>
+                            ))}
+                          </div>
                         </article>
                       ))}
                     </>

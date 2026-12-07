@@ -13,11 +13,10 @@ import type {
   SuppressedSupplyForecastRow,
 } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
-import { AskBox, Notice, Row, Tag } from "../../../core/ui/forms";
+import { Notice, Row, Tag } from "../../../core/ui/forms";
 import { FieldError, SectionTitle, Empty } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { Icon, type IconName } from "../../../core/ui/Icon";
-import { useDateText } from "../../frontline/ChildPages";
 import { useToast } from "../../../core/ui/Toast";
 import { MenuRow, OfficerScreen, Tile } from "../shared";
 
@@ -119,14 +118,24 @@ type Choice = { kind: "quiet" | "batch"; on: boolean };
 function AlertControls({ batchOn }: { batchOn: boolean }) {
   const { t } = useTranslation("common");
   const { block_id } = usePrincipal();
-  const dateText = useDateText();
   const submit = useSubmit();
   const [asking, setAsking] = useState<Choice | null>(null);
+  const [reason, setReason] = useState("");
+  const [reasonErr, setReasonErr] = useState<string | null>(null);
   const [state, setState] = useState<BlockTriageStateResponse | null>(null);
   const batch = state?.batch_triage_active ?? batchOn;
+  const quietActive = Boolean(state?.shadow_mode_until && Date.parse(state.shadow_mode_until) > Date.now());
+  const quietDaysLeft = state?.shadow_mode_until
+    ? Math.max(1, Math.ceil((Date.parse(state.shadow_mode_until) - Date.now()) / 86_400_000))
+    : 14;
 
-  const apply = ({ kind, on }: Choice) =>
-    submit
+  const apply = ({ kind, on }: Choice) => {
+    if (on && !reason.trim()) {
+      setReasonErr("Governance reason is required to turn on.");
+      return;
+    }
+    setReasonErr(null);
+    return submit
       .run(async () => {
         setState(
           kind === "quiet"
@@ -134,61 +143,103 @@ function AlertControls({ batchOn }: { batchOn: boolean }) {
                 block_id,
                 enabled: on,
                 duration_days: 14,
+                reason: reason.trim() || undefined,
               })
             : await apiClient.post<BlockTriageStateResponse>("/api/v1/cdpo/batch-triage", {
                 block_id,
                 active: on,
                 duration_hours: 24,
+                reason: reason.trim() || undefined,
               }),
         );
       })
-      .then(() => setAsking(null));
+      .then(() => {
+        setAsking(null);
+        setReason("");
+      });
+  };
 
   return (
     <>
       <SectionTitle icon="warning">{t("alerts.title")}</SectionTitle>
       <section className="card flex flex-col gap-3 p-4">
-        <p className="font-bold">{t("alerts.quiet")}</p>
-        <p className="text-sm text-muted">{t("alerts.quiet_sub")}</p>
-        {state && (
-          <p>
-            <Tag tone={state.shadow_mode_until ? "warn" : "ok"}>
-              {state.shadow_mode_until
-                ? t("consent.until", { date: dateText(state.shadow_mode_until) })
-                : t("alerts.off")}
-            </Tag>
-          </p>
-        )}
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" className="btn-outline" onClick={() => setAsking({ kind: "quiet", on: true })}>
-            {t("alerts.turn_on")}
-          </button>
-          <button type="button" className="btn-outline" onClick={() => setAsking({ kind: "quiet", on: false })}>
-            {t("alerts.turn_off")}
-          </button>
-        </div>
+        <p className="flex items-center justify-between gap-2 font-bold">
+          {t("alerts.quiet")}
+          <Tag tone={quietActive ? "warn" : "grey"}>
+            {quietActive ? `On · ${quietDaysLeft}d left` : t("alerts.off")}
+          </Tag>
+        </p>
+        <p className="text-sm text-muted">
+          Urgent doctor pings paused for calibration; all alerts logged for review and handled via supervisor queue
+        </p>
+        <button
+          type="button"
+          className="btn-outline"
+          onClick={() => {
+            setReason("");
+            setReasonErr(null);
+            setAsking({ kind: "quiet", on: !quietActive });
+          }}
+        >
+          {t(quietActive ? "alerts.turn_off" : "alerts.turn_on")}
+        </button>
       </section>
       <section className="card flex flex-col gap-3 p-4">
         <p className="flex items-center justify-between gap-2 font-bold">
           {t("alerts.batch")}
-          <Tag tone={batch ? "warn" : "grey"}>{t(batch ? "alerts.on" : "alerts.off")}</Tag>
+          <Tag tone={batch ? "warn" : "grey"}>{batch ? "On · 24h left" : t("alerts.off")}</Tag>
         </p>
         <p className="text-sm text-muted">{t("alerts.batch_sub")}</p>
-        <button type="button" className="btn-outline" onClick={() => setAsking({ kind: "batch", on: !batch })}>
+        <button
+          type="button"
+          className="btn-outline"
+          onClick={() => {
+            setReason("");
+            setReasonErr(null);
+            setAsking({ kind: "batch", on: !batch });
+          }}
+        >
           {t(batch ? "alerts.turn_off" : "alerts.turn_on")}
         </button>
       </section>
       <FieldError id="alerts-error">{submit.error}</FieldError>
       {asking && (
-        <AskBox
-          text={`${t(asking.kind === "quiet" ? "alerts.quiet" : "alerts.batch")}: ${t(
-            asking.on ? "alerts.turn_on" : "alerts.turn_off",
-          )}?`}
-          yes={t(asking.on ? "alerts.turn_on" : "alerts.turn_off")}
-          busy={submit.busy}
-          onYes={() => void apply(asking)}
-          onNo={() => setAsking(null)}
-        />
+        <section className="card flex flex-col gap-3 border-2 border-brand-dark p-4">
+          <p className="font-bold">
+            {t(asking.kind === "quiet" ? "alerts.quiet" : "alerts.batch")}:{" "}
+            {t(asking.on ? "alerts.turn_on" : "alerts.turn_off")}?
+          </p>
+          {asking.on && (
+            <label className="flex flex-col gap-1">
+              <span className="text-sm font-semibold">Governance reason (logged to audit_log)</span>
+              <input
+                type="text"
+                className="field"
+                maxLength={160}
+                placeholder="e.g., Monthly calibration window"
+                value={reason}
+                onChange={(e) => {
+                  setReason(e.target.value);
+                  setReasonErr(null);
+                }}
+              />
+              {reasonErr && <span className="text-xs font-semibold text-danger">{reasonErr}</span>}
+            </label>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className="btn-outline" onClick={() => setAsking(null)}>
+              {t("ui.cancel")}
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={submit.busy}
+              onClick={() => void apply(asking)}
+            >
+              {t(asking.on ? "alerts.turn_on" : "alerts.turn_off")}
+            </button>
+          </div>
+        </section>
       )}
     </>
   );

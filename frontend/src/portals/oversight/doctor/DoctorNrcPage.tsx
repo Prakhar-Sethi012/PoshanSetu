@@ -42,6 +42,8 @@ export default function DoctorNrcPage() {
   const [cureWt, setCureWt] = useState("7.4");
   const [cureMuac, setCureMuac] = useState("12.8");
 
+  const [cureNextVisit, setCureNextVisit] = useState("");
+
   const [result, reload] = useLoad(`doctor-nrc:${principal.user_id}`, async () => {
     const casesRes = await apiClient.get<CaseListResponse>("/api/v1/cases?limit=200");
     const nrcDetails = await Promise.all(
@@ -151,7 +153,12 @@ export default function DoctorNrcPage() {
 
         <LoadView result={result} reload={reload}>
           {({ cases, nrcDetails, timelines }) => {
-            const admitted = cases.filter((c) => c.status === "IN_NRC_CARE");
+            const admitted = cases.filter(
+              (c) =>
+                c.status === "IN_NRC_CARE" &&
+                !("case_type" in c && c.case_type === "HIGH_RISK_ANC") &&
+                !("beneficiary_type" in c && c.beneficiary_type === "PREGNANT_WOMAN"),
+            );
             const cmamCases = cases.filter((c) => c.status === "IN_FOLLOWUP");
             const detailById = new Map(nrcDetails.map((d) => [d.case_id, d]));
 
@@ -217,6 +224,28 @@ export default function DoctorNrcPage() {
                               {triage?.cmam_dosage ?? "Outpatient CMAM"}
                               {triage?.followup_date ? ` · Next visit: ${triage.followup_date}` : ""}
                             </p>
+                            <div className="mt-2 grid grid-cols-3 gap-2 rounded-xl bg-canvas p-2 text-xs">
+                              <div>
+                                <span className="block text-muted">Weight Trend</span>
+                                <span className="font-semibold text-ink">
+                                  {triage?.current_weight_kg ? `${triage.current_weight_kg} kg` : "—"}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="block text-muted">MUAC (cm)</span>
+                                <span className="font-semibold text-ink">
+                                  {"muac_cm" in (triage ?? {}) && (triage as { muac_cm?: number }).muac_cm
+                                    ? `${(triage as { muac_cm?: number }).muac_cm} cm`
+                                    : "—"}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="block text-muted">Last Visit</span>
+                                <span className="font-semibold text-ink">
+                                  {triage?.triaged_at ? dateText(triage.triaged_at) : "—"}
+                                </span>
+                              </div>
+                            </div>
                           </div>
                           <Tag tone="grey">{t("status.IN_FOLLOWUP")}</Tag>
                         </div>
@@ -237,6 +266,12 @@ export default function DoctorNrcPage() {
                                 onChange={(e) => setCureMuac(e.target.value)}
                               />
                             </div>
+                            <TextField
+                              label="Next Visit Date"
+                              type="date"
+                              value={cureNextVisit}
+                              onChange={(e) => setCureNextVisit(e.target.value)}
+                            />
                             <div className="grid grid-cols-2 gap-2">
                               <button
                                 type="button"
@@ -248,7 +283,7 @@ export default function DoctorNrcPage() {
                               <button
                                 type="button"
                                 className="btn-primary text-xs"
-                                disabled={submit.busy}
+                                disabled={submit.busy || !cureNextVisit.trim()}
                                 onClick={() => cureOutpatient(item)}
                               >
                                 {t("doctor.mark_cured_cmam", { defaultValue: "Mark Cured" })}
@@ -333,7 +368,6 @@ export default function DoctorNrcPage() {
                                 {t("doctor.watch_day", { day: watchDay })}
                               </span>
                             )}
-                            <Tag tone="ok">{t("doctor.tab_watch")}</Tag>
                           </span>
                         </div>
 

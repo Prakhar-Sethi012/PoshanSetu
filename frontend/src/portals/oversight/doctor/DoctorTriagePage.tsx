@@ -36,6 +36,12 @@ const NRC_FACILITIES = [
   "NRC Armori Rural Hospital",
 ];
 
+function minRequiredRutfGrams(weightKg: number): number {
+  if (weightKg < 5.0) return 15;
+  if (weightKg < 10.0) return 30;
+  return 45;
+}
+
 export default function DoctorTriagePage() {
   const { t } = useTranslation(["common", "errors"]);
   const { caseId = "" } = useParams();
@@ -283,10 +289,19 @@ export default function DoctorTriagePage() {
                     label={t("doctor.appetite_test")}
                     value={appetite}
                     options={[
-                      { value: "PASS", label: t("doctor.appetite_PASS") },
-                      { value: "FAIL", label: t("doctor.appetite_FAIL") },
+                      { value: "PASS", label: `Option A: ${t("doctor.appetite_PASS")}` },
+                      { value: "FAIL", label: `Option B: ${t("doctor.appetite_FAIL")}` },
                     ]}
-                    onChange={setAppetite}
+                    onChange={(next) => {
+                      const wt = readNumber(arrivalWeight, 0.3, 50) ?? 6.4;
+                      const minG = minRequiredRutfGrams(Number.isNaN(wt) ? 6.4 : wt);
+                      const g = readNumber(consumedG, 0, 500);
+                      if (next === "PASS" && g !== null && !Number.isNaN(g) && g < minG) {
+                        setAppetite("FAIL");
+                        return;
+                      }
+                      setAppetite(next);
+                    }}
                   />
                   <div className="flex items-end gap-2">
                     <div className="flex-1">
@@ -295,7 +310,16 @@ export default function DoctorTriagePage() {
                         inputMode="decimal"
                         placeholder="30"
                         value={consumedG}
-                        onChange={(e) => setConsumedG(e.target.value)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setConsumedG(raw);
+                          const wt = readNumber(arrivalWeight, 0.3, 50) ?? 6.4;
+                          const minG = minRequiredRutfGrams(Number.isNaN(wt) ? 6.4 : wt);
+                          const g = readNumber(raw, 0, 500);
+                          if (g !== null && !Number.isNaN(g)) {
+                            setAppetite(g >= minG ? "PASS" : "FAIL");
+                          }
+                        }}
                       />
                     </div>
                     <button
@@ -309,12 +333,13 @@ export default function DoctorTriagePage() {
                       {t("ui.check")}
                     </button>
                   </div>
-                  {appetiteCalc && (
-                    <p className="text-xs font-semibold text-muted">
-                      Min required: {appetiteCalc.required_min_dose_g}g ·{" "}
-                      {appetiteCalc.passed ? t("doctor.appetite_PASS") : t("doctor.appetite_FAIL")}
-                    </p>
-                  )}
+                  <p className="text-xs font-semibold text-muted">
+                    Protocol Min ({(() => {
+                      const wt = readNumber(arrivalWeight, 0.3, 50) ?? 6.4;
+                      return minRequiredRutfGrams(Number.isNaN(wt) ? 6.4 : wt);
+                    })()}g for {arrivalWeight || "6.4"} kg)
+                    {appetiteCalc ? ` · Server: ${appetiteCalc.required_min_dose_g}g (${appetiteCalc.passed ? t("doctor.appetite_PASS") : t("doctor.appetite_FAIL")})` : ""}
+                  </p>
                 </section>
 
                 <Notice
@@ -328,6 +353,9 @@ export default function DoctorTriagePage() {
 
                 {!isComplicated ? (
                   <section className="card flex flex-col gap-4 p-4">
+                    <div className="rounded-xl border border-brand-dark bg-brand-soft px-3 py-2 text-sm font-bold text-brand-dark">
+                      Child Age: {"dob" in detail && typeof detail.dob === "string" && detail.dob ? Math.max(0, Math.floor((Date.now() - Date.parse(detail.dob)) / (30.4375 * 86_400_000))) : "—"} months · Verify antibiotic &amp; deworming dosages against age
+                    </div>
                     <h3 className="font-bold">{t("doctor.option_a_title")}</h3>
                     <TextField
                       label={t("doctor.cmam_dosage")}

@@ -112,8 +112,9 @@ function Capture({ pid, reload }: { pid: string; reload: () => void }) {
     abdm_record_sync: false,
     sms_notifications: false,
   });
-  const [tab, setTab] = useState<"phone" | "offline">("phone");
+  const [noPhone, setNoPhone] = useState(false);
   const [phone, setPhone] = useState("");
+  const [nominee, setNominee] = useState("");
   const [sent, setSent] = useState<InitiateOtpResponse | null>(null);
   const [otp, setOtp] = useState("");
   const [said, setSaid] = useState(false);
@@ -142,6 +143,7 @@ function Capture({ pid, reload }: { pid: string; reload: () => void }) {
         await apiClient.post<InitiateOtpResponse>("/api/v1/consent/initiate-otp", {
           ...grants,
           guardian_phone: phone.trim() ? `+91${normalizeLoginId(phone)}` : null,
+          nominee_name: nominee.trim() || null,
         }),
       );
     });
@@ -168,6 +170,7 @@ function Capture({ pid, reload }: { pid: string; reload: () => void }) {
           verbal_affirmation: true,
           signature_payload_b64: signature,
           witness_name: witness.trim() || null,
+          nominee_name: nominee.trim() || null,
         },
         t("consent.title"),
       );
@@ -206,27 +209,29 @@ function Capture({ pid, reload }: { pid: string; reload: () => void }) {
           </button>
         ))}
       </section>
-      <div className="grid grid-cols-2 gap-2" role="tablist">
-        {(["phone", "offline"] as const).map((item) => (
-          <button
-            key={item}
-            type="button"
-            role="tab"
-            aria-selected={tab === item}
-            className={`min-h-[52px] rounded-xl border-2 px-2 font-semibold ${
-              tab === item ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
-            }`}
-            onClick={() => setTab(item)}
-          >
-            {t(`consent.tab_${item}`)}
-          </button>
-        ))}
-      </div>
-      {tab === "phone" ? (
+      <section className="card flex flex-col gap-3 p-4">
+        <TextField
+          label="Nominee / Guardian Name"
+          maxLength={120}
+          value={nominee}
+          onChange={(event) => setNominee(event.target.value)}
+        />
+        <CheckRow
+          label="Parent has no phone"
+          checked={noPhone}
+          onChange={(v) => {
+            setNoPhone(v);
+            setSent(null);
+            setOtp("");
+          }}
+        />
+      </section>
+      {!noPhone ? (
         <section className="card flex flex-col gap-4 p-4">
           <TextField
             label={t("consent.phone")}
             inputMode="tel"
+            placeholder="10-digit mobile number"
             value={phone}
             onChange={(event) => setPhone(event.target.value)}
           />

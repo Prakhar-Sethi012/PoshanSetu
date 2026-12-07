@@ -405,6 +405,7 @@ async def run_missed_anc_watchdog(
                 escalation_level=0,
             )
         )
+        await db.flush()
         db.add(
             CaseEvent(
                 event_id=f"ce-{uuid4().hex[:12]}",

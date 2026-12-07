@@ -30,6 +30,7 @@ export default function DoctorDischargePage() {
   );
   const [signedBy, setSignedBy] = useState("Dr. Anil Kumre (PHC MO)");
   const [bad, setBad] = useState<"admission" | "discharge" | "target" | null>(null);
+  const [implausibleWeight, setImplausibleWeight] = useState(false);
   const [asking, setAsking] = useState(false);
   const [key] = useState(newEventId);
 
@@ -43,6 +44,13 @@ export default function DoctorDischargePage() {
     if (admitKg !== null) {
       setAdmission(String(admitKg));
       setHasLockedAdmission(true);
+      const rutfMin = admitKg < 5 ? "15g" : admitKg < 10 ? "30g" : "45g";
+      const ageMonths =
+        "age_months" in item && typeof item.age_months === "number" ? item.age_months : null;
+      const agePart = ageMonths !== null ? `, age ${ageMonths}m` : "";
+      setFeeding(
+        `Energy-dense local meals 5x/day + RUTF continuation (min ${rutfMin}/dose for ${admitKg} kg${agePart})`,
+      );
     } else {
       setAdmission("");
       setHasLockedAdmission(false);
@@ -53,6 +61,14 @@ export default function DoctorDischargePage() {
   const read = (val: string) => readNumber(val, 0.3, 50);
 
   const check = () => {
+    const rawDis = Number(discharge);
+    if (discharge.trim() !== "" && Number.isFinite(rawDis) && rawDis > 30) {
+      setImplausibleWeight(true);
+      setBad("discharge");
+      setAsking(false);
+      return;
+    }
+    setImplausibleWeight(false);
     const prob = dischargeProblem(read(admission), read(discharge), read(target));
     setBad(prob);
     setAsking(prob === null);
@@ -130,9 +146,16 @@ export default function DoctorDischargePage() {
                     label={t("officer.discharge_kg")}
                     inputMode="decimal"
                     value={discharge}
-                    error={bad === "discharge" ? t("weight_discharge", { ns: "errors" }) : null}
+                    error={
+                      bad === "discharge"
+                        ? implausibleWeight
+                          ? "Implausible weight for age — check kg vs grams"
+                          : t("weight_discharge", { ns: "errors" })
+                        : null
+                    }
                     onChange={(e) => {
                       setDischarge(e.target.value);
+                      setImplausibleWeight(false);
                       setAsking(false);
                     }}
                   />

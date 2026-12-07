@@ -9,6 +9,9 @@ from app.cases.schemas import (
     BatchTriageToggleRequest,
     BlockTriageStateResponse,
     CaseAcknowledgeRequest,
+    CaseWatchActionRequest,
+    CaseWatchActionResponse,
+    CdpoEscalationAckResponse,
     CaseCloseRequest,
     CaseCmamExitRequest,
     CaseDetailProjection,
@@ -164,6 +167,28 @@ async def acknowledge_case(
     db: AsyncSession = Depends(get_db),
 ) -> CaseDetailProjection:
     return await _case_service.acknowledge_case(db, principal, case_id, payload)
+
+
+@router.post("/{case_id}/acknowledge-escalation", response_model=CdpoEscalationAckResponse)
+async def acknowledge_escalation(
+    case_id: str,
+    principal: CdpoPrincipal,
+    payload: CaseAcknowledgeRequest = CaseAcknowledgeRequest(),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, object]:
+    return await _case_service.acknowledge_escalation(db, principal, case_id, payload)
+
+
+@router.post("/{case_id}/watch-action", response_model=CaseWatchActionResponse)
+async def log_watch_action(
+    case_id: str,
+    payload: CaseWatchActionRequest,
+    principal: LinkageOversightPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, object]:
+    return await _case_service.log_watch_action(
+        db, principal, case_id, payload.action_type, payload.notes
+    )
 
 
 @router.post("/{case_id}/discharge", response_model=CaseDetailProjection)

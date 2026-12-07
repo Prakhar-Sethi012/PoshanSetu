@@ -241,10 +241,6 @@ export function GuidePage() {
             {t("guide.danger")}
           </h2>
           <List items={list("danger")} tone="danger" />
-          <a href="tel:108" className="btn-primary !bg-danger">
-            <Icon name="phone" />
-            {t("guide.call")}
-          </a>
         </section>
 
         <section className="card flex flex-col gap-3 p-4">

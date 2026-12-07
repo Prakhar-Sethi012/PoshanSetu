@@ -146,6 +146,26 @@ _PII_FORBIDDEN_KEYS = frozenset(
 )
 
 
+def _derive_match_reasons(scores: dict[str, Any], match_probability: float) -> list[str]:
+    reasons: list[str] = []
+    mother_sim = scores.get("mother_name_similarity") or scores.get("mother_jaro")
+    if isinstance(mother_sim, (int, float)) and mother_sim >= 0.7:
+        reasons.append(f"Mother name similarity ({round(float(mother_sim) * 100)}%)")
+    child_sim = scores.get("child_name_similarity") or scores.get("child_jaro")
+    if isinstance(child_sim, (int, float)) and child_sim >= 0.7:
+        reasons.append(f"Child name similarity ({round(float(child_sim) * 100)}%)")
+    if scores.get("phone_last4_match"):
+        reasons.append("Matching guardian phone last 4 digits")
+    dob_diff = scores.get("dob_diff_days")
+    if isinstance(dob_diff, (int, float)) and abs(float(dob_diff)) <= 30:
+        reasons.append(f"DOB within {int(abs(float(dob_diff)))} days")
+    if scores.get("same_sector") or scores.get("same_village") or scores.get("same_awc"):
+        reasons.append("Same sector/village")
+    if not reasons:
+        reasons.append(f"Composite Splink match probability ({round(match_probability * 100)}%)")
+    return reasons
+
+
 def project_splink_queue_item(
     principal: Principal,
     row: SplinkReviewQueue,
@@ -157,6 +177,7 @@ def project_splink_queue_item(
 ) -> SplinkQueueItemProjection:
     """Project a Splink review queue entry strictly according to caller RBAC role."""
     scores = _sanitise_comparison_payload(dict(row.comparison_payload_json or {}))
+    reasons = _derive_match_reasons(scores, row.match_probability)
     if principal.role == Role.CDPO:
         return SplinkQueuePseudonymisedItem(
             view="pseudonymised",
@@ -165,6 +186,7 @@ def project_splink_queue_item(
             right_pseudonym_id=row.right_pseudonym_id,
             match_probability=row.match_probability,
             comparison_scores=scores,
+            match_reasons=reasons,
             status=row.status,
             resolved_by=row.resolved_by,
             resolved_at=row.resolved_at,
@@ -176,6 +198,7 @@ def project_splink_queue_item(
         right_pseudonym_id=row.right_pseudonym_id,
         match_probability=row.match_probability,
         comparison_scores=scores,
+        match_reasons=reasons,
         status=row.status,
         resolved_by=row.resolved_by,
         resolved_at=row.resolved_at,

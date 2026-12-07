@@ -320,16 +320,26 @@ export default function AshaHomePage() {
                             </div>
                             <Tag tone="warn">{t("doctor.discharged_watch")}</Tag>
                           </div>
+                          <p className="text-xs font-semibold text-muted">
+                            Today: {dateText(new Date().toISOString())}
+                          </p>
                           <div className="flex flex-wrap gap-1.5">
-                            {timeline.tasks.map((task) => (
-                              <Tag
-                                key={task.task_id}
-                                tone={task.status === "COMPLETED" ? "ok" : task === nextTask ? "warn" : "grey"}
-                              >
-                                {t("case.day", { day: task.day_offset })}{" "}
-                                {task.status === "COMPLETED" ? "✓" : `· ${dateText(task.due_at)}`}
-                              </Tag>
-                            ))}
+                            {timeline.tasks.map((task) => {
+                              const dueWeekday = new Date(task.due_at).toLocaleDateString(undefined, {
+                                weekday: "short",
+                                day: "numeric",
+                                month: "short",
+                              });
+                              return (
+                                <Tag
+                                  key={task.task_id}
+                                  tone={task.status === "COMPLETED" ? "ok" : task === nextTask ? "warn" : "grey"}
+                                >
+                                  {t("case.day", { day: task.day_offset })}{" "}
+                                  {task.status === "COMPLETED" ? "✓" : `· ${dueWeekday}`}
+                                </Tag>
+                              );
+                            })}
                           </div>
                           {consentActive && (timeline.counter_referral_note || careNote) && (
                             <div className="rounded-xl bg-brand-soft p-3 text-sm">

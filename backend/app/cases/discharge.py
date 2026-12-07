@@ -113,6 +113,14 @@ class CaseDischargeService:
                 status_code=422,
                 detail="admission_weight_kg is required when case has no prior admission weight",
             )
+        if req.discharge_weight_kg > 30.0:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "ERR_IMPLAUSIBLE_WEIGHT_FOR_AGE",
+                    "message": "Implausible weight for age — check kg vs grams",
+                },
+            )
         if req.discharge_weight_kg < effective_admission:
             raise HTTPException(
                 status_code=422,

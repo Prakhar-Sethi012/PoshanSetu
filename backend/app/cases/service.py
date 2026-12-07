@@ -121,6 +121,25 @@ class CaseService:
     ) -> CaseDetailProjection:
         return await self._transitions.acknowledge_case(db, principal, case_id, req)
 
+    async def acknowledge_escalation(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseAcknowledgeRequest,
+    ) -> dict[str, object]:
+        return await self._transitions.acknowledge_escalation(db, principal, case_id, req)
+
+    async def log_watch_action(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        action_type: str,
+        notes: str,
+    ) -> dict[str, object]:
+        return await self._transitions.log_watch_action(db, principal, case_id, action_type, notes)
+
     async def discharge_case(
         self,
         db: AsyncSession,

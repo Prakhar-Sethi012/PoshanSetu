@@ -70,8 +70,8 @@ export function GrowthTable({ items }: { items: MeasurementHistoryItem[] }) {
         <tr>
           <th className="py-2 text-left font-semibold">{t("person.date")}</th>
           <th className="font-semibold">{t("measure.weight_short")}</th>
-          <th className="font-semibold">{t("measure.height_short")}</th>
-          <th className="font-semibold">{t("measure.arm_short")}</th>
+          <th className="font-semibold">{t("measure.height_short")} (cm)</th>
+          <th className="font-semibold">{t("measure.arm_short")} (cm)</th>
         </tr>
       </thead>
       <tbody>

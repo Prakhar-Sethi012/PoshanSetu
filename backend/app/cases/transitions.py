@@ -122,6 +122,11 @@ class CaseTransitionService:
         case_id: str,
         req: CaseAcknowledgeRequest,
     ) -> CaseDetailProjection:
+        if principal.role not in {Role.PHC_MO, Role.SUPERVISOR}:
+            raise HTTPException(
+                status_code=403,
+                detail="Only PHC_MO or SUPERVISOR may acknowledge clinical cases",
+            )
         case = await fetch_scoped_case(db, principal, case_id)
         if req.transition_key:
             existing_event = await db.scalar(
@@ -166,6 +171,11 @@ class CaseTransitionService:
         principal: Principal,
         req: ShadowModeToggleRequest,
     ) -> BlockTriageStateResponse:
+        if req.enabled and (not req.reason or len(req.reason.strip()) < 5):
+            raise HTTPException(
+                status_code=422,
+                detail="A governance reason of at least 5 characters is required to enable Quiet Mode",
+            )
         target_block = req.block_id or principal.block_id
         if not target_block:
             raise HTTPException(status_code=422, detail="block_id is required")
@@ -191,6 +201,7 @@ class CaseTransitionService:
             state.toggled_by = principal.user_id
             state.updated_at = now
 
+        clean_reason = req.reason.strip() if req.reason else None
         await log_audit_event(
             db,
             actor_id=principal.user_id,
@@ -199,6 +210,7 @@ class CaseTransitionService:
             payload={
                 "enabled": req.enabled,
                 "shadow_mode_until": shadow_until.isoformat() if shadow_until else None,
+                "reason": clean_reason,
             },
         )
         await db.commit()
@@ -208,6 +220,7 @@ class CaseTransitionService:
             batch_triage_active=state.batch_triage_active,
             batch_triage_expires_at=state.batch_triage_expires_at,
             toggled_by=state.toggled_by,
+            reason=clean_reason,
             updated_at=state.updated_at,
         )
 
@@ -217,6 +230,11 @@ class CaseTransitionService:
         principal: Principal,
         req: BatchTriageToggleRequest,
     ) -> BlockTriageStateResponse:
+        if req.active and (not req.reason or len(req.reason.strip()) < 5):
+            raise HTTPException(
+                status_code=422,
+                detail="A governance reason of at least 5 characters is required to enable Group Mode",
+            )
         target_block = req.block_id or principal.block_id
         if not target_block and principal.role == Role.SUPERVISOR:
             target_block = "GDC-BLK-01"
@@ -245,6 +263,7 @@ class CaseTransitionService:
             state.toggled_by = principal.user_id
             state.updated_at = now
 
+        clean_reason = req.reason.strip() if req.reason else None
         await log_audit_event(
             db,
             actor_id=principal.user_id,
@@ -253,6 +272,7 @@ class CaseTransitionService:
             payload={
                 "active": req.active,
                 "batch_triage_expires_at": expires_at.isoformat() if expires_at else None,
+                "reason": clean_reason,
             },
         )
         await db.commit()
@@ -262,8 +282,103 @@ class CaseTransitionService:
             batch_triage_active=state.batch_triage_active,
             batch_triage_expires_at=state.batch_triage_expires_at,
             toggled_by=state.toggled_by,
+            reason=clean_reason,
             updated_at=state.updated_at,
         )
+
+    async def acknowledge_escalation(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseAcknowledgeRequest,
+    ) -> dict[str, object]:
+        if principal.role != Role.CDPO:
+            raise HTTPException(status_code=403, detail="Only CDPO may acknowledge escalations")
+        case = await fetch_scoped_case(db, principal, case_id)
+        if case.escalation_level < 2 and case.owner_role != Role.CDPO:
+            raise HTTPException(status_code=409, detail="Case has not escalated to CDPO")
+
+        if req.transition_key:
+            existing = await db.scalar(
+                select(CaseEvent).where(
+                    CaseEvent.case_id == case_id,
+                    CaseEvent.transition_key == req.transition_key,
+                )
+            )
+            if existing is not None:
+                return {
+                    "case_id": case.case_id,
+                    "escalation_acknowledged": True,
+                    "acknowledged_by": principal.user_id,
+                    "available_actions": ["NUDGE_SUPERVISOR", "NUDGE_PHC", "LOG_WATCH_ACTION"],
+                }
+
+        db.add(
+            CaseEvent(
+                event_id=f"ce-{uuid4().hex[:12]}",
+                case_id=case.case_id,
+                from_status=case.status,
+                to_status=case.status,
+                actor_id=principal.user_id,
+                notes=req.notes or "CDPO_ESCALATION_ACK",
+                transition_key=req.transition_key,
+            )
+        )
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CDPO_ESCALATION_ACK",
+            target_id=case.case_id,
+            payload={"escalation_level": case.escalation_level, "notes": req.notes},
+        )
+        await db.commit()
+        return {
+            "case_id": case.case_id,
+            "escalation_acknowledged": True,
+            "acknowledged_by": principal.user_id,
+            "available_actions": ["NUDGE_SUPERVISOR", "NUDGE_PHC", "LOG_WATCH_ACTION"],
+        }
+
+    async def log_watch_action(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        action_type: str,
+        notes: str,
+    ) -> dict[str, object]:
+        if principal.role not in {Role.CDPO, Role.SUPERVISOR}:
+            raise HTTPException(status_code=403, detail="Only CDPO or SUPERVISOR may log watch actions")
+        clean_notes = notes.strip()
+        if not clean_notes:
+            raise HTTPException(status_code=422, detail="notes must be non-empty")
+        case = await fetch_scoped_case(db, principal, case_id)
+        event_id = f"ce-{uuid4().hex[:12]}"
+        db.add(
+            CaseEvent(
+                event_id=event_id,
+                case_id=case.case_id,
+                from_status=case.status,
+                to_status=case.status,
+                actor_id=principal.user_id,
+                notes=f"[{action_type}] {clean_notes}",
+            )
+        )
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action=action_type,
+            target_id=case.case_id,
+            payload={"notes": clean_notes},
+        )
+        await db.commit()
+        return {
+            "case_id": case.case_id,
+            "action_type": action_type,
+            "logged_by": principal.user_id,
+            "event_id": event_id,
+        }
 
     async def verify_arrival(
         self,

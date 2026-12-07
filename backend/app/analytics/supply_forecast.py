@@ -9,6 +9,17 @@ from app.shared.enums import ClinicalFlag
 from scripts.seed_gadchiroli import GadchiroliDataset
 
 
+class SupplyItemSnapshot(BaseModel):
+    item_code: str
+    display_name: str
+    in_stock: int
+    min_threshold: int
+    target_stock: int
+    on_order_qty: int = 0
+    recommended_order_qty: int
+    is_low_stock: bool
+
+
 class BlockSupplyForecast(BaseModel):
     block_id: str
     block_name: str
@@ -28,6 +39,8 @@ class BlockSupplyForecast(BaseModel):
     weekly_ifa_doses: int = 0
     weekly_ors_zinc_kits: int = 0
     nrc_bed_utilization_pct: float = 0.0
+    items: list[SupplyItemSnapshot] = []
+    low_stock_items_count: int = 0
 
 
 def build_block_supply_forecast(
@@ -73,6 +86,64 @@ def build_block_supply_forecast(
     weekly_ors_zinc_kits = uncomplicated_sam_count + complicated_sam_count
     nrc_bed_utilization_pct = round(min(100.0, (complicated_sam_count / 10.0) * 100.0), 1)
 
+    rutf_target = max(rutf_30d, 100)
+    ifa_target = max(ifa_30d, 100)
+    f75_target = max(f75_30d, 40)
+    ors_target = max(weekly_ors_zinc_kits * 4, 20)
+
+    rutf_min = max(1, int(round(rutf_target * 0.4)))
+    ifa_min = max(1, int(round(ifa_target * 0.4)))
+    f75_min = max(1, int(round(f75_target * 0.4)))
+    ors_min = 20
+
+    rutf_on_order = 50 if curr_rutf < rutf_min else 0
+    f75_in_stock = max(0, int(round(f75_30d * 0.5)))
+    ors_in_stock = max(0, weekly_ors_zinc_kits * 2)
+
+    items = [
+        SupplyItemSnapshot(
+            item_code="RUTF",
+            display_name="RUTF therapeutic packets",
+            in_stock=curr_rutf,
+            min_threshold=rutf_min,
+            target_stock=rutf_target,
+            on_order_qty=rutf_on_order,
+            recommended_order_qty=max(0, rutf_target - curr_rutf - rutf_on_order),
+            is_low_stock=curr_rutf < rutf_min,
+        ),
+        SupplyItemSnapshot(
+            item_code="IFA",
+            display_name="Iron / IFA tablets",
+            in_stock=curr_ifa,
+            min_threshold=ifa_min,
+            target_stock=ifa_target,
+            on_order_qty=0,
+            recommended_order_qty=max(0, ifa_target - curr_ifa),
+            is_low_stock=curr_ifa < ifa_min,
+        ),
+        SupplyItemSnapshot(
+            item_code="F75_F100",
+            display_name="Hospital milk packets (F-75, F-100)",
+            in_stock=f75_in_stock,
+            min_threshold=f75_min,
+            target_stock=f75_target,
+            on_order_qty=0,
+            recommended_order_qty=max(0, f75_target - f75_in_stock),
+            is_low_stock=f75_in_stock < f75_min,
+        ),
+        SupplyItemSnapshot(
+            item_code="ORS_ZINC",
+            display_name="ORS & Zinc kits",
+            in_stock=ors_in_stock,
+            min_threshold=ors_min,
+            target_stock=ors_target,
+            on_order_qty=0,
+            recommended_order_qty=max(0, ors_target - ors_in_stock),
+            is_low_stock=ors_in_stock < ors_min,
+        ),
+    ]
+    low_stock_items_count = sum(1 for it in items if it.is_low_stock)
+
     return BlockSupplyForecast(
         block_id=block_id,
         block_name=block_name,
@@ -92,6 +163,8 @@ def build_block_supply_forecast(
         weekly_ifa_doses=weekly_ifa_doses,
         weekly_ors_zinc_kits=weekly_ors_zinc_kits,
         nrc_bed_utilization_pct=nrc_bed_utilization_pct,
+        items=items,
+        low_stock_items_count=low_stock_items_count,
     )
 
 

@@ -344,12 +344,14 @@ class ShadowModeToggleRequest(BaseModel):
     block_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
     enabled: bool
     duration_days: int = Field(default=14, ge=1, le=90)
+    reason: str | None = Field(default=None, max_length=300)
 
 
 class BatchTriageToggleRequest(BaseModel):
     block_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
     active: bool
     duration_hours: int = Field(default=24, ge=1, le=72)
+    reason: str | None = Field(default=None, max_length=300)
 
 
 class BlockTriageStateResponse(BaseModel):
@@ -358,7 +360,27 @@ class BlockTriageStateResponse(BaseModel):
     batch_triage_active: bool
     batch_triage_expires_at: datetime | None = None
     toggled_by: str | None = None
+    reason: str | None = None
     updated_at: datetime
+
+
+class CdpoEscalationAckResponse(BaseModel):
+    case_id: str
+    escalation_acknowledged: bool
+    acknowledged_by: str
+    available_actions: list[str]
+
+
+class CaseWatchActionRequest(BaseModel):
+    action_type: Literal["NUDGE_SUPERVISOR", "NUDGE_PHC", "LOG_WATCH_ACTION"]
+    notes: str = Field(..., min_length=1, max_length=500)
+
+
+class CaseWatchActionResponse(BaseModel):
+    case_id: str
+    action_type: str
+    logged_by: str
+    event_id: str
 
 
 class CaseReferralQrResponse(BaseModel):

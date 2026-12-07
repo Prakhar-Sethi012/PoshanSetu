@@ -232,6 +232,26 @@ async def record_maternal_visit(
     if profile is None:
         raise HTTPException(status_code=404, detail="Maternal profile not found")
 
+    status_upper = (payload.clearance_status or "").strip().upper()
+    if status_upper in {"CLEARED", "STABILIZED", "STABILISED", "FRU_REFERRED", "FRU_REFERRAL"}:
+        if not (payload.note or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail="clinical_notes is required for CLEARED or FRU_REFERRAL",
+            )
+    if status_upper in {"CLEARED", "STABILIZED", "STABILISED"}:
+        if payload.hb_g_dl is None or payload.hb_g_dl < 7.0:
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot mark CLEARED: updated hb_g_dl must be >= 7.0 g/dL",
+            )
+        bp_match = re.match(r"^\s*(\d{2,3})\s*/\s*(\d{2,3})\s*$", payload.bp_mmhg or "")
+        if not bp_match or int(bp_match.group(1)) >= 140 or int(bp_match.group(2)) >= 90:
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot mark CLEARED: updated BP must be < 140/90 mmHg",
+            )
+
     now_utc = get_now()
     visit_dt = payload.visit_date or now_utc.date()
     awc_id = payload.awc_id or profile.awc_id
@@ -340,6 +360,26 @@ async def log_anc_intervention(
     )
     if profile is None:
         raise HTTPException(status_code=404, detail="Maternal profile not found")
+
+    status_upper = (payload.clearance_status or "").strip().upper()
+    if status_upper in {"CLEARED", "STABILIZED", "STABILISED", "FRU_REFERRED", "FRU_REFERRAL"}:
+        if not (payload.note or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail="clinical_notes is required for CLEARED or FRU_REFERRAL",
+            )
+    if status_upper in {"CLEARED", "STABILIZED", "STABILISED"}:
+        if payload.hb_g_dl is None or payload.hb_g_dl < 7.0:
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot mark CLEARED: updated hb_g_dl must be >= 7.0 g/dL",
+            )
+        bp_match = re.match(r"^\s*(\d{2,3})\s*/\s*(\d{2,3})\s*$", payload.bp_mmhg or "")
+        if not bp_match or int(bp_match.group(1)) >= 140 or int(bp_match.group(2)) >= 90:
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot mark CLEARED: updated BP must be < 140/90 mmHg",
+            )
 
     now_utc = get_now()
     hierarchy = _load_awc_hierarchy_map()

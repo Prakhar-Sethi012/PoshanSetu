@@ -510,8 +510,8 @@ export function QualityPage() {
                     )}
                     <div className="grid grid-cols-3 gap-2 text-center">
                       <Mini value={row.trailing_30d_count} label={t("quality.measured30")} />
-                      <Mini value={`${Math.round(row.valid_rate_pct)}%`} label={t("quality.right")} />
-                      <Mini value={`${Math.round(row.digit_heaping_pct)}%`} label={t("quality.rounded")} />
+                      <Mini value={`${Math.round(row.valid_rate_pct)}%`} label={`${t("quality.right")} (90d)`} />
+                      <Mini value={`${Math.round(row.digit_heaping_pct)}%`} label={`${t("quality.rounded")} (90d)`} />
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <Link to={`/centre-visit/${encodeURIComponent(row.awc_id)}`} className={bad ? "btn-primary" : "btn-outline"}>

@@ -208,13 +208,14 @@ function DaySheet({ date, today, onDate }: DaySheetProps) {
           ? child.morning_snack
           : child.hot_cooked_meal;
     const isChosen = mark === "yes" ? current : !current && Boolean(verified[child.pseudonym_id]);
+    const snpLocked = (kind === "snack" || kind === "meal") && current;
     return (
       <HoldCircle
         label={t(`daily.${mark}`, { name: child.child_name })}
         icon={mark === "yes" ? "check" : "close"}
         tone={mark}
         chosen={isChosen}
-        disabled={locked || !verified[child.pseudonym_id]}
+        disabled={locked || !verified[child.pseudonym_id] || snpLocked}
         onDone={() => setChildMark(child.pseudonym_id, kind, mark)}
       />
     );

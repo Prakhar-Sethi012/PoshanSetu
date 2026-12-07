@@ -223,7 +223,7 @@ export default function AshaReferralsPage() {
                               className={`flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border-2 px-2 text-sm font-bold leading-tight transition-colors ${
                                 delayed && !accompanied ? "border-red-700 bg-red-700 text-white" : "border-brand-dark bg-card text-ink"
                               }`}
-                              disabled={submit.busy}
+                              disabled={submit.busy || accompanied}
                               onClick={() => setDelayCaseId((cur) => (cur === item.case_id ? null : item.case_id))}
                             >
                               {delayed && !accompanied && <Icon name="check" size={18} />}

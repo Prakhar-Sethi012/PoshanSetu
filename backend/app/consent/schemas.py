@@ -16,6 +16,8 @@ class InitiateOtpRequest(BaseModel):
     locale: Literal["en", "mr", "hi"] = "mr"
     notice_version: str = Field(default="DPDP-2025-v1", min_length=2, max_length=32)
     guardian_phone: str | None = Field(default=None, max_length=20, pattern=_PHONE_PATTERN)
+    nominee_name: str | None = Field(default=None, max_length=120)
+    nominee_relation: str | None = Field(default=None, max_length=64)
 
 
 class InitiateOtpResponse(BaseModel):
@@ -28,6 +30,8 @@ class InitiateOtpResponse(BaseModel):
 class VerifyOtpRequest(BaseModel):
     pseudonym_id: str = Field(min_length=4, max_length=64, pattern=_ID_PATTERN)
     otp: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+    nominee_name: str | None = Field(default=None, max_length=120)
+    nominee_relation: str | None = Field(default=None, max_length=64)
 
 
 class OfflineWitnessConsentRequest(BaseModel):
@@ -41,6 +45,8 @@ class OfflineWitnessConsentRequest(BaseModel):
     signature_payload_b64: str | None = Field(default=None, max_length=200_000)
     signature_hash: str | None = Field(default=None, max_length=128)
     witness_name: str | None = Field(default=None, max_length=120)
+    nominee_name: str | None = Field(default=None, max_length=120)
+    nominee_relation: str | None = Field(default=None, max_length=64)
     captured_at_device_utc: AwareDatetime
 
     @model_validator(mode="after")

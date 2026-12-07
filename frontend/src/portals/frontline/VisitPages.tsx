@@ -126,8 +126,6 @@ export function HomeVisitPage() {
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [place, setPlace] = useState<{ lat: number; lng: number } | "asking" | "no" | null>(null);
   const [checks, setChecks] = useState<string[]>([]);
-  // Each step needs its own photo before it counts, and the weight is typed, never filled in.
-  const [stepPhotos, setStepPhotos] = useState<Record<string, Photo | null>>({});
   const [weight, setWeight] = useState("");
   const [notes, setNotes] = useState("");
   const [needPhoto, setNeedPhoto] = useState(false);
@@ -242,7 +240,6 @@ export function HomeVisitPage() {
                           // A step opens only after every step before it is done (photo taken).
                           const open = CHECKS.slice(0, index).every((before) => checks.includes(before));
                           const ticked = checks.includes(value);
-                          const shot = stepPhotos[value] ?? null;
                           const weightOk = value !== "weighed" || (Number(weight) >= 0.5 && Number(weight) <= 60);
                           return (
                             <div
@@ -269,15 +266,10 @@ export function HomeVisitPage() {
                                       onChange={(event) => setWeight(event.target.value.replace(/[^\d.]/g, ""))}
                                     />
                                   )}
-                                  <PhotoProof
-                                    label={t("visit.step_photo")}
-                                    value={shot}
-                                    onChange={(next) => setStepPhotos({ ...stepPhotos, [value]: next })}
-                                  />
                                   <button
                                     type="button"
                                     className="btn-primary"
-                                    disabled={!shot || !weightOk}
+                                    disabled={!weightOk}
                                     onClick={() => setChecks(CHECKS.slice(0, index + 1))}
                                   >
                                     <Icon name="check" />

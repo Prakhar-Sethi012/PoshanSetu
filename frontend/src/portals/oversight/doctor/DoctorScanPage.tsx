@@ -8,7 +8,7 @@ import type {
 } from "../../../api/types";
 import { newEventId } from "../../../core/outbox";
 import { QrInput } from "../../../core/ui/capture";
-import { Notice, Tag, TextField } from "../../../core/ui/forms";
+import { Notice, Tag } from "../../../core/ui/forms";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
 import { useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
@@ -113,35 +113,23 @@ export default function DoctorScanPage() {
 
             <QrInput kind="R" label={t("referral.title")} value={slip} onChange={setSlip} />
 
-            {!slip && (
-              <section className="card flex flex-col gap-3 p-4">
-                <TextField
-                  label={t("doctor.enter_short_code")}
-                  placeholder="A1B2C3D4"
-                  autoCapitalize="characters"
-                  maxLength={8}
-                  value={shortCode}
-                  onChange={(e) => setShortCode(e.target.value.toUpperCase())}
-                />
-                {API_MODE === "mock" && (
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-bold text-ink"
-                      onClick={() => setShortCode("A1B2C3D4")}
-                    >
-                      Aarav Madavi: A1B2C3D4
-                    </button>
-                    <button
-                      type="button"
-                      className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-bold text-ink"
-                      onClick={() => setShortCode("C9D8E7F6")}
-                    >
-                      No-Consent Slip: C9D8E7F6
-                    </button>
-                  </div>
-                )}
-              </section>
+            {!slip && API_MODE === "mock" && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-bold text-ink"
+                  onClick={() => setShortCode("A1B2C3D4")}
+                >
+                  Aarav Madavi: A1B2C3D4
+                </button>
+                <button
+                  type="button"
+                  className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-bold text-ink"
+                  onClick={() => setShortCode("C9D8E7F6")}
+                >
+                  No-Consent Slip: C9D8E7F6
+                </button>
+              </div>
             )}
 
             <FieldError id="doctor-scan-err">{submit.error}</FieldError>

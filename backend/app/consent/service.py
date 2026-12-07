@@ -102,6 +102,18 @@ async def _assert_beneficiary_household_access(
     await set_system_rls_context(db)
 
 
+def _format_nominee(
+    witness_name: str | None,
+    nominee_name: str | None,
+    nominee_relation: str | None,
+) -> str | None:
+    base = (nominee_name or "").strip() or (witness_name or "").strip()
+    if not base:
+        return None
+    rel = (nominee_relation or "").strip()
+    return f"{base} ({rel})" if rel else base
+
+
 class ConsentService:
     def __init__(self, notifier: NotificationDispatcherProtocol | None = None) -> None:
         self._otp_store = OtpStore()
@@ -230,6 +242,11 @@ class ConsentService:
             channel="MOTHER_OTP",
             otp_hash=None,
             verified_phone_token=pending.get("verified_phone_token"),
+            witness_name=_format_nominee(
+                None,
+                req.nominee_name or pending.get("nominee_name"),
+                req.nominee_relation or pending.get("nominee_relation"),
+            ),
             notice_version=str(pending["notice_version"]),
             locale=str(pending["locale"]),
             status="ACTIVE",
@@ -299,7 +316,7 @@ class ConsentService:
             sms_notifications=req.sms_notifications,
             channel="AWW_WITNESSED_OFFLINE",
             signature_hash=sig_hash,
-            witness_name=req.witness_name,
+            witness_name=_format_nominee(req.witness_name, req.nominee_name, req.nominee_relation),
             aww_user_id=principal.user_id,
             notice_version=req.notice_version,
             locale=req.locale,

@@ -35,7 +35,16 @@ export function AncManagementList() {
   const [action, setAction] = useState<AncActionType>("IV_IRON_SUCROSE");
   const [clearance, setClearance] = useState<AncClearanceType>("UNDER_STABILIZATION");
   const [note, setNote] = useState("");
+  const [updatedHb, setUpdatedHb] = useState("");
+  const [updatedBp, setUpdatedBp] = useState("");
+  const [gateError, setGateError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const parseBp = (bp: string): { sys: number; dia: number } | null => {
+    const m = bp.trim().match(/^(\d{2,3})\s*\/\s*(\d{2,3})$/);
+    if (!m) return null;
+    return { sys: Number(m[1]), dia: Number(m[2]) };
+  };
 
   const openEditor = (row: PhcAncAlertItem, chosenAction: AncActionType) => {
     setEditingId(row.mother_pseudonym_id);
@@ -45,17 +54,45 @@ export function AncManagementList() {
         ? "FRU_REFERRED"
         : chosenAction === "CLINICAL_CLEARANCE"
           ? "CLEARED"
-          : row.clearance_status === "REFERRED"
-            ? "UNDER_STABILIZATION"
-            : (row.clearance_status as AncClearanceType),
+          : "UNDER_STABILIZATION",
     );
     setNote("");
+    setUpdatedHb(row.hb_g_dl !== null ? String(row.hb_g_dl) : "");
+    setUpdatedBp(row.bp_mmhg ?? "");
+    setGateError(null);
   };
 
   const saveAction = async (row: PhcAncAlertItem) => {
+    setGateError(null);
+    const isResolution =
+      clearance === "CLEARED" || clearance === "STABILIZED" || clearance === "FRU_REFERRED";
+    if (isResolution && !note.trim()) {
+      setGateError("Clinical notes are required for Cleared or FRU Referral.");
+      return;
+    }
+
+    const isCleared = clearance === "CLEARED" || clearance === "STABILIZED";
+    const hbVal = updatedHb.trim() ? Number(updatedHb) : NaN;
+    const bpParsed = parseBp(updatedBp);
+
+    if (isCleared) {
+      if (Number.isNaN(hbVal) || hbVal < 7.0) {
+        setGateError("Cannot mark Cleared: updated Hb must be >= 7.0 g/dL.");
+        return;
+      }
+      if (!bpParsed || bpParsed.sys >= 140 || bpParsed.dia >= 90) {
+        setGateError("Cannot mark Cleared: updated BP must be < 140/90 mmHg (e.g. 120/80).");
+        return;
+      }
+    }
+
     setBusy(true);
     try {
-      const clinicalNote = note.trim().length >= 3 ? note.trim() : DEFAULT_ACTION_NOTES[action];
+      const clinicalNote = isResolution
+        ? note.trim()
+        : note.trim().length >= 3
+          ? note.trim()
+          : DEFAULT_ACTION_NOTES[action];
       await apiClient.post<AncInterventionResponse>("/api/v1/clinical/anc-interventions", {
         mother_pseudonym_id: row.mother_pseudonym_id,
         intervention_id: row.intervention_id,
@@ -63,11 +100,12 @@ export function AncManagementList() {
         clearance_status: clearance,
         note: clinicalNote,
         gestational_week: row.gestational_week,
-        hb_g_dl: row.hb_g_dl,
-        bp_mmhg: row.bp_mmhg,
+        hb_g_dl: !Number.isNaN(hbVal) ? hbVal : row.hb_g_dl,
+        bp_mmhg: updatedBp.trim() || row.bp_mmhg,
       });
       setEditingId(null);
       setNote("");
+      setGateError(null);
       toast(t("doctor.anc_updated"));
       reload();
     } finally {
@@ -161,12 +199,36 @@ export function AncManagementList() {
                       ]}
                       onChange={setClearance}
                     />
+                    <div className="grid grid-cols-2 gap-2">
+                      <TextField
+                        label="Updated Hb (g/dL)"
+                        inputMode="decimal"
+                        value={updatedHb}
+                        onChange={(e) => {
+                          setUpdatedHb(e.target.value);
+                          setGateError(null);
+                        }}
+                      />
+                      <TextField
+                        label="Updated BP (mmHg)"
+                        placeholder="120/80"
+                        value={updatedBp}
+                        onChange={(e) => {
+                          setUpdatedBp(e.target.value);
+                          setGateError(null);
+                        }}
+                      />
+                    </div>
                     <TextField
                       label={t("close.notes")}
                       maxLength={300}
                       value={note}
-                      onChange={(e) => setNote(e.target.value)}
+                      onChange={(e) => {
+                        setNote(e.target.value);
+                        setGateError(null);
+                      }}
                     />
+                    {gateError && <p className="text-sm font-semibold text-danger">{gateError}</p>}
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"

@@ -232,8 +232,8 @@ async def test_daily_mo_cap_overflow_and_measurement_only_sam_isolation(
             inbox_resp = await client.get("/api/v1/phc/inbox", headers=phc_headers)
             assert inbox_resp.status_code == 200
             inbox = inbox_resp.json()
-            assert len(inbox["express_lane"]) == 5
-            assert len(inbox["same_day_overflow"]) == 1
+            assert len([c for c in inbox["express_lane"] if c["pseudonym_id"] in pids]) == 5
+            assert len([c for c in inbox["same_day_overflow"] if c["pseudonym_id"] in pids]) == 1
             assert inbox["daily_cap_used"] == 6
             assert inbox["daily_cap_limit"] == 5
     finally:
@@ -314,7 +314,7 @@ async def test_two_hour_ack_escalation_shadow_mode_and_batch_triage(
             shadow_toggle = await client.post(
                 "/api/v1/cdpo/shadow-mode",
                 headers=cdpo_headers,
-                json={"enabled": True, "duration_days": 14},
+                json={"enabled": True, "duration_days": 14, "reason": "Pilot calibration drill"},
             )
             assert shadow_toggle.status_code == 200
             assert shadow_toggle.json()["shadow_mode_until"] is not None
@@ -354,7 +354,7 @@ async def test_two_hour_ack_escalation_shadow_mode_and_batch_triage(
             batch_toggle = await client.post(
                 "/api/v1/cdpo/batch-triage",
                 headers=cdpo_headers,
-                json={"active": True, "duration_hours": 24},
+                json={"active": True, "duration_hours": 24, "reason": "Surge triage drill"},
             )
             assert batch_toggle.status_code == 200
             assert batch_toggle.json()["batch_triage_active"] is True
