@@ -330,7 +330,7 @@ export default function DoctorTriagePage() {
                     <div className="flex items-end gap-2">
                       <div className="flex-1">
                         <TextField
-                          label={t("doctor.rutf_grams")}
+                          label={t("doctor.rutf_grams", { defaultValue: "Consumed RUTF (g)" })}
                           inputMode="decimal"
                           placeholder={rule ? String(rule.offered) : ""}
                           value={consumedG}

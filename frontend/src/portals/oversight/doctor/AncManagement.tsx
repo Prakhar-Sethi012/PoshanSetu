@@ -3,35 +3,89 @@ import { useTranslation } from "react-i18next";
 import { apiClient } from "../../../api/client";
 import type { AncInterventionResponse, PhcAncAlertItem } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
-import { Choices, Notice, Tag, TextField } from "../../../core/ui/forms";
+import { Notice, Tag, TextField } from "../../../core/ui/forms";
 import { Empty } from "../../../core/ui/layout";
 import { LoadView, useLoad } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 
-type AncActionType =
+type AncApiActionType =
   | "IV_IRON_SUCROSE"
   | "BLOOD_TRANSFUSION"
   | "FRU_REFERRAL"
   | "CLINICAL_CLEARANCE";
+
+type Stage1Choice =
+  | "IV_IRON_SUCROSE"
+  | "BLOOD_TRANSFUSION"
+  | "BP_ANTIHYPERTENSIVE"
+  | "FRU_REFERRAL"
+  | "RECHECK_CLEAR";
+
 type AncClearanceType = "UNDER_STABILIZATION" | "STABILIZED" | "FRU_REFERRED" | "CLEARED";
+type Stage2Outcome = Exclude<AncClearanceType, "UNDER_STABILIZATION">;
+type NormalizedStage = "REFERRED" | AncClearanceType;
 
-/** Treatment actions the doctor can start; "Cleared" is a status the doctor reaches later, not an action. */
-type TreatAction = Exclude<AncActionType, "CLINICAL_CLEARANCE">;
+const STAGE1_LABELS: Record<Stage1Choice, string> = {
+  IV_IRON_SUCROSE: "IV Iron Sucrose",
+  BLOOD_TRANSFUSION: "Blood Transfusion",
+  BP_ANTIHYPERTENSIVE: "BP / Antihypertensive Care",
+  FRU_REFERRAL: "Direct FRU Referral",
+  RECHECK_CLEAR: "Re-check & Clear (False Alarm)",
+};
 
-/** Which actions fit the mother's red warning pills: very low Hb, low Hb, high BP. */
-function actionsFor(row: PhcAncAlertItem): TreatAction[] {
-  const hb = row.hb_g_dl;
-  const list: TreatAction[] = [];
-  if (hb !== null && hb < 7) list.push("BLOOD_TRANSFUSION", "IV_IRON_SUCROSE");
-  else if (hb !== null && hb < 11) list.push("IV_IRON_SUCROSE");
-  list.push("FRU_REFERRAL");
-  return [...new Set(list)];
+const OUTCOME_LABELS: Record<Stage2Outcome, string> = {
+  STABILIZED: "Stabilized",
+  CLEARED: "Cleared",
+  FRU_REFERRED: "FRU Referral",
+};
+
+function normalizeAncStatus(raw: string): NormalizedStage {
+  const upper = (raw || "REFERRED").toUpperCase();
+  if (upper === "UNDER_STABILISATION" || upper === "UNDER_STABILIZATION") {
+    return "UNDER_STABILIZATION";
+  }
+  if (upper === "FRU_REFERRAL" || upper === "FRU_REFERRED") {
+    return "FRU_REFERRED";
+  }
+  if (upper === "STABILIZED") return "STABILIZED";
+  if (upper === "CLEARED") return "CLEARED";
+  return "REFERRED";
 }
 
 /** Reads "154/98" into numbers, or null when it is not a blood pressure. */
 function readBp(text: string): { sys: number; dia: number } | null {
   const match = /^\s*(\d{2,3})\s*\/\s*(\d{2,3})\s*$/.exec(text);
   return match ? { sys: Number(match[1]), dia: Number(match[2]) } : null;
+}
+
+/** Condition-matched Stage 1 actions when an ANC alert is newly Referred. */
+function stage1ActionsFor(row: PhcAncAlertItem): Stage1Choice[] {
+  const list: Stage1Choice[] = [];
+  if (row.hb_g_dl !== null && row.hb_g_dl < 11) {
+    list.push("IV_IRON_SUCROSE");
+  }
+  if (row.hb_g_dl !== null && row.hb_g_dl < 7) {
+    list.push("BLOOD_TRANSFUSION");
+  }
+  const bp = readBp(row.bp_mmhg ?? "");
+  if (row.hypertension_flag || (bp !== null && (bp.sys >= 140 || bp.dia >= 90))) {
+    list.push("BP_ANTIHYPERTENSIVE");
+  }
+  list.push("FRU_REFERRAL", "RECHECK_CLEAR");
+  return list;
+}
+
+function hbTone(hb: number): "danger" | "warn" | "ok" {
+  if (hb < 7.0) return "danger";
+  if (hb < 11.0) return "warn";
+  return "ok";
+}
+
+function bpTone(bp: { sys: number; dia: number } | null, hypertensionFlag: boolean): "danger" | "warn" | "ok" | "grey" {
+  if (!bp) return hypertensionFlag ? "danger" : "grey";
+  if (bp.sys >= 140 || bp.dia >= 90) return "danger";
+  if (bp.sys >= 130 || bp.dia >= 85) return "warn";
+  return "ok";
 }
 
 /** What is still missing before a status can be saved; empty when it can be saved. */
@@ -41,15 +95,19 @@ export function clearanceProblems(
 ): string[] {
   const hb = input.hb.trim() === "" ? null : Number(input.hb);
   const bp = readBp(input.bp);
-  const notes = input.notes.trim().length >= 5;
+  const notesOk = input.notes.trim().length >= 5;
   const problems: string[] = [];
+  if (status === "UNDER_STABILIZATION") {
+    if (!notesOk) problems.push("notes");
+    return problems;
+  }
   if (status === "STABILIZED" || status === "CLEARED") {
     if (hb === null || Number.isNaN(hb) || hb <= 0 || hb > 20) problems.push("hb");
     if (!bp) problems.push("bp");
-    if (!notes) problems.push("notes");
+    if (!notesOk) problems.push("notes");
   }
   if (status === "FRU_REFERRED") {
-    if (!notes) problems.push("notes");
+    if (!notesOk) problems.push("notes");
     if (input.reason.trim().length < 5) problems.push("reason");
   }
   if (status === "CLEARED") {
@@ -60,11 +118,12 @@ export function clearanceProblems(
   return problems;
 }
 
-const DEFAULT_ACTION_NOTES: Record<AncActionType, string> = {
+const DEFAULT_STAGE1_NOTES: Record<Stage1Choice, string> = {
   IV_IRON_SUCROSE: "IV Iron Sucrose 200mg initiated; repeat Hb in 14 days.",
   BLOOD_TRANSFUSION: "Packed cell transfusion ordered; monitor vitals closely.",
+  BP_ANTIHYPERTENSIVE: "Antihypertensive stabilisation initiated; serial BP monitoring.",
   FRU_REFERRAL: "Referred to District FRU for emergency obstetric stabilisation.",
-  CLINICAL_CLEARANCE: "Maternal parameters stabilised; cleared for routine AWC/ASHA follow-up.",
+  RECHECK_CLEAR: "Repeat Hb and BP within safe limits; cleared after verification.",
 };
 
 export function AncManagementList() {
@@ -77,7 +136,8 @@ export function AncManagementList() {
   );
 
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [action, setAction] = useState<AncActionType>("IV_IRON_SUCROSE");
+  const [editorMode, setEditorMode] = useState<"STAGE1" | "STAGE2">("STAGE1");
+  const [stage1Choice, setStage1Choice] = useState<Stage1Choice>("IV_IRON_SUCROSE");
   const [clearance, setClearance] = useState<AncClearanceType>("UNDER_STABILIZATION");
   const [note, setNote] = useState("");
   const [hbNow, setHbNow] = useState("");
@@ -85,42 +145,108 @@ export function AncManagementList() {
   const [reason, setReason] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [submitError, setSubmitError] = useState("");
 
-  const openEditor = (row: PhcAncAlertItem, chosenAction: AncActionType) => {
-    setEditingId(row.mother_pseudonym_id);
-    setAction(chosenAction);
-    // A new treatment always starts as "Under stabilisation"; a referral starts as "FRU referral".
-    setClearance(chosenAction === "FRU_REFERRAL" ? "FRU_REFERRED" : "UNDER_STABILIZATION");
+  const resetDraftFields = () => {
     setNote("");
     setHbNow("");
     setBpNow("");
     setReason("");
     setConfirmed(false);
+    setSubmitError("");
+  };
+
+  const openStage1Editor = (row: PhcAncAlertItem, choice: Stage1Choice) => {
+    setEditingId(row.mother_pseudonym_id);
+    setEditorMode("STAGE1");
+    setStage1Choice(choice);
+    if (choice === "FRU_REFERRAL") {
+      setClearance("FRU_REFERRED");
+    } else if (choice === "RECHECK_CLEAR") {
+      setClearance("CLEARED");
+    } else {
+      setClearance("UNDER_STABILIZATION");
+    }
+    resetDraftFields();
+  };
+
+  const openStage2Reassess = (row: PhcAncAlertItem) => {
+    const stage = normalizeAncStatus(row.clearance_status);
+    setEditingId(row.mother_pseudonym_id);
+    setEditorMode("STAGE2");
+    setClearance(stage === "STABILIZED" ? "CLEARED" : "STABILIZED");
+    resetDraftFields();
+  };
+
+  const resolveApiAction = (row: PhcAncAlertItem): AncApiActionType => {
+    if (clearance === "CLEARED") return "CLINICAL_CLEARANCE";
+    if (clearance === "FRU_REFERRED") return "FRU_REFERRAL";
+    if (editorMode === "STAGE1") {
+      if (stage1Choice === "BLOOD_TRANSFUSION") return "BLOOD_TRANSFUSION";
+      if (stage1Choice === "BP_ANTIHYPERTENSIVE") {
+        return row.hb_g_dl !== null && row.hb_g_dl < 7 ? "BLOOD_TRANSFUSION" : "IV_IRON_SUCROSE";
+      }
+      if (stage1Choice === "IV_IRON_SUCROSE") return "IV_IRON_SUCROSE";
+    }
+    if (row.action === "BLOOD_TRANSFUSION" || row.action === "IV_IRON_SUCROSE") {
+      return row.action;
+    }
+    return "IV_IRON_SUCROSE";
   };
 
   const saveAction = async (row: PhcAncAlertItem) => {
+    const problems = clearanceProblems(clearance, {
+      hb: hbNow,
+      bp: bpNow,
+      notes: note,
+      reason,
+      confirmed,
+    });
+    if (problems.length > 0) return;
+
     setBusy(true);
+    setSubmitError("");
     try {
-      if (clearanceProblems(clearance, { hb: hbNow, bp: bpNow, notes: note, reason, confirmed }).length) return;
-      const clinicalNote = note.trim() || DEFAULT_ACTION_NOTES[action];
-      const hb = hbNow.trim() === "" ? row.hb_g_dl : Number(hbNow);
+      const apiAction = resolveApiAction(row);
+      const trimmedNote = note.trim();
+      const clinicalNote =
+        editorMode === "STAGE1" && stage1Choice === "BP_ANTIHYPERTENSIVE"
+          ? `[BP / Antihypertensive Care] ${trimmedNote}`
+          : trimmedNote;
+      const hb = hbNow.trim() === "" ? null : Number(hbNow);
       const bp = readBp(bpNow);
-      await apiClient.post<AncInterventionResponse>("/api/v1/clinical/anc-interventions", {
+
+      const payload: Record<string, unknown> = {
         mother_pseudonym_id: row.mother_pseudonym_id,
         intervention_id: row.intervention_id,
-        action: clearance === "CLEARED" ? "CLINICAL_CLEARANCE" : action,
+        action: apiAction,
         clearance_status: clearance,
-        note: clearance === "FRU_REFERRED" ? `${clinicalNote} | Reason: ${reason.trim()}` : clinicalNote,
-        referral_reason: clearance === "FRU_REFERRED" ? reason.trim() : null,
-        doctor_confirmed: clearance === "CLEARED" ? confirmed : null,
+        note: clinicalNote,
+        clinical_notes: clinicalNote,
         gestational_week: row.gestational_week,
-        hb_g_dl: hb,
-        bp_mmhg: bp ? `${bp.sys}/${bp.dia}` : row.bp_mmhg,
-      });
+      };
+
+      if (clearance === "FRU_REFERRED") {
+        payload.referral_reason = reason.trim();
+        payload.note = `${clinicalNote} | Reason: ${reason.trim()}`;
+      }
+      if (hb !== null) {
+        payload.hb_g_dl = hb;
+      }
+      if (bp !== null) {
+        payload.bp_mmhg = `${bp.sys}/${bp.dia}`;
+      }
+      if (clearance === "CLEARED") {
+        payload.doctor_confirmed = confirmed;
+      }
+
+      await apiClient.post<AncInterventionResponse>("/api/v1/clinical/anc-interventions", payload);
       setEditingId(null);
-      setNote("");
+      resetDraftFields();
       toast(t("doctor.anc_updated"));
       reload();
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "Could not save ANC update.");
     } finally {
       setBusy(false);
     }
@@ -133,163 +259,275 @@ export function AncManagementList() {
 
         return (
           <div className="flex flex-col gap-3">
-            {alerts.map((row) => (
-              <article key={row.mother_pseudonym_id} className="card flex flex-col gap-3 p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="break-words text-lg font-bold">{row.mother_pseudonym_id}</p>
-                    <p className="text-xs text-muted">
-                      {row.awc_id} · {row.gestational_week ?? "—"} wks · BP {row.bp_mmhg ?? "—"}
-                    </p>
-                  </div>
-                  <Tag
-                    tone={
-                      row.clearance_status === "STABILIZED" || row.clearance_status === "CLEARED"
-                        ? "ok"
-                        : row.clearance_status === "FRU_REFERRED" || row.clearance_status === "REFERRED"
-                          ? "danger"
-                          : "warn"
-                    }
-                  >
-                    {t(`doctor.anc_status_${row.clearance_status}`, { defaultValue: row.clearance_status })}
-                  </Tag>
-                </div>
+            {alerts.map((row) => {
+              const stage = normalizeAncStatus(row.clearance_status);
+              const parsedBp = readBp(row.bp_mmhg ?? "");
+              const isHypertensiveBp = parsedBp !== null ? parsedBp.sys >= 140 || parsedBp.dia >= 90 : row.hypertension_flag;
+              const isStage1 = stage === "REFERRED";
+              const isStage2 = stage === "UNDER_STABILIZATION" || stage === "STABILIZED";
+              const isEditingThis = editingId === row.mother_pseudonym_id;
+              const stage2Options: Stage2Outcome[] =
+                stage === "STABILIZED"
+                  ? ["CLEARED", "FRU_REFERRED"]
+                  : ["STABILIZED", "CLEARED", "FRU_REFERRED"];
 
-                <div className="flex flex-wrap gap-2">
-                  {row.hb_g_dl !== null && (
-                    <Tag tone={row.hb_g_dl < 7 ? "danger" : "warn"}>Hb {row.hb_g_dl.toFixed(1)} g/dL</Tag>
-                  )}
-                  {row.bp_mmhg && <Tag tone={row.hypertension_flag ? "danger" : "grey"}>BP {row.bp_mmhg}</Tag>}
-                  {row.hypertension_flag && <Tag tone="danger">{t("asha.hypertension")}</Tag>}
-                </div>
+              const showVitalsInputs =
+                clearance === "STABILIZED" ||
+                clearance === "CLEARED" ||
+                clearance === "FRU_REFERRED";
+              const vitalsOptional = clearance === "FRU_REFERRED";
+              const problems = clearanceProblems(clearance, {
+                hb: hbNow,
+                bp: bpNow,
+                notes: note,
+                reason,
+                confirmed,
+              });
 
-                <label className="flex flex-col gap-1.5">
-                  <span className="font-semibold">{t("doctor.anc_choose_action")}</span>
-                  <select
-                    className="field"
-                    value={editingId === row.mother_pseudonym_id ? action : ""}
-                    onChange={(event) => {
-                      const chosen = event.target.value as AncActionType | "";
-                      if (chosen) openEditor(row, chosen);
-                      else setEditingId(null);
-                    }}
-                  >
-                    <option value="">{t("close.choose")}</option>
-                    {actionsFor(row).map((item) => (
-                      <option key={item} value={item}>
-                        {t(`doctor.anc_${item}`)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                {row.history.length > 0 && (
-                  <div className="rounded-xl bg-canvas p-2.5 text-xs">
-                    {row.history.slice(0, 3).map((act, idx) => (
-                      <p key={`${act.intervention_id}-${idx}`} className="py-0.5 text-ink">
-                        <span className="font-bold">
-                          {act.action === "CLINICAL_CLEARANCE"
-                            ? t("doctor.anc_CLINICAL_CLEARANCE", { defaultValue: "Mark Cleared" })
-                            : t(`doctor.anc_${act.action}`)}:
-                        </span>{" "}
-                        {act.note}
+              return (
+                <article key={row.mother_pseudonym_id} className="card flex flex-col gap-3 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words text-lg font-bold">{row.mother_pseudonym_id}</p>
+                      <p className="text-xs text-muted">
+                        {row.awc_id} · {row.gestational_week ?? "—"} wks
                       </p>
-                    ))}
-                  </div>
-                )}
-
-                {editingId === row.mother_pseudonym_id && (
-                  <div className="flex flex-col gap-3 rounded-xl border border-line bg-canvas p-3">
-                    <Choices
-                      label={t("doctor.anc_clearance")}
-                      value={clearance}
-                      options={[
-                        { value: "UNDER_STABILIZATION", label: t("doctor.anc_status_UNDER_STABILIZATION") },
-                        { value: "STABILIZED", label: t("doctor.anc_status_STABILIZED") },
-                        { value: "FRU_REFERRED", label: t("doctor.anc_status_FRU_REFERRED") },
-                        { value: "CLEARED", label: t("doctor.anc_status_CLEARED", { defaultValue: "Cleared" }) },
-                      ]}
-                      onChange={(value) => {
-                        setClearance(value);
-                        setConfirmed(false);
-                      }}
-                    />
-                    <div className="grid grid-cols-2 gap-2">
-                      <TextField
-                        label={t("doctor.anc_hb_now")}
-                        inputMode="decimal"
-                        placeholder={row.hb_g_dl !== null ? String(row.hb_g_dl) : ""}
-                        value={hbNow}
-                        onChange={(e) => setHbNow(e.target.value)}
-                      />
-                      <TextField
-                        label={t("doctor.anc_bp_now")}
-                        placeholder={row.bp_mmhg ?? "120/80"}
-                        value={bpNow}
-                        onChange={(e) => setBpNow(e.target.value)}
-                      />
                     </div>
+                    <Tag
+                      tone={
+                        stage === "STABILIZED" || stage === "CLEARED"
+                          ? "ok"
+                          : stage === "FRU_REFERRED" || stage === "REFERRED"
+                            ? "danger"
+                            : "warn"
+                      }
+                    >
+                      <span className="whitespace-nowrap">
+                        {t(`doctor.anc_status_${stage}`, { defaultValue: stage })}
+                      </span>
+                    </Tag>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {row.hb_g_dl !== null && (
+                      <Tag tone={hbTone(row.hb_g_dl)}>Hb {row.hb_g_dl.toFixed(1)} g/dL</Tag>
+                    )}
+                    {row.bp_mmhg && (
+                      <Tag tone={bpTone(parsedBp, row.hypertension_flag)}>BP {row.bp_mmhg}</Tag>
+                    )}
+                    {parsedBp !== null ? (
+                      isHypertensiveBp ? (
+                        <Tag tone="danger">{t("asha.hypertension")}</Tag>
+                      ) : (
+                        <Tag tone="ok">BP Controlled</Tag>
+                      )
+                    ) : (
+                      row.hypertension_flag && <Tag tone="danger">{t("asha.hypertension")}</Tag>
+                    )}
+                  </div>
+
+                  {isStage1 && (
                     <label className="flex flex-col gap-1.5">
-                      <span className="font-semibold">{t("doctor.anc_clinical_notes")}</span>
-                      <textarea
-                        className="field min-h-[88px] py-3 leading-snug"
-                        rows={3}
-                        maxLength={500}
-                        placeholder={DEFAULT_ACTION_NOTES[action]}
-                        value={note}
-                        onChange={(e) => setNote(e.target.value)}
-                      />
+                      <span className="font-semibold">{t("doctor.anc_choose_action")}</span>
+                      <select
+                        className="field"
+                        value={isEditingThis && editorMode === "STAGE1" ? stage1Choice : ""}
+                        onChange={(event) => {
+                          const chosen = event.target.value as Stage1Choice | "";
+                          if (chosen) openStage1Editor(row, chosen);
+                          else setEditingId(null);
+                        }}
+                      >
+                        <option value="">{t("close.choose")}</option>
+                        {stage1ActionsFor(row).map((choice) => (
+                          <option key={choice} value={choice}>
+                            {STAGE1_LABELS[choice]}
+                          </option>
+                        ))}
+                      </select>
                     </label>
-                    {clearance === "FRU_REFERRED" && (
-                      <TextField
-                        label={t("doctor.anc_referral_reason")}
-                        maxLength={200}
-                        value={reason}
-                        onChange={(e) => setReason(e.target.value)}
-                      />
-                    )}
-                    {clearance === "STABILIZED" && (
-                      <Notice tone="warn" icon="heart">
-                        {t("doctor.anc_still_monitored")}
-                      </Notice>
-                    )}
-                    {clearance === "CLEARED" && (
-                      <label className="flex min-h-[44px] items-start gap-3">
-                        <input type="checkbox" className="mt-1 h-6 w-6" checked={confirmed} onChange={() => setConfirmed(!confirmed)} />
-                        <span className="font-semibold">{t("doctor.anc_confirm_clear")}</span>
+                  )}
+
+                  {row.history.length > 0 ? (
+                    <div className="rounded-xl bg-canvas p-2.5 text-xs">
+                      {row.history.slice(0, 3).map((act, idx) => (
+                        <p key={`${act.intervention_id}-${idx}`} className="py-0.5 text-ink">
+                          <span className="font-bold">
+                            {act.action === "CLINICAL_CLEARANCE"
+                              ? "Cleared"
+                              : t(`doctor.anc_${act.action}`, { defaultValue: act.action })}:
+                          </span>{" "}
+                          {act.note}
+                        </p>
+                      ))}
+                    </div>
+                  ) : (
+                    row.note && (
+                      <div className="rounded-xl bg-canvas p-2.5 text-xs text-ink">
+                        <span className="font-bold">Recorded note:</span> {row.note}
+                      </div>
+                    )
+                  )}
+
+                  {isStage2 && !(isEditingThis && editorMode === "STAGE2") && (
+                    <button
+                      type="button"
+                      className="btn-primary w-full"
+                      onClick={() => openStage2Reassess(row)}
+                    >
+                      Reassess &amp; Update Outcome
+                    </button>
+                  )}
+
+                  {isEditingThis && (
+                    <div className="flex flex-col gap-3 rounded-xl border border-line bg-canvas p-3">
+                      {editorMode === "STAGE1" ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-ink">
+                            {STAGE1_LABELS[stage1Choice]}
+                          </span>
+                          <Tag tone={clearance === "CLEARED" ? "ok" : clearance === "FRU_REFERRED" ? "danger" : "warn"}>
+                            {t(`doctor.anc_status_${clearance}`)}
+                          </Tag>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-1.5">
+                          <span className="text-sm font-semibold">Next Clinical Outcome</span>
+                          <div className="flex flex-wrap gap-2">
+                            {stage2Options.map((opt) => {
+                              const active = clearance === opt;
+                              return (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  aria-pressed={active}
+                                  className={`min-h-[46px] flex-1 basis-[110px] rounded-xl border-2 px-3 py-2 text-center text-sm font-semibold leading-tight whitespace-normal ${
+                                    active
+                                      ? "border-brand-dark bg-brand-dark text-white"
+                                      : "border-line bg-card text-ink"
+                                  }`}
+                                  onClick={() => {
+                                    setClearance(opt);
+                                    setConfirmed(false);
+                                    setSubmitError("");
+                                  }}
+                                >
+                                  {OUTCOME_LABELS[opt]}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {showVitalsInputs && (
+                        <div className="grid grid-cols-2 gap-2">
+                          <TextField
+                            label={
+                              vitalsOptional
+                                ? `${t("doctor.anc_hb_now")} (optional)`
+                                : t("doctor.anc_hb_now")
+                            }
+                            inputMode="decimal"
+                            placeholder={row.hb_g_dl !== null ? String(row.hb_g_dl) : ""}
+                            value={hbNow}
+                            onChange={(e) => setHbNow(e.target.value)}
+                          />
+                          <TextField
+                            label={
+                              vitalsOptional
+                                ? `${t("doctor.anc_bp_now")} (optional)`
+                                : t("doctor.anc_bp_now")
+                            }
+                            placeholder={row.bp_mmhg ?? "120/80"}
+                            value={bpNow}
+                            onChange={(e) => setBpNow(e.target.value)}
+                          />
+                        </div>
+                      )}
+
+                      <label className="flex flex-col gap-1.5">
+                        <span className="font-semibold">{t("doctor.anc_clinical_notes")}</span>
+                        <textarea
+                          className="field min-h-[88px] py-3 leading-snug"
+                          rows={3}
+                          maxLength={500}
+                          placeholder={
+                            editorMode === "STAGE1"
+                              ? DEFAULT_STAGE1_NOTES[stage1Choice]
+                              : "Document reassessment findings and clinical plan…"
+                          }
+                          value={note}
+                          onChange={(e) => setNote(e.target.value)}
+                        />
                       </label>
-                    )}
-                    {(() => {
-                      const problems = clearanceProblems(clearance, { hb: hbNow, bp: bpNow, notes: note, reason, confirmed });
-                      return problems.length ? (
-                        <ul className="flex flex-col gap-1 rounded-lg bg-[#FEF2F2] p-2.5 text-sm font-semibold text-danger" role="alert">
+
+                      {clearance === "FRU_REFERRED" && (
+                        <TextField
+                          label={t("doctor.anc_referral_reason")}
+                          maxLength={200}
+                          value={reason}
+                          onChange={(e) => setReason(e.target.value)}
+                        />
+                      )}
+
+                      {clearance === "STABILIZED" && (
+                        <Notice tone="warn" icon="heart">
+                          {t("doctor.anc_still_monitored")}
+                        </Notice>
+                      )}
+
+                      {clearance === "CLEARED" && (
+                        <label className="flex min-h-[44px] items-start gap-3">
+                          <input
+                            type="checkbox"
+                            className="mt-1 h-6 w-6"
+                            checked={confirmed}
+                            onChange={() => setConfirmed(!confirmed)}
+                          />
+                          <span className="font-semibold">{t("doctor.anc_confirm_clear")}</span>
+                        </label>
+                      )}
+
+                      {problems.length > 0 && (
+                        <ul
+                          className="flex flex-col gap-1 rounded-lg bg-[#FEF2F2] p-2.5 text-sm font-semibold text-danger"
+                          role="alert"
+                        >
                           {problems.map((key) => (
                             <li key={key}>• {t(`doctor.anc_need_${key}`)}</li>
                           ))}
                         </ul>
-                      ) : null;
-                    })()}
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        className="btn-outline"
-                        onClick={() => setEditingId(null)}
-                      >
-                        {t("ui.cancel")}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled={busy || clearanceProblems(clearance, { hb: hbNow, bp: bpNow, notes: note, reason, confirmed }).length > 0}
-                        onClick={() => void saveAction(row)}
-                      >
-                        {t("ui.save")}
-                      </button>
+                      )}
+
+                      {submitError && (
+                        <p role="alert" className="rounded-lg bg-[#FEF2F2] p-2.5 text-sm font-semibold text-danger">
+                          {submitError}
+                        </p>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          className="btn-outline"
+                          onClick={() => setEditingId(null)}
+                        >
+                          {t("ui.cancel")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          disabled={busy || problems.length > 0}
+                          onClick={() => void saveAction(row)}
+                        >
+                          {t("ui.save")}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
-              </article>
-            ))}
+                  )}
+                </article>
+              );
+            })}
           </div>
         );
       }}

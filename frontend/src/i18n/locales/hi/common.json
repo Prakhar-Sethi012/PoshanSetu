@@ -1820,7 +1820,7 @@
     "appetite_test": "RUTF / पोषण भूख जांच",
     "appetite_PASS": "पास",
     "appetite_FAIL": "फेल",
-    "rutf_grams": "खाया गया RUTF (ग्राम) · वैकल्पिक जांच",
+    "rutf_grams": "खाया गया RUTF (ग्राम)",
     "disposition_outpatient": "सरल SAM (भूख जांच पास, जटिलता नहीं) — बाह्य CMAM उपचार उपयुक्त।",
     "disposition_inpatient": "जटिल SAM (भूख जांच फेल या जटिलता/सूजन) — NRC में भर्ती आवश्यक।",
     "option_a_title": "विकल्प A: बाह्य SAM प्रबंधन",
