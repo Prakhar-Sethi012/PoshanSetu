@@ -23,8 +23,6 @@ import { toDateKey } from "./aww/dates";
 import { GrowthTable, useDateText } from "./ChildPages";
 import { useSigns } from "./MeasurePages";
 import { closeProblem, closeProof, flagTone, needsMeasurement, onlyMeasurement, personName, type OEDEMA } from "./people";
-import { guideForFlag } from "./guides/guides";
-import { GuideBanner } from "./guides/GuideBanner";
 
 function useCase() {
   const { caseId = "" } = useParams();
@@ -90,15 +88,6 @@ export function CasePage() {
                   sub={who.mother ? t("person.mother", { name: who.mother }) : undefined}
                   tag={<Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>}
                 />
-                {(() => {
-                  const guide = guideForFlag(item.tier1_primary_flag);
-                  return guide ? (
-                    <GuideBanner
-                      guide={guide}
-                      to={`/guides/${guide}?case=${encodeURIComponent(item.case_id)}&name=${encodeURIComponent(who.name)}`}
-                    />
-                  ) : null;
-                })()}
                 <section className="card px-4 py-1">
                   <Row label={t("case.status")} value={t(`status.${item.status}`)} />
                   <Row label={t("case.due")} value={dateText(item.sla_due_at)} />
