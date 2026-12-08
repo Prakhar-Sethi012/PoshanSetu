@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from app.clinical.protocol_2023 import normalize_oedema_grade
 from app.shared.enums import CaseStatus, ClosureOutcome, Role
 
 _ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
@@ -58,6 +59,8 @@ class CaseNamedResponse(BaseModel):
     closed_at: datetime | None = None
     idempotent_replay: bool = False
     maternal_risk_watch: dict[str, Any] | None = None
+    clinical_warning_flag: str | None = None
+    clinical_warnings: list[str] = Field(default_factory=list)
 
 
 class CasePseudonymisedResponse(BaseModel):
@@ -90,6 +93,8 @@ class CasePseudonymisedResponse(BaseModel):
     closed_at: datetime | None = None
     idempotent_replay: bool = False
     maternal_risk_watch: dict[str, Any] | None = None
+    clinical_warning_flag: str | None = None
+    clinical_warnings: list[str] = Field(default_factory=list)
 
 
 class CasePhcConsentedResponse(BaseModel):
@@ -133,6 +138,8 @@ class CasePhcConsentedResponse(BaseModel):
     closed_at: datetime | None = None
     idempotent_replay: bool = False
     maternal_risk_watch: dict[str, Any] | None = None
+    clinical_warning_flag: str | None = None
+    clinical_warnings: list[str] = Field(default_factory=list)
 
 
 CaseDetailProjection = Annotated[
@@ -156,10 +163,66 @@ class CaseAcknowledgeRequest(BaseModel):
     transition_key: str | None = Field(default=None, max_length=128)
 
 
+class CaseEscalationAckRequest(BaseModel):
+    notes: str | None = Field(default=None, max_length=1000)
+    transition_key: str | None = Field(default=None, max_length=128)
+
+
+class CaseEscalationAckResponse(BaseModel):
+    case_id: str
+    pseudonym_id: str
+    status: str
+    escalation_level: int
+    owner_role: str
+    acknowledged_at: datetime | None = None
+    escalation_acknowledged_at: datetime
+    escalation_acknowledged_by: str
+    event_type: str = "CDPO_ESCALATION_ACK"
+    admin_actions: list[str] = Field(
+        default_factory=lambda: ["Nudge Supervisor/PHC", "Log Watch Action"]
+    )
+    idempotent_replay: bool = False
+
+
+CaseWatchActionType = Literal[
+    "NUDGE_SUPERVISOR",
+    "NUDGE_PHC",
+    "LOG_WATCH_ACTION",
+]
+
+
+class CaseWatchActionRequest(BaseModel):
+    action_type: CaseWatchActionType
+    notes: str = Field(min_length=1, max_length=1000)
+    transition_key: str | None = Field(default=None, max_length=128)
+
+    @field_validator("notes")
+    @classmethod
+    def _validate_non_empty_notes(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("notes cannot be empty or whitespace")
+        return cleaned
+
+
+class CaseWatchActionResponse(BaseModel):
+    event_id: str
+    case_id: str
+    action_type: CaseWatchActionType
+    notes: str
+    actor_id: str
+    actor_role: str
+    sla_due_at: datetime
+    acknowledged_at: datetime | None = None
+    logged_at: datetime
+    idempotent_replay: bool = False
+
+
 class CaseDischargeRequest(BaseModel):
     admission_weight_kg: float | None = Field(default=None, gt=0, le=50.0)
-    discharge_weight_kg: float = Field(gt=0, le=50.0)
+    discharge_weight_kg: float
     target_weight_kg: float | None = Field(default=None, gt=0, le=50.0)
+    clinical_override_note: str | None = Field(default=None, max_length=2000)
     counter_referral_note: str | None = Field(default=None, max_length=2000)
     counter_referral_feeding_plan: str | None = Field(default=None, max_length=2000)
     notes: str | None = Field(default=None, max_length=1000)
@@ -167,8 +230,20 @@ class CaseDischargeRequest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_weight_progression(self) -> "CaseDischargeRequest":
-        if self.admission_weight_kg is not None and self.discharge_weight_kg < self.admission_weight_kg:
-            raise ValueError("discharge_weight_kg must be >= admission_weight_kg")
+        # Defer implausible weights (<= 0 or > 30 kg) to discharge service so it emits ERR_IMPLAUSIBLE_WEIGHT_FOR_AGE
+        if 0 < self.discharge_weight_kg <= 30.0:
+            if (
+                self.admission_weight_kg is not None
+                and self.discharge_weight_kg < self.admission_weight_kg
+            ):
+                has_override = bool(
+                    (self.clinical_override_note and self.clinical_override_note.strip())
+                    or (self.counter_referral_note and self.counter_referral_note.strip())
+                )
+                if not has_override:
+                    raise ValueError(
+                        "discharge_weight_kg below admission_weight_kg requires clinical_override_note or counter_referral_note"
+                    )
         if self.target_weight_kg is not None and self.target_weight_kg < self.discharge_weight_kg:
             raise ValueError("target_weight_kg must be >= discharge_weight_kg")
         return self
@@ -177,7 +252,14 @@ class CaseDischargeRequest(BaseModel):
 class CaseTriageRequest(BaseModel):
     disposition: Literal["OUTPATIENT_CMAM", "INPATIENT_NRC", "SNCU_NEWBORN"]
     arrival_weight_kg: float | None = Field(default=None, gt=0, le=50.0)
-    oedema_grade: Literal["NONE", "+", "++", "+++"] | None = None
+    oedema_grade: str | None = None
+
+    @field_validator("oedema_grade", mode="before")
+    @classmethod
+    def _normalize_triage_oedema(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_oedema_grade(value)
     complications: list[str] = Field(default_factory=list, max_length=20)
     appetite_consumed_g: float | None = Field(default=None, ge=0.0, le=500.0)
     appetite_passed: bool | None = None
@@ -268,8 +350,13 @@ class PostDischargeFollowupRequest(BaseModel):
     measurement_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
     weight_kg: float = Field(gt=0, le=50.0)
     whz: float | None = Field(default=None, ge=-10.0, le=10.0)
-    oedema_grade: Literal["NONE", "+", "++", "+++"] = "NONE"
+    oedema_grade: str = "NONE"
     danger_signs: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("oedema_grade", mode="before")
+    @classmethod
+    def _normalize_followup_oedema(cls, value: str | None) -> str:
+        return normalize_oedema_grade(value)
 
     @model_validator(mode="after")
     def _require_task_locator(self) -> "PostDischargeFollowupRequest":
@@ -340,16 +427,38 @@ class PhcInboxResponse(BaseModel):
     shadow_mode_active: bool = False
 
 
+def _validate_toggle_reason(enabled_flag: bool, reason: str | None, mode_label: str) -> str | None:
+    cleaned = reason.strip() if reason is not None else None
+    non_whitespace_len = len("".join(cleaned.split())) if cleaned else 0
+    if enabled_flag and non_whitespace_len < 5:
+        raise ValueError(
+            f"reason is required and must contain at least 5 non-whitespace characters when enabling {mode_label}"
+        )
+    return cleaned
+
+
 class ShadowModeToggleRequest(BaseModel):
     block_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
     enabled: bool
     duration_days: int = Field(default=14, ge=1, le=90)
+    reason: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _require_reason_when_enabling(self) -> "ShadowModeToggleRequest":
+        self.reason = _validate_toggle_reason(self.enabled, self.reason, "Quiet Mode")
+        return self
 
 
 class BatchTriageToggleRequest(BaseModel):
     block_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
     active: bool
     duration_hours: int = Field(default=24, ge=1, le=72)
+    reason: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _require_reason_when_enabling(self) -> "BatchTriageToggleRequest":
+        self.reason = _validate_toggle_reason(self.active, self.reason, "Group Mode")
+        return self
 
 
 class BlockTriageStateResponse(BaseModel):
@@ -358,6 +467,7 @@ class BlockTriageStateResponse(BaseModel):
     batch_triage_active: bool
     batch_triage_expires_at: datetime | None = None
     toggled_by: str | None = None
+    reason: str | None = None
     updated_at: datetime
 
 

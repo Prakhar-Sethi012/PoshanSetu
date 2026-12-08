@@ -25,7 +25,10 @@ from app.clinical.maternal_newborn import (
     evaluate_newborn_birth,
 )
 from app.clinical.models import AncIntervention, MaternalAncVisit, MaternalProfile
-from app.clinical.protocol_2023 import evaluate_appetite_test
+from app.clinical.protocol_2023 import (
+    evaluate_appetite_test,
+    get_appetite_test_thresholds,
+)
 from app.identity.models import Beneficiary
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import (
@@ -68,17 +71,56 @@ def _parse_hypertension(bp_mmhg: str | None, danger_signs: list[str]) -> bool:
         return False
 
 
+def _parse_bp_pair(
+    bp_mmhg: str | None,
+    bp_systolic: int | None,
+    bp_diastolic: int | None,
+) -> tuple[str | None, int | None, int | None]:
+    if bp_systolic is not None or bp_diastolic is not None:
+        if bp_systolic is None or bp_diastolic is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Both bp_systolic and bp_diastolic must be provided together",
+            )
+        return f"{bp_systolic}/{bp_diastolic}", bp_systolic, bp_diastolic
+    if not bp_mmhg or not bp_mmhg.strip():
+        return None, None, None
+    cleaned = bp_mmhg.strip()
+    if "/" not in cleaned:
+        raise HTTPException(
+            status_code=422,
+            detail="bp_mmhg must be formatted as systolic/diastolic (e.g. 120/80)",
+        )
+    try:
+        sys_str, dia_str = cleaned.split("/", 1)
+        sys_val = int(sys_str.strip())
+        dia_val = int(dia_str.strip())
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="bp_mmhg must contain numeric systolic/diastolic values",
+        ) from exc
+    if not (50 <= sys_val <= 300 and 30 <= dia_val <= 200):
+        raise HTTPException(status_code=422, detail="bp_mmhg values out of clinical range")
+    return f"{sys_val}/{dia_val}", sys_val, dia_val
+
+
 class AppetiteTestRequest(BaseModel):
     weight_kg: float = Field(ge=0.3, le=60.0)
     age_months: float | None = Field(default=None, ge=0.0, le=72.0)
     consumed_g: float = Field(ge=0.0, le=500.0)
+    passed: bool | None = None
+    appetite_passed: bool | None = None
     pseudonym_id: str | None = Field(default=None, max_length=64)
     case_id: str | None = Field(default=None, max_length=64)
 
 
 class AppetiteTestResponse(BaseModel):
+    offered_feed_g: float
+    minimum_required_g: float
     required_min_dose_g: float
     passed: bool
+    result: Literal["PASS", "FAIL"]
     age_months_used: float
 
 
@@ -105,6 +147,15 @@ class MaternalVisitResponse(BaseModel):
     intervention_id: str | None = None
 
 
+_CRITICAL_ANC_CRISIS_FLAGS = {
+    "CONVULSIONS",
+    "ECLAMPSIA",
+    "ACTIVE_BLEEDING",
+    "UNCONSCIOUS",
+    "SEVERE_HYPERTENSION",
+}
+
+
 class AncInterventionRequest(BaseModel):
     mother_pseudonym_id: str = Field(min_length=3, max_length=64)
     intervention_id: str | None = Field(default=None, max_length=64)
@@ -114,17 +165,28 @@ class AncInterventionRequest(BaseModel):
         "FRU_REFERRAL",
         "CLINICAL_CLEARANCE",
     ]
-    clearance_status: Literal[
-        "REFERRED",
-        "UNDER_STABILIZATION",
-        "STABILIZED",
-        "FRU_REFERRED",
-        "CLEARED",
-    ]
-    note: str = Field(min_length=3, max_length=1500)
+    clearance_status: (
+        Literal[
+            "REFERRED",
+            "UNDER_STABILISATION",
+            "UNDER_STABILIZATION",
+            "STABILIZED",
+            "FRU_REFERRAL",
+            "FRU_REFERRED",
+            "CLEARED",
+        ]
+        | None
+    ) = None
+    note: str | None = Field(default=None, max_length=1500)
+    clinical_notes: str | None = Field(default=None, max_length=1500)
+    referral_reason: str | None = Field(default=None, max_length=500)
     gestational_week: int | None = Field(default=None, ge=1, le=45)
     hb_g_dl: float | None = Field(default=None, ge=2.0, le=20.0)
     bp_mmhg: str | None = Field(default=None, max_length=16)
+    bp_systolic: int | None = Field(default=None, ge=50, le=300)
+    bp_diastolic: int | None = Field(default=None, ge=30, le=200)
+    doctor_confirmed: bool | None = None
+    unresolved_critical_flags: list[str] | None = None
 
 
 class AncInterventionResponse(BaseModel):
@@ -136,6 +198,11 @@ class AncInterventionResponse(BaseModel):
     clearance_status: str
     doctor_user_id: str | None = None
     note: str | None = None
+    clinical_notes: str | None = None
+    referral_reason: str | None = None
+    hb_g_dl: float | None = None
+    bp_mmhg: str | None = None
+    doctor_confirmed: bool | None = None
     updated_at: str
 
 
@@ -205,14 +272,18 @@ async def check_appetite_test(
             status_code=422,
             detail="RUTF appetite test is contraindicated for infants under 6 months",
         )
+    offered_feed_g, _ = get_appetite_test_thresholds(payload.weight_kg)
     min_dose, passed = evaluate_appetite_test(
         weight_kg=payload.weight_kg,
         age_months=age_months,
         consumed_g=payload.consumed_g,
     )
     return AppetiteTestResponse(
+        offered_feed_g=offered_feed_g,
+        minimum_required_g=min_dose,
         required_min_dose_g=min_dose,
         passed=passed,
+        result="PASS" if passed else "FAIL",
         age_months_used=age_months,
     )
 
@@ -341,9 +412,105 @@ async def log_anc_intervention(
     if profile is None:
         raise HTTPException(status_code=404, detail="Maternal profile not found")
 
+    raw_status = payload.clearance_status
+    if raw_status is None:
+        raw_status = "FRU_REFERRAL" if payload.action == "FRU_REFERRAL" else "UNDER_STABILISATION"
+    status_aliases = {
+        "UNDER_STABILIZATION": "UNDER_STABILISATION",
+        "FRU_REFERRED": "FRU_REFERRAL",
+    }
+    target_status = status_aliases.get(raw_status, raw_status)
+
+    effective_notes = (
+        payload.clinical_notes if payload.clinical_notes is not None else (payload.note or "")
+    ).strip()
+    referral_reason = (payload.referral_reason or "").strip() or None
+    bp_formatted, bp_sys, bp_dia = _parse_bp_pair(
+        payload.bp_mmhg, payload.bp_systolic, payload.bp_diastolic
+    )
+
+    if target_status == "STABILIZED":
+        if not effective_notes:
+            raise HTTPException(
+                status_code=422,
+                detail="clinical_notes is required to mark ANC case as STABILIZED",
+            )
+        if payload.hb_g_dl is None or bp_sys is None or bp_dia is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Updated hb_g_dl and bp_mmhg are required to mark ANC case as STABILIZED",
+            )
+    elif target_status == "FRU_REFERRAL":
+        if not effective_notes:
+            raise HTTPException(
+                status_code=422,
+                detail="clinical_notes is required for FRU_REFERRAL",
+            )
+        if not referral_reason:
+            raise HTTPException(
+                status_code=422,
+                detail="referral_reason is required for FRU_REFERRAL",
+            )
+    elif target_status == "CLEARED":
+        if principal.role != Role.PHC_MO:
+            raise HTTPException(
+                status_code=403,
+                detail="Only PHC Medical Officer can confirm CLINICAL_CLEARANCE",
+            )
+        if not effective_notes:
+            raise HTTPException(
+                status_code=422,
+                detail="clinical_notes is required before clearing a High-Risk ANC mother",
+            )
+        if payload.doctor_confirmed is not True:
+            raise HTTPException(
+                status_code=422,
+                detail="Explicit doctor confirmation (doctor_confirmed=true) is required for CLEARED",
+            )
+        if payload.hb_g_dl is None or payload.hb_g_dl < 7.0:
+            raise HTTPException(
+                status_code=422,
+                detail="Updated hb_g_dl >= 7.0 is required before clearing a High-Risk ANC mother",
+            )
+        if bp_sys is None or bp_dia is None or bp_sys >= 140 or bp_dia >= 90:
+            raise HTTPException(
+                status_code=422,
+                detail="Updated BP < 140/90 is required before clearing a High-Risk ANC mother",
+            )
+        if payload.unresolved_critical_flags:
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot clear High-Risk ANC case while critical flags remain unresolved",
+            )
+        if payload.unresolved_critical_flags is None:
+            latest_visit = await db.scalar(
+                select(MaternalAncVisit)
+                .where(MaternalAncVisit.mother_pseudonym_id == profile.mother_pseudonym_id)
+                .order_by(MaternalAncVisit.visit_date.desc(), MaternalAncVisit.created_at.desc())
+                .limit(1)
+            )
+            latest_signs = {
+                str(s).strip().upper()
+                for s in ((latest_visit.danger_signs_json or []) if latest_visit else [])
+            }
+            if latest_signs & _CRITICAL_ANC_CRISIS_FLAGS:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Cannot clear High-Risk ANC case while critical danger flags remain unresolved",
+                )
+
     now_utc = get_now()
     hierarchy = _load_awc_hierarchy_map()
     _, _, phc_id = hierarchy.get(profile.awc_id, ("GDC-SEC-01", "GDC-BLK-01", "PHC-GDC-01"))
+
+    if payload.hb_g_dl is not None:
+        profile.hb_g_dl = payload.hb_g_dl
+    if bp_formatted is not None and bp_sys is not None and bp_dia is not None:
+        profile.last_bp_mmhg = bp_formatted
+        profile.hypertension_flag = bp_sys >= 140 or bp_dia >= 90
+    if target_status == "CLEARED":
+        profile.hypertension_flag = False
+    profile.updated_at = now_utc
 
     row: AncIntervention | None = None
     if payload.intervention_id:
@@ -352,6 +519,11 @@ async def log_anc_intervention(
                 AncIntervention.intervention_id == payload.intervention_id
             )
         )
+    previous_status = row.clearance_status if row is not None else None
+    stored_note = effective_notes or f"ANC {payload.action} logged ({target_status})"
+    if referral_reason and referral_reason not in stored_note:
+        stored_note = f"{stored_note} [Referral reason: {referral_reason}]"
+
     if row is None:
         row = AncIntervention(
             intervention_id=f"ANCI-{uuid4().hex[:12].upper()}",
@@ -360,25 +532,26 @@ async def log_anc_intervention(
             phc_id=principal.phc_id or phc_id,
             gestational_week=payload.gestational_week or profile.gestational_week,
             hb_g_dl=payload.hb_g_dl if payload.hb_g_dl is not None else profile.hb_g_dl,
-            bp_mmhg=payload.bp_mmhg or profile.last_bp_mmhg,
+            bp_mmhg=bp_formatted or profile.last_bp_mmhg,
             hypertension_flag=profile.hypertension_flag,
             action=payload.action,
-            clearance_status=payload.clearance_status,
+            clearance_status=target_status,
             doctor_user_id=principal.user_id,
-            note=payload.note.strip(),
+            note=stored_note,
             created_at=now_utc,
             updated_at=now_utc,
         )
         db.add(row)
     else:
         row.action = payload.action
-        row.clearance_status = payload.clearance_status
+        row.clearance_status = target_status
         row.doctor_user_id = principal.user_id
-        row.note = payload.note.strip()
+        row.note = stored_note
+        row.hypertension_flag = profile.hypertension_flag
         if payload.hb_g_dl is not None:
             row.hb_g_dl = payload.hb_g_dl
-        if payload.bp_mmhg is not None:
-            row.bp_mmhg = payload.bp_mmhg
+        if bp_formatted is not None:
+            row.bp_mmhg = bp_formatted
         if payload.gestational_week is not None:
             row.gestational_week = payload.gestational_week
         row.updated_at = now_utc
@@ -391,7 +564,13 @@ async def log_anc_intervention(
         payload={
             "mother_pseudonym_id": profile.mother_pseudonym_id,
             "action": row.action,
+            "from_status": previous_status,
+            "to_status": target_status,
             "clearance_status": row.clearance_status,
+            "hb_g_dl": row.hb_g_dl,
+            "bp_mmhg": row.bp_mmhg,
+            "referral_reason": referral_reason,
+            "doctor_confirmed": payload.doctor_confirmed,
         },
     )
     await db.commit()
@@ -404,6 +583,11 @@ async def log_anc_intervention(
         clearance_status=row.clearance_status,
         doctor_user_id=row.doctor_user_id,
         note=row.note,
+        clinical_notes=effective_notes or None,
+        referral_reason=referral_reason,
+        hb_g_dl=row.hb_g_dl,
+        bp_mmhg=row.bp_mmhg,
+        doctor_confirmed=payload.doctor_confirmed,
         updated_at=row.updated_at.isoformat(),
     )
 

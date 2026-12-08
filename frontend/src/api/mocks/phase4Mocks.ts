@@ -328,7 +328,15 @@ function makeImmunization(
 }
 
 function asRecord(value: unknown): JsonRecord {
-  return value !== null && typeof value === "object" ? value as JsonRecord : {};
+  if (typeof value === "string") {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return parsed !== null && typeof parsed === "object" ? (parsed as JsonRecord) : {};
+    } catch {
+      return {};
+    }
+  }
+  return value !== null && typeof value === "object" ? (value as JsonRecord) : {};
 }
 
 function queryParams(query: string): URLSearchParams {
@@ -456,7 +464,7 @@ export function handlePhase4Mock(
     item.notes = typeof data.notes === "string" ? data.notes : null;
     return item;
   }
-  if (path === `${cdpoPrefix}/awcs` && m === "GET") return awcs;
+  if (path === `${cdpoPrefix}/awcs` && m === "GET") return awcs.map((item) => ({ ...item }));
   if (path === `${cdpoPrefix}/awcs` && m === "POST") {
     const input = data as unknown as AwcCreateInput;
     const awc: AwcDirectoryItem = {
@@ -475,13 +483,14 @@ export function handlePhase4Mock(
     const awc = awcs.find((item) => item.awc_id === decodeURIComponent(awcMatch[1]));
     if (!awc) return undefined;
     Object.assign(awc, data as AwcUpdateInput);
-    return awc;
+    return { ...awc };
   }
   if (path === `${cdpoPrefix}/staff` && m === "GET") {
     return staff
       .filter((item) => queryMatches(params, "role", item.role))
       .filter((item) => queryMatches(params, "awc_id", item.awc_id ?? ""))
-      .filter((item) => params.get("active_only") === "false" || item.is_active);
+      .filter((item) => params.get("active_only") === "false" || item.is_active)
+      .map((item) => ({ ...item }));
   }
   if (path === `${cdpoPrefix}/staff` && m === "POST") {
     const input = data as unknown as CdpoStaffCreateInput;
@@ -513,7 +522,7 @@ export function handlePhase4Mock(
     const user = staff.find((item) => item.user_id === decodeURIComponent(staffMatch[1]));
     if (!user) return undefined;
     Object.assign(user, data as CdpoStaffUpdateInput);
-    return user;
+    return { ...user };
   }
   if (path === `${cdpoPrefix}/visit-logs` && m === "GET") {
     return visitLogs

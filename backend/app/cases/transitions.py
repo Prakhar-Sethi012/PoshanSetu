@@ -20,9 +20,13 @@ from app.cases.schemas import (
     BlockTriageStateResponse,
     CaseAcknowledgeRequest,
     CaseDetailProjection,
+    CaseEscalationAckRequest,
+    CaseEscalationAckResponse,
     CaseTransitionRequest,
     CaseVerifyArrivalRequest,
     CaseVerifyArrivalResponse,
+    CaseWatchActionRequest,
+    CaseWatchActionResponse,
     ShadowModeToggleRequest,
 )
 from app.handovers.qr import sign_referral_slip_qr, verify_qr_payload
@@ -122,6 +126,11 @@ class CaseTransitionService:
         case_id: str,
         req: CaseAcknowledgeRequest,
     ) -> CaseDetailProjection:
+        if principal.role not in {Role.PHC_MO, Role.SUPERVISOR}:
+            raise HTTPException(
+                status_code=403,
+                detail="Only PHC_MO or emergency backup SUPERVISOR may acknowledge clinical SLA",
+            )
         case = await fetch_scoped_case(db, principal, case_id)
         if req.transition_key:
             existing_event = await db.scalar(
@@ -159,6 +168,189 @@ class CaseTransitionService:
         )
         await db.commit()
         return await project_case_detail(db, principal, case)
+
+    async def acknowledge_escalation(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseEscalationAckRequest,
+    ) -> CaseEscalationAckResponse:
+        if principal.role != Role.CDPO:
+            raise HTTPException(
+                status_code=403,
+                detail="Only CDPO may acknowledge escalated cases",
+            )
+        case = await fetch_scoped_case(db, principal, case_id)
+        if case.escalation_level < 2 and case.owner_role != Role.CDPO.value:
+            raise HTTPException(
+                status_code=409,
+                detail="Case is not escalated to CDPO (requires escalation_level >= 2 or owner_role == CDPO)",
+            )
+
+        if req.transition_key:
+            existing_events = (
+                await db.scalars(
+                    select(CaseEvent).where(
+                        CaseEvent.case_id == case_id,
+                        CaseEvent.transition_key == req.transition_key,
+                    )
+                )
+            ).all()
+            existing_ack = next(
+                (
+                    ev
+                    for ev in existing_events
+                    if (ev.metadata_json or {}).get("event_type") == "CDPO_ESCALATION_ACK"
+                ),
+                None,
+            )
+            if existing_ack is not None:
+                return CaseEscalationAckResponse(
+                    case_id=case.case_id,
+                    pseudonym_id=case.pseudonym_id,
+                    status=case.status,
+                    escalation_level=case.escalation_level,
+                    owner_role=case.owner_role,
+                    acknowledged_at=case.acknowledged_at,
+                    escalation_acknowledged_at=existing_ack.created_at,
+                    escalation_acknowledged_by=existing_ack.actor_id,
+                    idempotent_replay=True,
+                )
+
+        now = clock.get_now()
+        # CDPO escalation acknowledgment is administrative oversight: NEVER mutate case.acknowledged_at.
+        db.add(
+            CaseEvent(
+                event_id=f"ce-{uuid4().hex[:12]}",
+                case_id=case.case_id,
+                from_status=case.status,
+                to_status=case.status,
+                actor_id=principal.user_id,
+                notes=req.notes or "CDPO escalation acknowledged",
+                metadata_json={
+                    "event_type": "CDPO_ESCALATION_ACK",
+                    "escalation_level": case.escalation_level,
+                    "owner_role": case.owner_role,
+                },
+                transition_key=req.transition_key,
+            )
+        )
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CDPO_ESCALATION_ACK",
+            target_id=case.case_id,
+            payload={
+                "escalation_level": case.escalation_level,
+                "owner_role": case.owner_role,
+                "acknowledged_at_preserved": (
+                    case.acknowledged_at.isoformat() if case.acknowledged_at else None
+                ),
+                "notes": req.notes,
+            },
+        )
+        await db.commit()
+        return CaseEscalationAckResponse(
+            case_id=case.case_id,
+            pseudonym_id=case.pseudonym_id,
+            status=case.status,
+            escalation_level=case.escalation_level,
+            owner_role=case.owner_role,
+            acknowledged_at=case.acknowledged_at,
+            escalation_acknowledged_at=now,
+            escalation_acknowledged_by=principal.user_id,
+        )
+
+    async def log_watch_action(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseWatchActionRequest,
+    ) -> CaseWatchActionResponse:
+        if principal.role not in {Role.CDPO, Role.SUPERVISOR}:
+            raise HTTPException(
+                status_code=403,
+                detail="Only CDPO or SUPERVISOR may log case watch actions",
+            )
+        case = await fetch_scoped_case(db, principal, case_id)
+
+        if req.transition_key:
+            existing_events = (
+                await db.scalars(
+                    select(CaseEvent).where(
+                        CaseEvent.case_id == case_id,
+                        CaseEvent.transition_key == req.transition_key,
+                    )
+                )
+            ).all()
+            existing_watch = next(
+                (
+                    ev
+                    for ev in existing_events
+                    if (ev.metadata_json or {}).get("event_type") == "CASE_WATCH_ACTION"
+                ),
+                None,
+            )
+            if existing_watch is not None:
+                return CaseWatchActionResponse(
+                    event_id=existing_watch.event_id,
+                    case_id=case.case_id,
+                    action_type=req.action_type,
+                    notes=existing_watch.notes or req.notes,
+                    actor_id=existing_watch.actor_id,
+                    actor_role=(existing_watch.metadata_json or {}).get(
+                        "actor_role", principal.role.value
+                    ),
+                    sla_due_at=case.sla_due_at,
+                    acknowledged_at=case.acknowledged_at,
+                    logged_at=existing_watch.created_at,
+                    idempotent_replay=True,
+                )
+
+        now = clock.get_now()
+        event_id = f"ce-{uuid4().hex[:12]}"
+        # Watch actions must not mutate clinical SLA timestamps.
+        db.add(
+            CaseEvent(
+                event_id=event_id,
+                case_id=case.case_id,
+                from_status=case.status,
+                to_status=case.status,
+                actor_id=principal.user_id,
+                notes=req.notes,
+                metadata_json={
+                    "event_type": "CASE_WATCH_ACTION",
+                    "action_type": req.action_type,
+                    "actor_role": principal.role.value,
+                },
+                transition_key=req.transition_key,
+            )
+        )
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action=f"CASE_WATCH_{req.action_type}",
+            target_id=case.case_id,
+            payload={
+                "action_type": req.action_type,
+                "actor_role": principal.role.value,
+                "notes": req.notes,
+            },
+        )
+        await db.commit()
+        return CaseWatchActionResponse(
+            event_id=event_id,
+            case_id=case.case_id,
+            action_type=req.action_type,
+            notes=req.notes,
+            actor_id=principal.user_id,
+            actor_role=principal.role.value,
+            sla_due_at=case.sla_due_at,
+            acknowledged_at=case.acknowledged_at,
+            logged_at=now,
+        )
 
     async def toggle_shadow_mode(
         self,
@@ -199,6 +391,7 @@ class CaseTransitionService:
             payload={
                 "enabled": req.enabled,
                 "shadow_mode_until": shadow_until.isoformat() if shadow_until else None,
+                "reason": req.reason,
             },
         )
         await db.commit()
@@ -208,6 +401,7 @@ class CaseTransitionService:
             batch_triage_active=state.batch_triage_active,
             batch_triage_expires_at=state.batch_triage_expires_at,
             toggled_by=state.toggled_by,
+            reason=req.reason,
             updated_at=state.updated_at,
         )
 
@@ -253,6 +447,7 @@ class CaseTransitionService:
             payload={
                 "active": req.active,
                 "batch_triage_expires_at": expires_at.isoformat() if expires_at else None,
+                "reason": req.reason,
             },
         )
         await db.commit()
@@ -262,6 +457,7 @@ class CaseTransitionService:
             batch_triage_active=state.batch_triage_active,
             batch_triage_expires_at=state.batch_triage_expires_at,
             toggled_by=state.toggled_by,
+            reason=req.reason,
             updated_at=state.updated_at,
         )
 

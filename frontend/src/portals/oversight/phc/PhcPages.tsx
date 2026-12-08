@@ -6,7 +6,11 @@ import { phase3Client } from "../../../api/phase3Client";
 import type { CentreWorkerItem } from "../../../api/phase3Types";
 import type {
   CaseDetail,
+  CaseEscalationAckResponse,
+  CaseListResponse,
   CaseVerifyArrivalResponse,
+  CaseWatchActionResponse,
+  CaseWatchActionType,
   MeasurementListResponse,
   PhcInboxItem,
   PhcInboxResponse,
@@ -22,62 +26,125 @@ import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
 import { centreWorkers } from "../supervisor/supervisorStore";
-import { GrowthTable, useDateText } from "../../frontline/ChildPages";
+import { GrowthTable, useDateText, useDateTimeText } from "../../frontline/ChildPages";
 import { dueState, flagTone, personName } from "../../frontline/people";
 import { caseIdFromSlip, dischargeProblem, OfficerScreen, Tile } from "../shared";
 
 export function InboxPage() {
   const { t } = useTranslation("common");
   const { role, user_id } = usePrincipal();
-  const [result, reload] = useLoad(user_id, () => apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"));
+  const [searchParams, setSearchParams] = useSearchParams();
+  const bucket = (searchParams.get("bucket") ?? "all") as "all" | "urgent" | "today";
+  const [result, reload] = useLoad(user_id, async () => {
+    const [inbox, cases] = await Promise.all([
+      apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
+      apiClient.get<CaseListResponse>("/api/v1/cases?limit=200").catch(
+        () => ({ items: [], total: 0, limit: 200, offset: 0 }) as CaseListResponse,
+      ),
+    ]);
+    return { inbox, cases };
+  });
+  const setBucket = (next: "all" | "urgent" | "today") => {
+    if (next === "all") setSearchParams({});
+    else setSearchParams({ bucket: next });
+  };
   return (
     <OfficerScreen title={t("inbox.title")} backTo={role === "PHC_MO" ? undefined : "/home"}>
       <LoadView result={result} reload={reload}>
-        {(inbox) => (
-          <>
-            <div className="grid grid-cols-3 gap-2">
-              <Tile value={inbox.express_lane.length} label={t("work.tab_urgent")} tone="danger" />
-              <Tile value={inbox.same_day_overflow.length + inbox.routine_referrals.length} label={t("inbox.today")} tone="warn" />
-              <Tile value={`${inbox.daily_cap_used}/${inbox.daily_cap_limit}`} label={t("inbox.limit")} />
-            </div>
-            {inbox.batch_triage_active && (
-              <Notice tone="warn" icon="warning">
-                {t("inbox.batch_on")}
-              </Notice>
-            )}
-            {role === "PHC_MO" && (
-              <Link to="/arrival" className="btn-primary">
-                {t("arrival.title")}
-              </Link>
-            )}
-            <Group title={t("work.tab_urgent")} items={inbox.express_lane} />
-            <Group title={t("inbox.today")} items={[...inbox.same_day_overflow, ...inbox.routine_referrals]} />
-          </>
-        )}
+        {({ inbox, cases }) => {
+          const seeTodayItems = [...inbox.same_day_overflow, ...inbox.routine_referrals];
+          const handledCount = cases.items.filter(
+            (c) => c.acknowledged_at !== null || c.status.startsWith("CLOSED_"),
+          ).length;
+          return (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  className={`text-left transition-transform active:scale-95 ${bucket === "urgent" ? "rounded-2xl ring-2 ring-brand-dark" : ""}`}
+                  onClick={() => setBucket(bucket === "urgent" ? "all" : "urgent")}
+                >
+                  <Tile
+                    value={`${inbox.express_lane.length}/${inbox.daily_cap_limit}`}
+                    label={t("inbox.limit")}
+                    tone="danger"
+                  />
+                </button>
+                <button
+                  type="button"
+                  className={`text-left transition-transform active:scale-95 ${bucket === "today" ? "rounded-2xl ring-2 ring-brand-dark" : ""}`}
+                  onClick={() => setBucket(bucket === "today" ? "all" : "today")}
+                >
+                  <Tile value={seeTodayItems.length} label={t("inbox.today")} tone="warn" />
+                </button>
+                <button
+                  type="button"
+                  className={`text-left transition-transform active:scale-95 ${bucket === "all" ? "rounded-2xl ring-2 ring-brand-dark" : ""}`}
+                  onClick={() => setBucket("all")}
+                >
+                  <Tile value={handledCount} label="Cases handled" tone="ok" />
+                </button>
+                <Tile
+                  value={inbox.express_lane.length + seeTodayItems.length}
+                  label="Open referrals"
+                />
+              </div>
+              {inbox.batch_triage_active && (
+                <Notice tone="warn" icon="warning">
+                  {t("inbox.batch_on")}
+                </Notice>
+              )}
+              {role === "PHC_MO" && (
+                <Link to="/arrival" className="btn-primary">
+                  {t("arrival.title")}
+                </Link>
+              )}
+              {(bucket === "all" || bucket === "urgent") && (
+                <Group
+                  title={`${t("inbox.limit")} (${inbox.express_lane.length})`}
+                  subtitle="Express Lane · 2h doctor SLA (max 5/day)"
+                  items={inbox.express_lane}
+                />
+              )}
+              {(bucket === "all" || bucket === "today") && (
+                <Group
+                  title={`${t("inbox.today")} (${seeTodayItems.length})`}
+                  subtitle="Same-day verification · 4–12h"
+                  items={seeTodayItems}
+                />
+              )}
+            </>
+          );
+        }}
       </LoadView>
     </OfficerScreen>
   );
 }
 
-function Group({ title, items }: { title: string; items: PhcInboxItem[] }) {
+function Group({ title, subtitle, items }: { title: string; subtitle: string; items: PhcInboxItem[] }) {
   const { t } = useTranslation("common");
+  const dateTimeText = useDateTimeText();
   const now = new Date();
   return (
     <>
-      <SectionTitle>{title}</SectionTitle>
+      <div>
+        <SectionTitle>{title}</SectionTitle>
+        <p className="mt-0.5 text-xs font-medium text-muted">{subtitle}</p>
+      </div>
       {items.length === 0 && <Empty>{t("work.none")}</Empty>}
       {items.map((item) => {
         const due = dueState(item.sla_due_at, now);
         const hidden = item.status === "REDACTED";
+        const isCritical = !hidden && flagTone(item.tier1_primary_flag) === "danger";
         return (
-          <article key={item.case_id} className="card flex flex-col gap-3 p-4">
+          <article
+            key={item.case_id}
+            className={`card flex flex-col gap-3 border-l-4 p-4 ${
+              hidden ? "border-l-slate-400" : isCritical ? "border-l-red-700" : "border-l-amber-500"
+            }`}
+          >
             <div>
-              <p className="break-words text-lg font-bold">{personName(item)}</p>
-              {item.mother_name && (
-                <p className="text-sm text-muted">{t("person.mother", { name: item.mother_name })}</p>
-              )}
-              <p className="text-sm text-muted">{item.awc_id}</p>
-              <p className="mt-1 flex flex-wrap gap-2">
+              <p className="mb-1.5 flex flex-wrap gap-1.5">
                 {hidden ? (
                   <Tag tone="grey">{t("inbox.no_consent")}</Tag>
                 ) : (
@@ -89,7 +156,19 @@ function Group({ title, items }: { title: string; items: PhcInboxItem[] }) {
                   due !== "none" &&
                   due !== "later" && <Tag tone="danger">{t(`work.due_${due}`)}</Tag>
                 )}
+                {item.escalation_level >= 2 && <Tag tone="danger">L2 Escalated</Tag>}
               </p>
+              <p className="break-words text-lg font-bold">{personName(item)}</p>
+              {item.mother_name && (
+                <p className="text-sm text-muted">{t("person.mother", { name: item.mother_name })}</p>
+              )}
+              <p className="text-sm text-muted">{item.awc_id}</p>
+              {item.sla_due_at && (
+                <p className={`mt-1 text-xs font-semibold ${due === "overdue" ? "text-danger" : "text-muted"}`}>
+                  {t("case.due")}: {dateTimeText(item.sla_due_at)}
+                  {due === "overdue" ? " (Overdue)" : ""}
+                </p>
+              )}
             </div>
             <Link to={`/cases/${encodeURIComponent(item.case_id)}`} className="btn-outline">
               {t("work.open")}
@@ -234,7 +313,7 @@ function OfficerCase({
 }) {
   const { t } = useTranslation(["common", "errors"]);
   const { role } = usePrincipal();
-  const dateText = useDateText();
+  const dateTimeText = useDateTimeText();
   const toast = useToast();
   const submit = useSubmit();
   // Every action answers with the new case, so the page never shows an old status.
@@ -243,17 +322,53 @@ function OfficerCase({
   const [bad, setBad] = useState(false);
   const [asking, setAsking] = useState(false);
   const [ackKey] = useState(newEventId);
+  const [escAckKey] = useState(newEventId);
   const [admitKey] = useState(newEventId);
+  const [escAck, setEscAck] = useState<CaseEscalationAckResponse | null>(null);
+  const [watchType, setWatchType] = useState<CaseWatchActionType>("LOG_WATCH_ACTION");
+  const [watchNotes, setWatchNotes] = useState("");
+  const [watchErr, setWatchErr] = useState("");
+  const [watchLogs, setWatchLogs] = useState<CaseWatchActionResponse[]>([]);
   const who = names(item);
   const hidden = item.status === "REDACTED";
   const closed = item.status.startsWith("CLOSED_");
   const treats = role === "PHC_MO" || role === "SUPERVISOR";
+  const isEscalatedToCdpo =
+    item.escalation_level >= 2 || ("owner_role" in item && item.owner_role === "CDPO");
+  const due = dueState(item.sla_due_at, new Date());
 
   const acknowledge = (message = t("inbox.seen_done")) =>
     submit.run(async () => {
       setItem(await apiClient.post<CaseDetail>(`${api}/acknowledge`, { transition_key: ackKey }));
       toast(message);
     });
+
+  const acknowledgeEscalation = () =>
+    submit.run(async () => {
+      const res = await apiClient.post<CaseEscalationAckResponse>(`${api}/acknowledge-escalation`, {
+        transition_key: escAckKey,
+      });
+      setEscAck(res);
+      toast("Escalation acknowledged (clinical clock untouched)");
+    });
+
+  const sendWatchAction = () => {
+    const cleaned = watchNotes.trim();
+    if (!cleaned) {
+      setWatchErr("Enter a note before logging a watch action.");
+      return;
+    }
+    setWatchErr("");
+    void submit.run(async () => {
+      const logged = await apiClient.post<CaseWatchActionResponse>(`${api}/watch-action`, {
+        action_type: watchType,
+        notes: cleaned,
+      });
+      setWatchLogs((prev) => [logged, ...prev]);
+      setWatchNotes("");
+      toast("Watch action logged");
+    });
+  };
   // A supervisor marks a case seen only after checking the child or handing it to a worker.
   const [how, setHow] = useState<"verify" | "assign" | null>(null);
   const [worker, setWorker] = useState("");
@@ -325,10 +440,17 @@ function OfficerCase({
       <section className="card px-4 py-1">
         {!hidden && <Row label={t("case.status")} value={t(`status.${item.status}`)} />}
         <Row label={t("ack.centre")} value={item.awc_id} />
-        <Row label={t("case.due")} value={dateText(item.sla_due_at)} />
+        <Row
+          label={t("case.due")}
+          value={
+            item.sla_due_at
+              ? `${dateTimeText(item.sla_due_at)}${due === "overdue" ? " (Overdue)" : ""}`
+              : "—"
+          }
+        />
         <Row
           label={t("inbox.seen")}
-          value={item.acknowledged_at ? dateText(item.acknowledged_at) : t("ui.no")}
+          value={item.acknowledged_at ? dateTimeText(item.acknowledged_at) : t("ui.no")}
         />
         {"admission_weight_kg" in item && item.admission_weight_kg !== null && (
           <Row label={t("officer.admission_kg")} value={item.admission_weight_kg} />
@@ -344,10 +466,103 @@ function OfficerCase({
         </section>
       )}
       <FieldError id="officer-error">{submit.error}</FieldError>
-      {!closed && !item.acknowledged_at && role !== "SUPERVISOR" && (
+      {!closed && !item.acknowledged_at && role === "PHC_MO" && (
         <button type="button" className="btn-primary" disabled={submit.busy} onClick={() => void acknowledge()}>
-          {t("inbox.mark_seen")}
+          Acknowledge Case
         </button>
+      )}
+      {role === "CDPO" && !closed && isEscalatedToCdpo && (
+        <section className="card flex flex-col gap-3 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-bold">CDPO Escalation Oversight</h2>
+            <Tag tone={escAck ? "ok" : "danger"}>
+              {escAck ? "Escalation Acknowledged" : `L${item.escalation_level} Escalated`}
+            </Tag>
+          </div>
+          {!escAck ? (
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={submit.busy}
+              onClick={() => void acknowledgeEscalation()}
+            >
+              Acknowledge Escalation
+            </button>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                className={watchType === "NUDGE_SUPERVISOR" || watchType === "NUDGE_PHC" ? "btn-primary" : "btn-outline"}
+                onClick={() => setWatchType(watchType === "NUDGE_PHC" ? "NUDGE_SUPERVISOR" : "NUDGE_PHC")}
+              >
+                Nudge Supervisor/PHC
+              </button>
+              <button
+                type="button"
+                className={watchType === "LOG_WATCH_ACTION" ? "btn-primary" : "btn-outline"}
+                onClick={() => setWatchType("LOG_WATCH_ACTION")}
+              >
+                Log Watch Action
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+      {role === "CDPO" && !isEscalatedToCdpo && (
+        <Notice tone="grey" icon="shield">
+          Oversight view only — clinical acknowledgement belongs to the PHC MO or Supervisor.
+        </Notice>
+      )}
+      {(role === "CDPO" || role === "SUPERVISOR") && !closed && (
+        <section className="card flex flex-col gap-3 p-4">
+          <h2 className="font-bold">Watch & Nudge Actions</h2>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                ["NUDGE_SUPERVISOR", "Nudge Sup"],
+                ["NUDGE_PHC", "Nudge PHC"],
+                ["LOG_WATCH_ACTION", "Log Watch Action"],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                aria-pressed={watchType === val}
+                className={`min-h-[44px] rounded-xl border-2 px-2 text-xs font-bold ${
+                  watchType === val ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+                }`}
+                onClick={() => setWatchType(val)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <textarea
+            className="field min-h-[72px] py-2 text-sm"
+            maxLength={500}
+            placeholder="Enter action notes (required)..."
+            value={watchNotes}
+            onChange={(e) => {
+              setWatchNotes(e.target.value);
+              setWatchErr("");
+            }}
+          />
+          {watchErr && <p role="alert" className="text-sm font-semibold text-danger">{watchErr}</p>}
+          <button
+            type="button"
+            className="btn-outline"
+            disabled={submit.busy}
+            onClick={sendWatchAction}
+          >
+            Log Watch Action
+          </button>
+          {watchLogs.map((log) => (
+            <div key={log.event_id} className="rounded-lg bg-surface p-2 text-xs">
+              <span className="font-bold">{log.action_type}</span> · {dateTimeText(log.logged_at)}
+              <p className="text-muted">{log.notes}</p>
+            </div>
+          ))}
+        </section>
       )}
       {!closed && !item.acknowledged_at && role === "SUPERVISOR" && (
         <section className="card flex flex-col gap-3 p-4">

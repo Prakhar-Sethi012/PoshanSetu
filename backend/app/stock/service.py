@@ -21,12 +21,21 @@ from app.stock.schemas import (
     StockSummaryResponse,
 )
 
-_LOW_STOCK_THRESHOLDS: dict[str, int] = {
+LOW_STOCK_THRESHOLDS: dict[str, int] = {
     StockItemType.RUTF.value: 20,
     StockItemType.IFA.value: 50,
     StockItemType.THR.value: 15,
     StockItemType.F75_F100.value: 10,
     StockItemType.ORS_ZINC.value: 25,
+}
+_LOW_STOCK_THRESHOLDS = LOW_STOCK_THRESHOLDS
+
+STOCK_ITEM_DISPLAY_NAMES: dict[str, str] = {
+    StockItemType.RUTF.value: "RUTF sachets",
+    StockItemType.IFA.value: "IFA tablets",
+    StockItemType.THR.value: "THR packets",
+    StockItemType.F75_F100.value: "Hospital milk packets (F-75, F-100)",
+    StockItemType.ORS_ZINC.value: "ORS + Zinc kits",
 }
 
 
@@ -117,7 +126,12 @@ class StockService:
             thresh = _LOW_STOCK_THRESHOLDS[item.value]
             if bal < thresh:
                 low_alerts.append(
-                    LowStockAlert(item_type=item.value, balance=bal, threshold=thresh)
+                    LowStockAlert(
+                        item_type=item.value,
+                        display_name=STOCK_ITEM_DISPLAY_NAMES.get(item.value),
+                        balance=bal,
+                        threshold=thresh,
+                    )
                 )
 
         recent = (

@@ -72,9 +72,9 @@ export interface MaternalAncAlertRecord {
   bp_mmhg: string;
   hypertension: boolean;
   risk_summary: string;
-  status: "REFERRED" | "UNDER_STABILIZATION" | "STABILIZED" | "FRU_REFERRED";
+  status: "REFERRED" | "UNDER_STABILIZATION" | "STABILIZED" | "FRU_REFERRED" | "CLEARED";
   actions_taken: Array<{
-    action: "IV_IRON_SUCROSE" | "BLOOD_TRANSFUSION" | "FRU_REFERRAL";
+    action: "IV_IRON_SUCROSE" | "BLOOD_TRANSFUSION" | "FRU_REFERRAL" | "CLINICAL_CLEARANCE";
     note: string;
     at: string;
     by: string;
@@ -349,10 +349,11 @@ export function saveDoctorTriage(record: DoctorTriageRecord): void {
 
 export function updateAncAlert(
   ancId: string,
-  action: "IV_IRON_SUCROSE" | "BLOOD_TRANSFUSION" | "FRU_REFERRAL",
+  action: "IV_IRON_SUCROSE" | "BLOOD_TRANSFUSION" | "FRU_REFERRAL" | "CLINICAL_CLEARANCE",
   note: string,
   clearanceStatus: MaternalAncAlertRecord["status"],
   doctorName: string,
+  vitals?: { hb_g_dl?: number | null; bp_mmhg?: string | null },
 ): void {
   const now = new Date().toISOString();
   state = {
@@ -363,6 +364,8 @@ export function updateAncAlert(
             ...item,
             status: clearanceStatus,
             clearance_note: note || item.clearance_note,
+            ...(vitals?.hb_g_dl != null ? { hb_g_dl: vitals.hb_g_dl } : {}),
+            ...(vitals?.bp_mmhg ? { bp_mmhg: vitals.bp_mmhg } : {}),
             updated_at: now,
             actions_taken: [{ action, note, at: now, by: doctorName }, ...item.actions_taken],
           }

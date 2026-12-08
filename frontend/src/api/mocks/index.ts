@@ -1,4 +1,10 @@
-import { handlePhase3Mock } from "./phase3Mocks";
+import {
+  getMockStockState,
+  handlePhase3Mock,
+  MOCK_LOW_STOCK_THRESHOLDS,
+  MOCK_STOCK_DISPLAY_NAMES,
+  resetMockStock,
+} from "./phase3Mocks";
 import { handlePhase4Mock } from "./phase4Mocks";
 import {
   addAwwNewCaseFlag,
@@ -72,6 +78,7 @@ import type {
   SplinkQueueResponse,
   SplinkResolveResponse,
   SplinkRunResponse,
+  SupplyItemSnapshot,
   SuppressedSupplyForecastRow,
   TokenResponse,
   VoiceTriageResponse,
@@ -197,10 +204,10 @@ export const MOCK_CASES: CaseNamedListItem[] = [
     care_level: "SNCU_FACILITY_REFERRAL",
     is_express_lane: true,
     is_overflow_queue: false,
-    owner_user_id: "ASHA-GDC-0217",
-    owner_role: "ASHA",
+    owner_user_id: "CDPO-GDC-0004",
+    owner_role: "CDPO",
     sla_due_at: "2026-11-28T11:30:00Z",
-    escalation_level: 0,
+    escalation_level: 2,
     acknowledged_at: null,
     created_at: "2026-11-28T06:00:00Z",
     child_name: "Ananya Gedam",
@@ -307,12 +314,12 @@ export const MOCK_CASES: CaseNamedListItem[] = [
     block_id: "GDC-BLK-01",
     phc_id: "PHC-GDC-01",
     status: "REFERRED",
-    tier1_primary_flag: "SAM_COMPLICATED",
-    care_level: "EXPRESS_LANE_NRC",
+    tier1_primary_flag: "SAM_UNCOMPLICATED",
+    care_level: "SAM_UNCOMPLICATED_AWC_PHC",
     is_express_lane: false,
     is_overflow_queue: false,
-    owner_user_id: "demo-mo-01",
-    owner_role: "PHC_MO",
+    owner_user_id: "SUP-GDC-0031",
+    owner_role: "SUPERVISOR",
     sla_due_at: "2026-11-28T13:00:00Z",
     escalation_level: 0,
     acknowledged_at: null,
@@ -320,7 +327,35 @@ export const MOCK_CASES: CaseNamedListItem[] = [
     child_name: "Vivaan Deshmukh",
     mother_name: "Priya Deshmukh",
   },
+  {
+    view: "named",
+    case_id: "CASE-GDC-010",
+    pseudonym_id: "PS-GDC-1010NR",
+    awc_id: "AWC-GDC-001",
+    village_lgd_code: "538401",
+    sector_id: "GDC-SEC-01",
+    block_id: "GDC-BLK-01",
+    phc_id: "PHC-GDC-01",
+    status: "IN_NRC_CARE",
+    tier1_primary_flag: "SAM_COMPLICATED",
+    care_level: "EXPRESS_LANE_NRC",
+    is_express_lane: false,
+    is_overflow_queue: false,
+    owner_user_id: "MO-PHC-0012",
+    owner_role: "PHC_MO",
+    sla_due_at: "2026-12-12T12:00:00Z",
+    escalation_level: 0,
+    acknowledged_at: "2026-11-24T10:00:00Z",
+    created_at: "2026-11-24T09:00:00Z",
+    child_name: "Rohan Gedam",
+    mother_name: "Kavita Gedam",
+  },
 ];
+
+/** Case details the doctor's NRC screens need from the start (weight when admitted to the NRC). */
+const MOCK_NRC_SEED: Record<string, Partial<CaseNamedResponse>> = {
+  "CASE-GDC-010": { admission_weight_kg: 6.3 },
+};
 
 export const MOCK_CASE_LIST: CaseListResponse = {
   items: MOCK_CASES,
@@ -349,9 +384,6 @@ export const MOCK_PHC_INBOX: PhcInboxResponse = {
       child_name: "Aarav Madavi",
       mother_name: "Sunita Madavi",
     },
-  ],
-  same_day_overflow: [],
-    routine_referrals: [
     {
       case_id: "CASE-GDC-004",
       pseudonym_id: "PS-GDC-412F9A",
@@ -363,12 +395,15 @@ export const MOCK_PHC_INBOX: PhcInboxResponse = {
       is_express_lane: true,
       is_overflow_queue: false,
       sla_due_at: "2026-11-28T11:30:00Z",
-      escalation_level: 0,
+      escalation_level: 2,
       acknowledged_at: null,
       consent_active: false,
       child_name: null,
       mother_name: null,
     },
+  ],
+  same_day_overflow: [],
+  routine_referrals: [
     {
       case_id: "CASE-GDC-009",
       pseudonym_id: "PS-GDC-904R1V",
@@ -388,9 +423,11 @@ export const MOCK_PHC_INBOX: PhcInboxResponse = {
     },
   ],
   shadow_alerts_count: 0,
-  daily_cap_used: 1,
+  daily_cap_used: 2,
   daily_cap_limit: 5,
   batch_triage_active: false,
+  shadow_mode_until: null,
+  shadow_mode_active: false,
 };
 
 export const MOCK_CASE_DETAIL: CaseNamedResponse = {
@@ -988,6 +1025,13 @@ export const MOCK_SPLINK_CANDIDATES: SplinkCandidate[] = [
       dob_year_match: true,
       phone_last4_match: true,
     },
+    match_reasons: [
+      "Exact child name match",
+      "Exact mother name match",
+      "DOB within 2 days",
+      "Same phone last 4 digits",
+      "Same village",
+    ],
     status: "PENDING",
     resolved_by: null,
     resolved_at: null,
@@ -997,8 +1041,130 @@ export const MOCK_SPLINK_CANDIDATES: SplinkCandidate[] = [
     right_child_name: "Rohan Veladi",
     right_mother_name: "Suman Veladi",
     right_dob: "2025-05-12",
+    left_summary: {
+      awc_id: "AWC-GDC-001",
+      awc_name: "Aheri Central AWC",
+      measurement_count: 8,
+      handover_count: 4,
+      active_case_count: 1,
+      consent_verified: true,
+      rch_linked: true,
+      registered_at: "2025-06-04",
+      last_visit_at: "2026-11-26",
+    },
+    right_summary: {
+      awc_id: "AWC-GDC-004",
+      awc_name: "Etapalli East AWC",
+      measurement_count: 1,
+      handover_count: 0,
+      active_case_count: 0,
+      consent_verified: false,
+      rch_linked: false,
+      registered_at: "2026-10-12",
+      last_visit_at: "2026-10-12",
+    },
+  },
+  {
+    view: "supervisor",
+    review_id: "SPL-GDC-002",
+    left_pseudonym_id: "PS-GDC-604C21",
+    right_pseudonym_id: "PS-GDC-619D08",
+    match_probability: 0.84,
+    comparison_scores: {
+      village_match: true,
+      phonetic_surname_jaro: 0.94,
+      dob_year_match: true,
+      phone_last4_match: true,
+    },
+    match_reasons: [
+      "Mother name 94% match",
+      "Exact DOB match",
+      "Same phone last 4 digits",
+      "Same sector",
+    ],
+    status: "PENDING",
+    resolved_by: null,
+    resolved_at: null,
+    left_child_name: "Kavya Madavi",
+    left_mother_name: "Laxmi Madavi",
+    left_dob: "2024-09-14",
+    right_child_name: "Kavya P. Madavi",
+    right_mother_name: "Laxmi Madavi",
+    right_dob: "2024-09-14",
+    left_summary: {
+      awc_id: "AWC-GDC-002",
+      awc_name: "Aheri Pada AWC",
+      measurement_count: 2,
+      handover_count: 1,
+      active_case_count: 0,
+      consent_verified: false,
+      rch_linked: false,
+      registered_at: "2026-07-19",
+      last_visit_at: "2026-09-02",
+    },
+    right_summary: {
+      awc_id: "AWC-GDC-002",
+      awc_name: "Aheri Pada AWC",
+      measurement_count: 11,
+      handover_count: 6,
+      active_case_count: 1,
+      consent_verified: true,
+      rch_linked: true,
+      registered_at: "2024-10-08",
+      last_visit_at: "2026-12-01",
+    },
   },
 ];
+
+const MOCK_SPLINK_RUN_EXTRA: SplinkCandidate = {
+  view: "supervisor",
+  review_id: "SPL-GDC-003",
+  left_pseudonym_id: "PS-GDC-701F12",
+  right_pseudonym_id: "PS-GDC-709A44",
+  match_probability: 0.81,
+  comparison_scores: {
+    village_match: true,
+    phonetic_surname_jaro: 0.9,
+    dob_year_match: true,
+    phone_last4_match: false,
+  },
+  match_reasons: [
+    "Child name 92% match",
+    "DOB within 3 days",
+    "Same sector",
+  ],
+  status: "PENDING",
+  resolved_by: null,
+  resolved_at: null,
+  left_child_name: "Aarav Meshram",
+  left_mother_name: "Priya Meshram",
+  left_dob: "2025-01-18",
+  right_child_name: "Aarav Meshram",
+  right_mother_name: "Priya K. Meshram",
+  right_dob: "2025-01-21",
+  left_summary: {
+    awc_id: "AWC-GDC-003",
+    awc_name: "Mulchera AWC",
+    measurement_count: 6,
+    handover_count: 3,
+    active_case_count: 0,
+    consent_verified: true,
+    rch_linked: true,
+    registered_at: "2025-02-15",
+    last_visit_at: "2026-11-18",
+  },
+  right_summary: {
+    awc_id: "AWC-GDC-005",
+    awc_name: "Bhamragad AWC",
+    measurement_count: 1,
+    handover_count: 1,
+    active_case_count: 0,
+    consent_verified: false,
+    rch_linked: false,
+    registered_at: "2026-11-01",
+    last_visit_at: "2026-11-01",
+  },
+};
 
 export const MOCK_SPLINK_QUEUE: SplinkQueueResponse = {
   items: MOCK_SPLINK_CANDIDATES,
@@ -1878,6 +2044,94 @@ function isPhcConsentActive(pseudonymId: string): boolean {
   return pseudonymId !== "PS-GDC-412F9A" && pseudonymId !== "PS-GDC-904R1V";
 }
 
+let mockTriageState: BlockTriageStateResponse = {
+  ...MOCK_BLOCK_TRIAGE_STATE,
+};
+
+function buildMockSupplyForecast(): SuppressedSupplyForecastRow[] {
+  const { balances, openOrders } = getMockStockState();
+  const orderQtyFor = (code: string) =>
+    openOrders
+      .filter((o) => o.item_type === code)
+      .reduce((sum, o) => sum + Math.max(0, o.requested_qty - o.received_qty), 0);
+
+  const makeItems = (
+    inStockMap: Record<string, number>,
+    targetMap: Record<string, number | "<5">,
+    orders: Record<string, number>,
+  ): SupplyItemSnapshot[] =>
+    (["RUTF", "IFA", "F75_F100", "ORS_ZINC"] as const).map((code) => {
+      const in_stock = inStockMap[code] ?? 0;
+      const min_threshold = MOCK_LOW_STOCK_THRESHOLDS[code] ?? 20;
+      const target_stock = targetMap[code];
+      const on_order_qty = orders[code] ?? 0;
+      const recommended_order_qty =
+        typeof target_stock === "number" ? Math.max(0, target_stock - in_stock - on_order_qty) : "<5";
+      return {
+        item_code: code,
+        display_name: MOCK_STOCK_DISPLAY_NAMES[code] ?? code,
+        in_stock,
+        min_threshold,
+        target_stock,
+        on_order_qty,
+        recommended_order_qty,
+        is_low_stock: in_stock < min_threshold,
+      };
+    });
+
+  const gdcRutf = balances.RUTF ?? 0;
+  const gdcIfa = balances.IFA ?? 0;
+  const gdcF75 = balances.F75_F100 ?? 0;
+  const gdcOrs = balances.ORS_ZINC ?? 0;
+  const gdcItems = makeItems(
+    { RUTF: gdcRutf, IFA: gdcIfa, F75_F100: gdcF75, ORS_ZINC: gdcOrs },
+    { RUTF: 1050, IFA: 210, F75_F100: "<5", ORS_ZINC: "<5" },
+    {
+      RUTF: orderQtyFor("RUTF"),
+      IFA: orderQtyFor("IFA"),
+      F75_F100: orderQtyFor("F75_F100"),
+      ORS_ZINC: orderQtyFor("ORS_ZINC"),
+    },
+  );
+  const gdcRutfDays = Math.round((gdcRutf / (1050 / 30)) * 10) / 10;
+  const gdcIfaDays = Math.round((gdcIfa / (210 / 30)) * 10) / 10;
+
+  const chItems = makeItems(
+    { RUTF: 720, IFA: 140, F75_F100: 24, ORS_ZINC: 32 },
+    { RUTF: 675, IFA: 330, F75_F100: 60, ORS_ZINC: 25 },
+    {},
+  );
+  const ahItems = makeItems(
+    { RUTF: 600, IFA: 300, F75_F100: 20, ORS_ZINC: 30 },
+    { RUTF: 450, IFA: 240, F75_F100: 40, ORS_ZINC: "<5" },
+    {},
+  );
+
+  return [
+    {
+      ...MOCK_SUPPLY_FORECAST[0],
+      current_rutf_stock: gdcRutf,
+      current_ifa_stock: gdcIfa,
+      rutf_days_of_stock: gdcRutfDays,
+      ifa_days_of_stock: gdcIfaDays,
+      rutf_stockout_alert: gdcRutf < MOCK_LOW_STOCK_THRESHOLDS.RUTF,
+      ifa_stockout_alert: gdcIfa < MOCK_LOW_STOCK_THRESHOLDS.IFA,
+      items: gdcItems,
+      low_stock_items_count: gdcItems.filter((i) => i.is_low_stock).length,
+    },
+    {
+      ...MOCK_SUPPLY_FORECAST[1],
+      items: chItems,
+      low_stock_items_count: chItems.filter((i) => i.is_low_stock).length,
+    },
+    {
+      ...MOCK_SUPPLY_FORECAST[2],
+      items: ahItems,
+      low_stock_items_count: ahItems.filter((i) => i.is_low_stock).length,
+    },
+  ];
+}
+
 function getLiveMockCases(): CaseNamedListItem[] {
   return MOCK_CASES.map((item) => {
     const patch = mockChanges.get(item.case_id);
@@ -1889,6 +2143,8 @@ function getLiveMockCases(): CaseNamedListItem[] {
       care_level: patch.care_level ?? item.care_level,
       is_express_lane: patch.is_express_lane ?? item.is_express_lane,
       is_overflow_queue: patch.is_overflow_queue ?? item.is_overflow_queue,
+      escalation_level: patch.escalation_level ?? item.escalation_level,
+      owner_role: patch.owner_role ?? item.owner_role,
       acknowledged_at: patch.acknowledged_at !== undefined ? patch.acknowledged_at : item.acknowledged_at,
     };
   });
@@ -1909,6 +2165,7 @@ function mockInbox(role: Role): PhcInboxResponse {
         status: "REDACTED",
         tier1_primary_flag: "REDACTED",
         care_level: "REDACTED",
+        escalation_level: known?.escalation_level ?? seed.escalation_level,
         acknowledged_at: known?.acknowledged_at ?? seed.acknowledged_at,
         consent_active: false,
         child_name: null,
@@ -1921,6 +2178,7 @@ function mockInbox(role: Role): PhcInboxResponse {
       status: (known?.status ?? seed.status) as PhcInboxItem["status"],
       tier1_primary_flag: (known?.tier1_primary_flag ?? seed.tier1_primary_flag) as PhcInboxItem["tier1_primary_flag"],
       care_level: (known?.care_level ?? seed.care_level) as PhcInboxItem["care_level"],
+      escalation_level: known?.escalation_level ?? seed.escalation_level,
       acknowledged_at: known?.acknowledged_at ?? seed.acknowledged_at,
       consent_active: hidden ? null : consented,
       child_name: hidden ? null : (known?.child_name ?? seed.child_name),
@@ -1928,11 +2186,23 @@ function mockInbox(role: Role): PhcInboxResponse {
     };
   };
 
+  const baseExpress = MOCK_PHC_INBOX.express_lane.map(projectItem).filter(Boolean) as PhcInboxItem[];
+  const baseOverflow = MOCK_PHC_INBOX.same_day_overflow.map(projectItem).filter(Boolean) as PhcInboxItem[];
+  const baseRoutine = MOCK_PHC_INBOX.routine_referrals.map(projectItem).filter(Boolean) as PhcInboxItem[];
+  const cap = MOCK_PHC_INBOX.daily_cap_limit;
+  const expressLane = mockTriageState.batch_triage_active ? [] : baseExpress.slice(0, cap);
+  const overflowed = mockTriageState.batch_triage_active ? baseExpress : baseExpress.slice(cap);
+  const sameDayOverflow = [...baseOverflow, ...overflowed];
+
   return {
     ...MOCK_PHC_INBOX,
-    express_lane: MOCK_PHC_INBOX.express_lane.map(projectItem).filter(Boolean) as PhcInboxItem[],
-    same_day_overflow: MOCK_PHC_INBOX.same_day_overflow.map(projectItem).filter(Boolean) as PhcInboxItem[],
-    routine_referrals: MOCK_PHC_INBOX.routine_referrals.map(projectItem).filter(Boolean) as PhcInboxItem[],
+    express_lane: expressLane,
+    same_day_overflow: sameDayOverflow,
+    routine_referrals: baseRoutine,
+    daily_cap_used: expressLane.length,
+    batch_triage_active: mockTriageState.batch_triage_active,
+    shadow_mode_until: mockTriageState.shadow_mode_until,
+    shadow_mode_active: Boolean(mockTriageState.shadow_mode_until),
   };
 }
 
@@ -2017,6 +2287,7 @@ const MOCK_CHILD_AGE: Record<string, { sex: string; dob: string; school_going_fl
   "PS-GDC-515A1C": { sex: "M", dob: "2024-02-10", school_going_flag: false },
   "PS-GDC-616B2D": { sex: "F", dob: "2022-08-05", school_going_flag: true },
   "PS-GDC-717C3E": { sex: "M", dob: "2026-07-02", school_going_flag: false },
+  "PS-GDC-1010NR": { sex: "M", dob: "2025-08-14", school_going_flag: false },
   "PS-GDC-818D4F": { sex: "F", dob: "2021-12-15", school_going_flag: true },
   "PS-GDC-904R1V": { sex: "M", dob: "2025-07-10", school_going_flag: false },
 };
@@ -2133,6 +2404,7 @@ function withMockRecords(item: HandoverEvent): HandoverEvent {
 }
 
 const SPLINK_DONE_KEY = "ps:mock:splink-resolved";
+const SPLINK_EXTRA_KEY = "ps:mock:splink-discovered";
 
 /** "Same child?" pairs already joined or kept apart on this phone. */
 function splinkResolved(): string[] {
@@ -2141,6 +2413,16 @@ function splinkResolved(): string[] {
   } catch {
     return [];
   }
+}
+
+function splinkCandidates(): SplinkCandidate[] {
+  let hasExtra = false;
+  try {
+    hasExtra = localStorage.getItem(SPLINK_EXTRA_KEY) === "1";
+  } catch {
+    hasExtra = false;
+  }
+  return hasExtra ? [...MOCK_SPLINK_CANDIDATES, MOCK_SPLINK_RUN_EXTRA] : MOCK_SPLINK_CANDIDATES;
 }
 
 const MEASURED_KEY = "ps:mock:measurements";
@@ -2404,6 +2686,7 @@ function mockCase(caseId: string): CaseNamedResponse {
   return {
     ...MOCK_CASE_DETAIL,
     ...[...MOCK_CASES, ...SECTOR_SAMPLE.cases].find((item) => item.case_id === caseId),
+    ...MOCK_NRC_SEED[caseId],
     case_id: caseId,
     ...mockChanges.get(caseId),
   };
@@ -2589,7 +2872,7 @@ export function getMockFixture<T>(
         child_name: MOCK_BENEFICIARY_DETAIL.child_name,
         mother_name: MOCK_BENEFICIARY_DETAIL.mother_name,
         guardian_phone: MOCK_BENEFICIARY_DETAIL.guardian_phone,
-        dob: MOCK_BENEFICIARY_DETAIL.dob,
+        dob: MOCK_CHILD_AGE[benMatch[1]]?.dob ?? MOCK_BENEFICIARY_DETAIL.dob,
         clinical_summary: "Consented referral record (RESIDENT)",
       } as T;
     }
@@ -2597,12 +2880,40 @@ export function getMockFixture<T>(
   }
 
   if (m === "POST" && normalized === "/api/v1/splink/run") {
-    return MOCK_SPLINK_RUN as T;
+    try {
+      localStorage.setItem(SPLINK_EXTRA_KEY, "1");
+    } catch {
+      // The demo keeps working without storage.
+    }
+    let done = splinkResolved();
+    let all = splinkCandidates();
+    let open = all.filter((c) => !done.includes(c.review_id));
+    if (open.length === 0) {
+      done = done.filter((id) => id !== MOCK_SPLINK_RUN_EXTRA.review_id);
+      try {
+        localStorage.setItem(SPLINK_DONE_KEY, JSON.stringify(done));
+      } catch {
+        // Ignore storage error in private mode.
+      }
+      all = splinkCandidates();
+      open = all.filter((c) => !done.includes(c.review_id));
+    }
+    return {
+      ...MOCK_SPLINK_RUN,
+      queued_for_review_count: open.length,
+      queued_reviews: open.map((c) => ({
+        review_id: c.review_id,
+        left_pseudonym_id: c.left_pseudonym_id,
+        right_pseudonym_id: c.right_pseudonym_id,
+        match_probability: c.match_probability,
+        status: c.status,
+      })),
+    } as T;
   }
   if (m === "GET" && normalized === "/api/v1/splink/queue") {
     // A pair that was joined or kept apart leaves the "to check" list.
     const done = splinkResolved();
-    const open = MOCK_SPLINK_CANDIDATES.filter((c) => !done.includes(c.review_id));
+    const open = splinkCandidates().filter((c) => !done.includes(c.review_id));
     if (effectiveRole === "CDPO") {
       return {
         items: open.map((c) => ({
@@ -2612,15 +2923,17 @@ export function getMockFixture<T>(
           right_pseudonym_id: c.right_pseudonym_id,
           match_probability: c.match_probability,
           comparison_scores: c.comparison_scores,
+          match_reasons: c.match_reasons ?? [],
           status: c.status,
           resolved_by: c.resolved_by,
           resolved_at: c.resolved_at,
+          left_summary: c.left_summary ?? null,
+          right_summary: c.right_summary ?? null,
         })),
         total: open.length,
       } as T;
     }
-    const items = MOCK_SPLINK_QUEUE.items.filter((c) => !done.includes(c.review_id));
-    return { ...MOCK_SPLINK_QUEUE, items, total: items.length } as T;
+    return { items: open, total: open.length } as T;
   }
   const splinkResolveMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/splink\/([^/]+)\/resolve$/) : null;
@@ -2788,13 +3101,36 @@ export function getMockFixture<T>(
     }
     return projectCaseDetailForRole(mockCase(matched.case_id), effectiveRole) as T;
   }
-  if (m === "POST" && (normalized === "/api/v1/cdpo/shadow-mode" || normalized === "/api/v1/cdpo/batch-triage")) {
-    const { enabled, active } = mockBody(body);
-    return {
-      ...MOCK_BLOCK_TRIAGE_STATE,
-      shadow_mode_until: enabled === true ? "2026-12-12T10:50:00Z" : null,
+  if (m === "POST" && normalized === "/api/v1/cdpo/shadow-mode") {
+    const { enabled, duration_days, reason } = mockBody(body);
+    const cleaned = typeof reason === "string" ? reason.trim() : "";
+    if (enabled === true && cleaned.replace(/\s+/g, "").length < 5) {
+      throw new MockHttpError(422, "Governance reason (at least 5 characters) is required when enabling Quiet Mode");
+    }
+    const days = typeof duration_days === "number" ? duration_days : 14;
+    mockTriageState = {
+      ...mockTriageState,
+      shadow_mode_until: enabled === true ? new Date(Date.now() + days * 86_400_000).toISOString() : null,
+      reason: cleaned || null,
+      updated_at: new Date().toISOString(),
+    };
+    return mockTriageState as T;
+  }
+  if (m === "POST" && normalized === "/api/v1/cdpo/batch-triage") {
+    const { active, duration_hours, reason } = mockBody(body);
+    const cleaned = typeof reason === "string" ? reason.trim() : "";
+    if (active === true && cleaned.replace(/\s+/g, "").length < 5) {
+      throw new MockHttpError(422, "Governance reason (at least 5 characters) is required when enabling Group Mode");
+    }
+    const hours = typeof duration_hours === "number" ? duration_hours : 24;
+    mockTriageState = {
+      ...mockTriageState,
       batch_triage_active: active === true,
-    } as T;
+      batch_triage_expires_at: active === true ? new Date(Date.now() + hours * 3_600_000).toISOString() : null,
+      reason: cleaned || null,
+      updated_at: new Date().toISOString(),
+    };
+    return mockTriageState as T;
   }
 
   const caseTimelineMatch =
@@ -2850,11 +3186,65 @@ export function getMockFixture<T>(
   const caseAckMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/acknowledge$/) : null;
   if (caseAckMatch) {
+    if (effectiveRole !== "PHC_MO" && effectiveRole !== "SUPERVISOR") {
+      throw new MockHttpError(403, `Role ${effectiveRole} cannot acknowledge clinical SLA`);
+    }
     const cid = decodeURIComponent(caseAckMatch[1]);
     return projectCaseDetailForRole(
       changeMockCase(cid, { acknowledged_at: new Date().toISOString() }),
       effectiveRole,
     ) as T;
+  }
+  const caseEscAckMatch =
+    m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/acknowledge-escalation$/) : null;
+  if (caseEscAckMatch) {
+    if (effectiveRole !== "CDPO") {
+      throw new MockHttpError(403, "Only CDPO may acknowledge escalated cases");
+    }
+    const cid = decodeURIComponent(caseEscAckMatch[1]);
+    const current = mockCase(cid);
+    if (current.escalation_level < 2 && current.owner_role !== "CDPO") {
+      throw new MockHttpError(409, "Case is not escalated to CDPO");
+    }
+    return {
+      case_id: current.case_id,
+      pseudonym_id: current.pseudonym_id,
+      status: current.status,
+      escalation_level: current.escalation_level,
+      owner_role: current.owner_role ?? "CDPO",
+      acknowledged_at: current.acknowledged_at,
+      escalation_acknowledged_at: new Date().toISOString(),
+      escalation_acknowledged_by: "CDPO-GDC-0004",
+      event_type: "CDPO_ESCALATION_ACK",
+      admin_actions: ["Nudge Supervisor/PHC", "Log Watch Action"],
+      idempotent_replay: false,
+    } as T;
+  }
+  const caseWatchActionMatch =
+    m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/watch-action$/) : null;
+  if (caseWatchActionMatch) {
+    if (effectiveRole !== "CDPO" && effectiveRole !== "SUPERVISOR") {
+      throw new MockHttpError(403, "Only CDPO or SUPERVISOR may log watch actions");
+    }
+    const cid = decodeURIComponent(caseWatchActionMatch[1]);
+    const req = mockBody(body);
+    const notes = typeof req.notes === "string" ? req.notes.trim() : "";
+    if (!notes) {
+      throw new MockHttpError(422, "notes cannot be empty");
+    }
+    const current = mockCase(cid);
+    return {
+      event_id: `ce-mock-${Date.now()}`,
+      case_id: current.case_id,
+      action_type: String(req.action_type ?? "LOG_WATCH_ACTION") as "NUDGE_SUPERVISOR" | "NUDGE_PHC" | "LOG_WATCH_ACTION",
+      notes,
+      actor_id: effectiveRole === "CDPO" ? "CDPO-GDC-0004" : "SUP-GDC-0031",
+      actor_role: effectiveRole,
+      sla_due_at: current.sla_due_at ?? new Date().toISOString(),
+      acknowledged_at: current.acknowledged_at,
+      logged_at: new Date().toISOString(),
+      idempotent_replay: false,
+    } as T;
   }
   const caseDischargeMatch =
     m === "POST" ? normalized.match(/^\/api\/v1\/cases\/([^/]+)\/discharge$/) : null;
@@ -3404,14 +3794,22 @@ export function getMockFixture<T>(
     const clearance = String(req.clearance_status ?? "UNDER_STABILIZATION") as "REFERRED" | "UNDER_STABILIZATION" | "STABILIZED" | "FRU_REFERRED" | "CLEARED";
     const note = String(req.note ?? "");
     const nowIso = new Date().toISOString();
-    if (target && (action === "IV_IRON_SUCROSE" || action === "BLOOD_TRANSFUSION" || action === "FRU_REFERRAL")) {
-      updateAncAlert(
-        target.anc_id,
-        action,
-        note,
-        clearance === "CLEARED" ? "STABILIZED" : (clearance as "REFERRED" | "UNDER_STABILIZATION" | "STABILIZED" | "FRU_REFERRED"),
-        "demo-mo-01",
-      );
+    if (target) {
+      // Mirrors the backend gates: "Cleared" needs safe updated vitals, notes and the doctor's confirmation.
+      const hb = typeof req.hb_g_dl === "number" ? req.hb_g_dl : null;
+      const bp = /^(\d{2,3})\/(\d{2,3})$/.exec(String(req.bp_mmhg ?? ""));
+      if (clearance === "CLEARED") {
+        const unsafe =
+          hb === null || hb < 7 || !bp || Number(bp[1]) >= 140 || Number(bp[2]) >= 90 || note.trim().length < 5 || req.doctor_confirmed !== true;
+        if (unsafe) throw { status: 422, detail: "Cannot clear: update Hb and BP to safe values, add notes and confirm." };
+      }
+      if (clearance === "FRU_REFERRED" && (note.trim().length < 5 || String(req.referral_reason ?? "").trim().length < 5)) {
+        throw { status: 422, detail: "FRU referral needs clinical notes and a referral reason." };
+      }
+      updateAncAlert(target.anc_id, action, note, clearance, "demo-mo-01", {
+        hb_g_dl: hb,
+        bp_mmhg: bp ? `${bp[1]}/${bp[2]}` : null,
+      });
     }
     return {
       intervention_id: target?.anc_id ?? String(req.intervention_id ?? `ANCI-${Date.now()}`),
@@ -3724,7 +4122,7 @@ export function getMockFixture<T>(
     (normalized === "/api/v1/analytics/supply-forecast" ||
       normalized === "/api/v1/analytics/supply-forecast/suppressed")
   ) {
-    return MOCK_SUPPLY_FORECAST as T;
+    return buildMockSupplyForecast() as T;
   }
   if (m === "GET" && normalized === "/api/v1/analytics/nfhs-benchmarks") {
     return {
@@ -3844,6 +4242,7 @@ export function getMockFixture<T>(
     return mockSwitch as T;
   }
   if (m === "POST" && normalized === "/api/v1/demo/time-warp") {
+    changeMockCase("CASE-GDC-001", { escalation_level: 2, owner_role: "CDPO" });
     return MOCK_DEMO_TIME_WARP as T;
   }
   if (m === "POST" && normalized === "/api/v1/demo/reset") {
@@ -3853,6 +4252,14 @@ export function getMockFixture<T>(
     mockHandoverQrState.clear();
     mockHandoverQrState.set("HO-GDC-001", true);
     mockHandoverQrState.set("HO-GDC-002", false);
+    mockTriageState = { ...MOCK_BLOCK_TRIAGE_STATE };
+    resetMockStock();
+    try {
+      localStorage.removeItem(SPLINK_DONE_KEY);
+      localStorage.removeItem(SPLINK_EXTRA_KEY);
+    } catch {
+      // Ignore storage error in private mode.
+    }
     writeMockJson(CONSENT_KEY, defaultConsentsMap());
     resetPortalState();
     return MOCK_DEMO_RESET as T;

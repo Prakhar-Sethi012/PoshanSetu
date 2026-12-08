@@ -16,6 +16,7 @@ import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { dueState, flagTone, personName } from "../../frontline/people";
 import { AncManagementList } from "./AncManagement";
+import { isArrivalVerified, statusShowsArrival } from "./verified";
 
 type DoctorInboxTab = "express" | "all" | "anc";
 
@@ -199,6 +200,9 @@ function ReferralList({
       {items.map((item) => {
         const redacted = item.status === "REDACTED" || item.consent_active === false;
         const due = dueState(item.sla_due_at, now);
+        // Triage opens only after the referral slip is verified at the PHC.
+        const arrived = statusShowsArrival(String(item.status)) || isArrivalVerified(item.case_id);
+        const scanLink = `/doctor/scan?case=${encodeURIComponent(item.case_id)}`;
         return (
           <article key={item.case_id} className="card flex flex-col gap-3 p-4">
             <div>
@@ -232,20 +236,19 @@ function ReferralList({
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <Link
-                to={`/doctor/triage/${encodeURIComponent(item.case_id)}`}
-                className="btn-primary text-sm"
-              >
-                {t("doctor.open_triage")}
-              </Link>
-              {item.status === "REFERRED" || redacted ? (
+              {arrived ? (
                 <Link
-                  to={`/doctor/scan?case=${encodeURIComponent(item.case_id)}`}
-                  className="btn-outline text-sm"
+                  to={`/doctor/triage/${encodeURIComponent(item.case_id)}`}
+                  className="btn-primary text-sm"
                 >
+                  {t("doctor.open_triage")}
+                </Link>
+              ) : (
+                <Link to={scanLink} className="btn-primary text-sm">
                   {t("doctor.verify_slip")}
                 </Link>
-              ) : !item.acknowledged_at ? (
+              )}
+              {!item.acknowledged_at ? (
                 <button
                   type="button"
                   disabled={busy}

@@ -74,7 +74,6 @@ import DoctorTriagePage from "./portals/oversight/doctor/DoctorTriagePage";
 import { DpoHome, RecordsPage } from "./portals/oversight/dpo/DpoPages";
 import { ArrivalPage, DischargePage, InboxPage, OfficerCasePage } from "./portals/oversight/phc/PhcPages";
 import {
-  PacketQrPage,
   QualityPage,
   RationReportPage,
   SameChildCheckPage,
@@ -211,7 +210,6 @@ export default function App() {
           <Route path="/same-child" element={<SameChildPage />} />
           <Route path="/same-child/:reviewId" element={<SameChildCheckPage />} />
           <Route path="/upload" element={<UploadPage />} />
-          <Route path="/packet-qr" element={<PacketQrPage />} />
           <Route path="/ration-report" element={<RationReportPage />} />
           <Route path="/centre-report" element={<CentreReportListPage />} />
           <Route path="/centre-report/:awc" element={<CentreReportPage />} />

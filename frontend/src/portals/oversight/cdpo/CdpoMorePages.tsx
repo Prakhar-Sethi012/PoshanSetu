@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
+import { apiClient } from "../../../api/client";
+import { phase3Client } from "../../../api/phase3Client";
+import type { FraudAlertItem, GrievanceTicketResponse } from "../../../api/phase3Types";
+import type { CaseListResponse, CaseWorklistItem } from "../../../api/types";
 import {
   computeCdpoIncentives,
   createCdpoAwc,
@@ -1645,22 +1650,69 @@ export function LegacyStaffPage() {
   );
 }
 
-const CDPO_ACTION_TYPES: CdpoWatchActionType[] = [
-  "ISSUE_NOTICE",
-  "APPROVE_RATION_OVERRIDE",
-  "ASSIGN_RELIEF_WORKER",
-  "ROUTE_TO_NRC_MO",
-  "PAUSE_AUTO_ROUTING",
+const CDPO_ACTION_OPTIONS: Array<{
+  value: CdpoWatchActionType;
+  label: string;
+  badge: string;
+}> = [
+  { value: "ISSUE_NOTICE", label: "Issue Corrective Notice", badge: "Corrective Notice" },
+  { value: "ROUTE_TO_NRC_MO", label: "Nudge Supervisor / PHC", badge: "Nudge Supervisor / PHC" },
+  { value: "ASSIGN_RELIEF_WORKER", label: "Schedule Centre Inspection", badge: "Centre Inspection" },
+  { value: "APPROVE_RATION_OVERRIDE", label: "Flag Fraud / Ration Audit", badge: "Fraud / Ration Audit" },
+  { value: "PAUSE_AUTO_ROUTING", label: "Log Governance Note", badge: "Governance Note" },
 ];
+
+const RISK_TAG_LABELS: Record<string, string> = {
+  LOW_SUPERVISION_SCORE: "Low Supervision Score",
+  OPEN_FRAUD_ALERT: "Open Fraud Alert",
+  OVERDUE_ESCALATED_CASE: "Overdue Escalated Case",
+  OPEN_GRIEVANCE: "Open Grievance",
+  HIGH_SAM_BURDEN: "High SAM Burden",
+};
+
+function formatEnumFallback(raw: string): string {
+  return raw
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
+}
+
+function formatRiskTag(tag: string): string {
+  return RISK_TAG_LABELS[tag] ?? formatEnumFallback(tag);
+}
+
+function formatWatchActionType(actionType: string): string {
+  return (
+    CDPO_ACTION_OPTIONS.find((opt) => opt.value === actionType)?.badge ??
+    formatEnumFallback(actionType)
+  );
+}
 
 function requestError(error: unknown): string {
   return error instanceof Error ? error.message : "The request could not be completed.";
 }
 
+type RelatedIssueOption = {
+  key: string;
+  label: string;
+  awc_id: string | null;
+  case_id?: string;
+  handover_id?: string;
+  grievance_id?: string;
+};
+
 export function WatchPage() {
+  const { toast } = useStitch();
   const [watchList, setWatchList] = useState<CdpoWatchListItem[]>([]);
   const [actions, setActions] = useState<CdpoWatchAction[]>([]);
+  const [awcs, setAwcs] = useState<AwcDirectoryItem[]>([]);
+  const [staff, setStaff] = useState<CdpoStaffItem[]>([]);
+  const [cases, setCases] = useState<CaseWorklistItem[]>([]);
+  const [fraudAlerts, setFraudAlerts] = useState<FraudAlertItem[]>([]);
+  const [grievances, setGrievances] = useState<GrievanceTicketResponse[]>([]);
   const [showForm, setShowForm] = useState(false);
+  const [selectedIssueKey, setSelectedIssueKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [form, setForm] = useState<CdpoWatchActionCreate>({
@@ -1671,12 +1723,25 @@ export function WatchPage() {
   const refresh = async () => {
     setError("");
     try {
-      const [list, actionRows] = await Promise.all([
-        getCdpoWatchList(),
-        listCdpoWatchActions(),
-      ]);
+      const [list, actionRows, awcRows, staffRows, caseRes, fraudRows, grievanceRows] =
+        await Promise.all([
+          getCdpoWatchList(),
+          listCdpoWatchActions(),
+          listCdpoAwcs().catch(() => [] as AwcDirectoryItem[]),
+          listCdpoStaff({ active_only: true }).catch(() => [] as CdpoStaffItem[]),
+          apiClient
+            .get<CaseListResponse>("/api/v1/cases?limit=100")
+            .catch(() => ({ items: [] }) as Pick<CaseListResponse, "items">),
+          phase3Client.listFraudAlerts("OPEN").catch(() => [] as FraudAlertItem[]),
+          phase3Client.listOversightGrievances().catch(() => [] as GrievanceTicketResponse[]),
+        ]);
       setWatchList(list);
       setActions(actionRows);
+      setAwcs(awcRows);
+      setStaff(staffRows);
+      setCases(caseRes.items ?? []);
+      setFraudAlerts(fraudRows);
+      setGrievances(grievanceRows);
     } catch (loadError) {
       setError(requestError(loadError));
     }
@@ -1686,26 +1751,97 @@ export function WatchPage() {
     void refresh();
   }, []);
 
+  const awcNameById = new Map(
+    awcs.map((awc) => [awc.awc_id, awc.awc_name] as const),
+  );
+  for (const item of watchList) {
+    if (!awcNameById.has(item.awc_id)) {
+      awcNameById.set(item.awc_id, item.awc_name);
+    }
+  }
+
+  const issueOptions: RelatedIssueOption[] = [
+    ...cases
+      .filter((c) => !c.status.startsWith("CLOSED_"))
+      .map((c) => ({
+        key: `case:${c.case_id}`,
+        label: `Case ${c.case_id} · ${formatEnumFallback(c.tier1_primary_flag)} (${c.pseudonym_id})`,
+        awc_id: c.awc_id,
+        case_id: c.case_id,
+      })),
+    ...fraudAlerts
+      .filter((a) => a.status === "OPEN")
+      .map((a) => ({
+        key: a.handover_id ? `handover:${a.handover_id}` : `alert:${a.alert_id}`,
+        label: `Fraud Alert ${a.alert_id} · ${formatEnumFallback(a.indicator_code)}`,
+        awc_id: a.awc_id,
+        handover_id: a.handover_id ?? undefined,
+      })),
+    ...grievances
+      .filter((g) => g.status !== "RESOLVED")
+      .map((g) => ({
+        key: `grievance:${g.ticket_id}`,
+        label: `Grievance ${g.ticket_id} · ${formatEnumFallback(g.category)}`,
+        awc_id: g.awc_id,
+        grievance_id: g.ticket_id,
+      })),
+  ];
+
+  const filteredIssues = form.awc_id
+    ? issueOptions.filter((issue) => issue.awc_id === form.awc_id)
+    : issueOptions;
+
+  const selectedAwcSector = form.awc_id
+    ? awcs.find((awc) => awc.awc_id === form.awc_id)?.sector_id
+    : undefined;
+  const matchingStaff = form.awc_id
+    ? staff.filter(
+        (person) =>
+          person.awc_id === form.awc_id ||
+          (selectedAwcSector && person.sector_id === selectedAwcSector) ||
+          person.role === "SUPERVISOR",
+      )
+    : staff;
+
+  const openModalForAwc = (awcId?: string) => {
+    setError("");
+    setSelectedIssueKey("");
+    setForm({
+      action_type: "ISSUE_NOTICE",
+      awc_id: awcId ?? awcs[0]?.awc_id ?? watchList[0]?.awc_id ?? "",
+      reason: "",
+    });
+    setShowForm(true);
+  };
+
   const submitAction = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (form.reason.trim().length < 5) {
       setError("Enter a reason with at least 5 characters.");
       return;
     }
+    const chosenIssue = issueOptions.find((issue) => issue.key === selectedIssueKey);
+    const trimmedReason = form.reason.trim();
+    const finalReason =
+      chosenIssue?.grievance_id && !trimmedReason.includes(chosenIssue.grievance_id)
+        ? `[${chosenIssue.grievance_id}] ${trimmedReason}`
+        : trimmedReason;
     setBusy(true);
     setError("");
     try {
       await createCdpoWatchAction({
-        ...form,
-        reason: form.reason.trim(),
+        action_type: form.action_type,
+        reason: finalReason,
         awc_id: form.awc_id?.trim() || undefined,
-        case_id: form.case_id?.trim() || undefined,
-        handover_id: form.handover_id?.trim() || undefined,
+        case_id: chosenIssue?.case_id || form.case_id?.trim() || undefined,
+        handover_id: chosenIssue?.handover_id || form.handover_id?.trim() || undefined,
         target_user_id: form.target_user_id?.trim() || undefined,
       });
       setForm({ action_type: "ISSUE_NOTICE", reason: "" });
+      setSelectedIssueKey("");
       setShowForm(false);
       await refresh();
+      toast("Watch action logged.");
     } catch (submitError) {
       setError(requestError(submitError));
     } finally {
@@ -1717,7 +1853,7 @@ export function WatchPage() {
     <div className="font-outfit mx-auto flex min-h-screen w-full max-w-[480px] flex-col bg-[#F6F7F9] text-[#1E293B]">
       <Header title="Watch list & interventions" backTo="/home" action={<LanguageSelect />} />
       <main className="flex-1 space-y-4 p-4">
-        <button type="button" className="btn-primary w-full" onClick={() => setShowForm(true)}>
+        <button type="button" className="btn-primary w-full" onClick={() => openModalForAwc()}>
           Take Action
         </button>
         {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
@@ -1725,16 +1861,31 @@ export function WatchPage() {
           <h2 className="font-bold">AWCs requiring intervention ({watchList.length})</h2>
           {watchList.length === 0 && <p className="card p-4 text-sm text-muted">No AWCs are currently flagged.</p>}
           {watchList.map((item) => (
-            <article key={item.awc_id} className="card space-y-2 p-4">
-              <h3 className="font-bold">{item.awc_name} · {item.awc_id}</h3>
-              <div className="flex flex-wrap gap-2">
+            <article key={item.awc_id} className="card space-y-2.5 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-ink">{item.awc_name}</h3>
+                  <p className="text-xs text-muted">{item.awc_id}</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-outline shrink-0 px-3 py-1.5 text-sm"
+                  onClick={() => openModalForAwc(item.awc_id)}
+                >
+                  Take Action
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
                 {item.risk_tags.map((tag) => (
-                  <span key={tag} className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">{tag}</span>
+                  <span key={tag} className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">
+                    {formatRiskTag(tag)}
+                  </span>
                 ))}
               </div>
               {item.recent_watch_actions.map((action) => (
                 <p key={action.action_id} className="border-t border-line pt-2 text-sm">
-                  {action.action_type}: {action.reason}
+                  <span className="font-semibold">{formatWatchActionType(action.action_type)}:</span>{" "}
+                  {action.reason}
                 </p>
               ))}
             </article>
@@ -1742,13 +1893,27 @@ export function WatchPage() {
         </section>
         <section className="space-y-3">
           <h2 className="font-bold">Recent action log</h2>
-          {actions.map((action) => (
-            <article key={action.action_id} className="card p-3 text-sm">
-              <p className="font-bold">{action.action_type} · {action.awc_id ?? "Block-wide"}</p>
-              <p>{action.reason}</p>
-              <p className="text-muted">{new Date(action.created_at).toLocaleString()}</p>
-            </article>
-          ))}
+          {actions.length === 0 && <p className="card p-4 text-sm text-muted">No recent watch actions recorded.</p>}
+          {actions.map((action) => {
+            const centreLabel = action.awc_id
+              ? `${awcNameById.get(action.awc_id) ?? action.awc_id}`
+              : "Block-wide";
+            return (
+              <article key={action.action_id} className="card space-y-1 p-3.5 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-ink">{formatWatchActionType(action.action_type)}</span>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                    {centreLabel}
+                  </span>
+                </div>
+                <p className="text-ink">{action.reason}</p>
+                <p className="text-xs text-muted">
+                  {action.awc_id ? `${action.awc_id} · ` : ""}
+                  {new Date(action.created_at).toLocaleString()}
+                </p>
+              </article>
+            );
+          })}
         </section>
       </main>
       <BottomNav />
@@ -1760,25 +1925,85 @@ export function WatchPage() {
               <button type="button" className="btn-outline" onClick={() => setShowForm(false)}>Close</button>
             </div>
             <label className="block text-sm font-semibold">Action type
-              <select className="mt-1 w-full rounded-lg border border-line bg-card p-3" value={form.action_type}
-                onChange={(event) => setForm({ ...form, action_type: event.currentTarget.value as CdpoWatchActionType })}>
-                {CDPO_ACTION_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+              <select
+                className="mt-1 w-full rounded-lg border border-line bg-card p-3"
+                value={form.action_type}
+                onChange={(event) => setForm({ ...form, action_type: event.currentTarget.value as CdpoWatchActionType })}
+              >
+                {CDPO_ACTION_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </label>
-            {([
-              ["awc_id", "AWC ID"],
-              ["case_id", "Case ID"],
-              ["handover_id", "Handover ID"],
-              ["target_user_id", "Target user ID"],
-            ] as const).map(([field, label]) => (
-              <label key={field} className="block text-sm font-semibold">{label}
-                <input className="mt-1 w-full rounded-lg border border-line bg-card p-3" value={form[field] ?? ""}
-                  onChange={(event) => setForm({ ...form, [field]: event.currentTarget.value })} />
-              </label>
-            ))}
+            <label className="block text-sm font-semibold">Target AWC
+              <select
+                className="mt-1 w-full rounded-lg border border-line bg-card p-3"
+                value={form.awc_id ?? ""}
+                onChange={(event) => {
+                  const nextAwcId = event.currentTarget.value;
+                  setSelectedIssueKey("");
+                  setForm({
+                    ...form,
+                    awc_id: nextAwcId,
+                    case_id: undefined,
+                    handover_id: undefined,
+                    target_user_id: undefined,
+                  });
+                }}
+              >
+                <option value="">Block-wide (no specific centre)</option>
+                {awcs.map((awc) => (
+                  <option key={awc.awc_id} value={awc.awc_id}>
+                    {awc.awc_name} · {awc.awc_id}
+                  </option>
+                ))}
+                {watchList
+                  .filter((w) => !awcs.some((a) => a.awc_id === w.awc_id))
+                  .map((w) => (
+                    <option key={w.awc_id} value={w.awc_id}>
+                      {w.awc_name} · {w.awc_id}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="block text-sm font-semibold">Related Issue / Case / Grievance (optional)
+              <select
+                className="mt-1 w-full rounded-lg border border-line bg-card p-3"
+                value={selectedIssueKey}
+                onChange={(event) => setSelectedIssueKey(event.currentTarget.value)}
+              >
+                <option value="">None — Centre-level action</option>
+                {filteredIssues.map((issue) => (
+                  <option key={issue.key} value={issue.key}>
+                    {issue.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-sm font-semibold">Notify / Target Staff (optional)
+              <select
+                className="mt-1 w-full rounded-lg border border-line bg-card p-3"
+                value={form.target_user_id ?? ""}
+                onChange={(event) => setForm({ ...form, target_user_id: event.currentTarget.value || undefined })}
+              >
+                <option value="">None</option>
+                {matchingStaff.map((person) => (
+                  <option key={person.user_id} value={person.user_id}>
+                    {person.full_name ?? person.user_id} · {person.role}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="block text-sm font-semibold">Reason (minimum 5 characters)
-              <textarea className="mt-1 w-full rounded-lg border border-line bg-card p-3" rows={3} value={form.reason}
-                onChange={(event) => setForm({ ...form, reason: event.currentTarget.value })} />
+              <textarea
+                className="mt-1 w-full rounded-lg border border-line bg-card p-3"
+                rows={3}
+                placeholder="Describe inspection finding, follow-up ask, or governance note…"
+                value={form.reason}
+                onChange={(event) => setForm({ ...form, reason: event.currentTarget.value })}
+              />
             </label>
             {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
             <button type="submit" className="btn-primary w-full" disabled={busy}>
@@ -1792,6 +2017,8 @@ export function WatchPage() {
 }
 
 export function IncentivesPage() {
+  const [searchParams] = useSearchParams();
+  const statusFilter = searchParams.get("status") as IncentiveApprovalItem["status"] | null;
   const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
   const [items, setItems] = useState<IncentiveApprovalItem[]>([]);
   const [holdNotes, setHoldNotes] = useState<Record<string, string>>({});
@@ -1801,7 +2028,7 @@ export function IncentivesPage() {
   const refresh = async () => {
     setError("");
     try {
-      setItems(await listCdpoIncentives({ month }));
+      setItems(await listCdpoIncentives({ month, ...(statusFilter ? { status: statusFilter } : {}) }));
     } catch (loadError) {
       setError(requestError(loadError));
     }
@@ -1809,7 +2036,7 @@ export function IncentivesPage() {
 
   useEffect(() => {
     void refresh();
-  }, [month]);
+  }, [month, statusFilter]);
 
   const recompute = async () => {
     setBusy(true);
@@ -1949,8 +2176,10 @@ export function VisitLogsPage() {
 }
 
 export function StaffPage() {
+  const { toast } = useStitch();
   const [awcs, setAwcs] = useState<AwcDirectoryItem[]>([]);
   const [staff, setStaff] = useState<CdpoStaffItem[]>([]);
+  const [showRegisterAwc, setShowRegisterAwc] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [awcForm, setAwcForm] = useState<AwcCreateInput>({
@@ -1966,6 +2195,7 @@ export function StaffPage() {
     initial_mpin: "",
   });
   const [awcDrafts, setAwcDrafts] = useState<Record<string, { sector_id: string; phc_id: string }>>({});
+  const [customAwcFields, setCustomAwcFields] = useState<Record<string, { sector?: boolean; phc?: boolean }>>({});
   const [staffDrafts, setStaffDrafts] = useState<Record<string, string>>({});
   const [pinDrafts, setPinDrafts] = useState<Record<string, string>>({});
 
@@ -1987,6 +2217,24 @@ export function StaffPage() {
     void refresh();
   }, []);
 
+  const sectorOptions = Array.from(
+    new Set([
+      "GDC-SEC-01",
+      "GDC-SEC-02",
+      "GDC-SEC-03",
+      ...awcs.map((a) => a.sector_id).filter(Boolean),
+    ]),
+  ).sort();
+
+  const phcOptions = Array.from(
+    new Set([
+      "PHC-GDC-01",
+      "PHC-GDC-02",
+      "PHC-GDC-03",
+      ...awcs.map((a) => a.phc_id ?? "").filter(Boolean),
+    ]),
+  ).sort();
+
   const addAwc = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setBusy(true);
@@ -1994,7 +2242,9 @@ export function StaffPage() {
     try {
       await createCdpoAwc(awcForm);
       setAwcForm({ awc_id: "", awc_name: "", village_lgd_code: "", sector_id: "" });
+      setShowRegisterAwc(false);
       await refresh();
+      toast("AWC registered.");
     } catch (submitError) {
       setError(requestError(submitError));
     } finally {
@@ -2014,6 +2264,7 @@ export function StaffPage() {
       await createCdpoStaff(staffForm);
       setStaffForm({ user_id: "", role: "AWW", mobile: "", initial_mpin: "" });
       await refresh();
+      toast("Staff account created.");
     } catch (submitError) {
       setError(requestError(submitError));
     } finally {
@@ -2021,12 +2272,23 @@ export function StaffPage() {
     }
   };
 
-  const updateAwc = async (awc: AwcDirectoryItem, changes: AwcUpdateInput) => {
+  const updateAwc = async (awc: AwcDirectoryItem, changes: AwcUpdateInput, message: string) => {
     setBusy(true);
     setError("");
     try {
       await updateCdpoAwc(awc.awc_id, changes);
+      setAwcDrafts((prev) => {
+        const next = { ...prev };
+        delete next[awc.awc_id];
+        return next;
+      });
+      setCustomAwcFields((prev) => {
+        const next = { ...prev };
+        delete next[awc.awc_id];
+        return next;
+      });
       await refresh();
+      toast(message);
     } catch (updateError) {
       setError(requestError(updateError));
     } finally {
@@ -2034,12 +2296,13 @@ export function StaffPage() {
     }
   };
 
-  const updateStaff = async (person: CdpoStaffItem, changes: CdpoStaffUpdateInput) => {
+  const updateStaff = async (person: CdpoStaffItem, changes: CdpoStaffUpdateInput, message: string) => {
     setBusy(true);
     setError("");
     try {
       await updateCdpoStaff(person.user_id, changes);
       await refresh();
+      toast(message);
     } catch (updateError) {
       setError(requestError(updateError));
     } finally {
@@ -2058,6 +2321,7 @@ export function StaffPage() {
     try {
       await resetCdpoStaffMpin(person.user_id, pin);
       setPinDrafts({ ...pinDrafts, [person.user_id]: "" });
+      toast("Staff MPIN reset.");
     } catch (resetError) {
       setError(requestError(resetError));
     } finally {
@@ -2070,32 +2334,153 @@ export function StaffPage() {
       <Header title="AWC directory & staff administration" backTo="/home" action={<LanguageSelect />} />
       <main className="flex-1 space-y-4 p-4">
         {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-        <form onSubmit={(event) => void addAwc(event)} className="card space-y-3 p-4">
-          <h2 className="font-bold">Register AWC</h2>
-          <input required aria-label="AWC ID" placeholder="AWC ID" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.awc_id} onChange={(event) => setAwcForm({ ...awcForm, awc_id: event.currentTarget.value })} />
-          <input required aria-label="AWC name" placeholder="AWC name" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.awc_name} onChange={(event) => setAwcForm({ ...awcForm, awc_name: event.currentTarget.value })} />
-          <input required aria-label="Village LGD code" placeholder="Village LGD code" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.village_lgd_code} onChange={(event) => setAwcForm({ ...awcForm, village_lgd_code: event.currentTarget.value })} />
-          <input required aria-label="Sector ID" placeholder="Sector ID" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.sector_id} onChange={(event) => setAwcForm({ ...awcForm, sector_id: event.currentTarget.value })} />
-          <input aria-label="PHC ID" placeholder="PHC ID (optional)" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.phc_id ?? ""} onChange={(event) => setAwcForm({ ...awcForm, phc_id: event.currentTarget.value || null })} />
-          <button className="btn-primary w-full" disabled={busy}>Add AWC</button>
-        </form>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-bold">AWC directory ({awcs.length})</h2>
+          <button
+            type="button"
+            className="btn-primary px-3 py-2 text-sm"
+            aria-expanded={showRegisterAwc}
+            onClick={() => setShowRegisterAwc((open) => !open)}
+          >
+            {showRegisterAwc ? "Close form" : "+ Register New AWC"}
+          </button>
+        </div>
+        {showRegisterAwc && (
+          <form onSubmit={(event) => void addAwc(event)} className="card space-y-3 p-4">
+            <h3 className="font-bold">Register AWC</h3>
+            <input required aria-label="AWC ID" placeholder="AWC ID" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.awc_id} onChange={(event) => setAwcForm({ ...awcForm, awc_id: event.currentTarget.value })} />
+            <input required aria-label="AWC name" placeholder="AWC name" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.awc_name} onChange={(event) => setAwcForm({ ...awcForm, awc_name: event.currentTarget.value })} />
+            <input required aria-label="Village LGD code" placeholder="Village LGD code" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.village_lgd_code} onChange={(event) => setAwcForm({ ...awcForm, village_lgd_code: event.currentTarget.value })} />
+            <input required aria-label="Sector ID" placeholder="Sector ID" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.sector_id} onChange={(event) => setAwcForm({ ...awcForm, sector_id: event.currentTarget.value })} />
+            <input aria-label="PHC ID" placeholder="PHC ID (optional)" className="w-full rounded-lg border border-line bg-card p-3" value={awcForm.phc_id ?? ""} onChange={(event) => setAwcForm({ ...awcForm, phc_id: event.currentTarget.value || null })} />
+            <button className="btn-primary w-full" disabled={busy}>Add AWC</button>
+          </form>
+        )}
         <section className="space-y-3">
-          <h2 className="font-bold">AWC directory ({awcs.length})</h2>
           {awcs.map((awc) => {
             const draft = awcDrafts[awc.awc_id] ?? { sector_id: awc.sector_id, phc_id: awc.phc_id ?? "" };
+            const custom = customAwcFields[awc.awc_id] ?? {};
+            const sectorInList = sectorOptions.includes(draft.sector_id);
+            const phcInList = draft.phc_id === "" || phcOptions.includes(draft.phc_id);
             return (
-              <article key={awc.awc_id} className="card space-y-2 p-4">
-                <p className="font-bold">{awc.awc_name} · {awc.awc_id}</p>
-                <p className="text-sm text-muted">Active staff: {awc.active_staff_count ?? 0}</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <input aria-label={`${awc.awc_id} sector`} className="rounded-lg border border-line bg-card p-2" value={draft.sector_id}
-                    onChange={(event) => setAwcDrafts({ ...awcDrafts, [awc.awc_id]: { ...draft, sector_id: event.currentTarget.value } })} />
-                  <input aria-label={`${awc.awc_id} PHC`} className="rounded-lg border border-line bg-card p-2" value={draft.phc_id}
-                    onChange={(event) => setAwcDrafts({ ...awcDrafts, [awc.awc_id]: { ...draft, phc_id: event.currentTarget.value } })} />
+              <article key={awc.awc_id} className="card space-y-2.5 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-bold text-ink">{awc.awc_name}</p>
+                    <p className="text-xs text-muted">{awc.awc_id} · Active staff: {awc.active_staff_count ?? 0}</p>
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                      awc.is_active
+                        ? "bg-emerald-100 text-emerald-900"
+                        : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {awc.is_active ? "Active" : "Inactive"}
+                  </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <button type="button" className="btn-outline" disabled={busy} onClick={() => void updateAwc(awc, { sector_id: draft.sector_id, phc_id: draft.phc_id || null })}>Save mapping</button>
-                  <button type="button" className="btn-outline" disabled={busy} onClick={() => void updateAwc(awc, { is_active: !awc.is_active })}>{awc.is_active ? "Deactivate" : "Activate"}</button>
+                  <label className="block text-xs font-semibold text-muted">
+                    Assigned Sector
+                    {custom.sector || (!sectorInList && draft.sector_id) ? (
+                      <input
+                        aria-label={`${awc.awc_id} sector`}
+                        className="mt-1 w-full rounded-lg border border-line bg-card p-2 text-sm text-ink"
+                        value={draft.sector_id}
+                        onChange={(event) =>
+                          setAwcDrafts({
+                            ...awcDrafts,
+                            [awc.awc_id]: { ...draft, sector_id: event.currentTarget.value },
+                          })
+                        }
+                      />
+                    ) : (
+                      <select
+                        aria-label={`${awc.awc_id} sector`}
+                        className="mt-1 w-full rounded-lg border border-line bg-card p-2 text-sm text-ink"
+                        value={draft.sector_id}
+                        onChange={(event) => {
+                          const val = event.currentTarget.value;
+                          if (val === "__custom__") {
+                            setCustomAwcFields({ ...customAwcFields, [awc.awc_id]: { ...custom, sector: true } });
+                            return;
+                          }
+                          setAwcDrafts({ ...awcDrafts, [awc.awc_id]: { ...draft, sector_id: val } });
+                        }}
+                      >
+                        {sectorOptions.map((sec) => (
+                          <option key={sec} value={sec}>{sec}</option>
+                        ))}
+                        <option value="__custom__">Edit custom sector…</option>
+                      </select>
+                    )}
+                  </label>
+                  <label className="block text-xs font-semibold text-muted">
+                    Linked PHC
+                    {custom.phc || (!phcInList && draft.phc_id) ? (
+                      <input
+                        aria-label={`${awc.awc_id} PHC`}
+                        className="mt-1 w-full rounded-lg border border-line bg-card p-2 text-sm text-ink"
+                        value={draft.phc_id}
+                        onChange={(event) =>
+                          setAwcDrafts({
+                            ...awcDrafts,
+                            [awc.awc_id]: { ...draft, phc_id: event.currentTarget.value },
+                          })
+                        }
+                      />
+                    ) : (
+                      <select
+                        aria-label={`${awc.awc_id} PHC`}
+                        className="mt-1 w-full rounded-lg border border-line bg-card p-2 text-sm text-ink"
+                        value={draft.phc_id}
+                        onChange={(event) => {
+                          const val = event.currentTarget.value;
+                          if (val === "__custom__") {
+                            setCustomAwcFields({ ...customAwcFields, [awc.awc_id]: { ...custom, phc: true } });
+                            return;
+                          }
+                          setAwcDrafts({ ...awcDrafts, [awc.awc_id]: { ...draft, phc_id: val } });
+                        }}
+                      >
+                        <option value="">Unassigned</option>
+                        {phcOptions.map((phc) => (
+                          <option key={phc} value={phc}>{phc}</option>
+                        ))}
+                        <option value="__custom__">Edit custom PHC…</option>
+                      </select>
+                    )}
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    disabled={busy}
+                    onClick={() =>
+                      void updateAwc(
+                        awc,
+                        { sector_id: draft.sector_id, phc_id: draft.phc_id || null },
+                        `Assignment saved for ${awc.awc_name}.`,
+                      )
+                    }
+                  >
+                    Save Assignment
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    disabled={busy}
+                    onClick={() =>
+                      void updateAwc(
+                        awc,
+                        { is_active: !awc.is_active },
+                        awc.is_active ? `${awc.awc_name} deactivated.` : `${awc.awc_name} reactivated.`,
+                      )
+                    }
+                  >
+                    {awc.is_active ? "Deactivate" : "Reactivate"}
+                  </button>
                 </div>
               </article>
             );
@@ -2127,8 +2512,8 @@ export function StaffPage() {
                 <option value="">No AWC assigned</option>{awcs.map((awc) => <option key={awc.awc_id} value={awc.awc_id}>{awc.awc_name} · {awc.awc_id}</option>)}
               </select>
               <div className="grid grid-cols-2 gap-2">
-                <button type="button" className="btn-outline" disabled={busy} onClick={() => void updateStaff(person, { awc_id: staffDrafts[person.user_id] || null })}>Save AWC</button>
-                <button type="button" className="btn-outline" disabled={busy} onClick={() => void updateStaff(person, { is_active: !person.is_active })}>{person.is_active ? "Deactivate" : "Activate"}</button>
+                <button type="button" className="btn-outline" disabled={busy} onClick={() => void updateStaff(person, { awc_id: staffDrafts[person.user_id] || null }, "Staff AWC updated.")}>Save AWC</button>
+                <button type="button" className="btn-outline" disabled={busy} onClick={() => void updateStaff(person, { is_active: !person.is_active }, person.is_active ? "Staff deactivated." : "Staff reactivated.")}>{person.is_active ? "Deactivate" : "Reactivate"}</button>
               </div>
               <div className="flex gap-2">
                 <input aria-label={`${person.user_id} new MPIN`} inputMode="numeric" maxLength={4} pattern="[0-9]{4}" placeholder="New 4-digit MPIN"

@@ -29,6 +29,7 @@ from app.cases.schemas import (
 )
 from app.cases.triage_controls import apply_express_lane_routing
 from app.clinical.protocol_2023 import evaluate_appetite_test
+from app.quality.who_lms import calculate_who_zscores
 from app.handovers.qr import sign_referral_slip_qr
 from app.identity.models import Beneficiary
 from app.notifications.digest import is_life_threatening_emergency
@@ -78,6 +79,37 @@ async def spawn_post_discharge_tasks_for_case(
     return created
 
 
+def _validate_discharge_weight_plausibility(
+    discharge_weight_kg: float,
+    *,
+    age_days: int | None,
+    sex: str | None,
+) -> None:
+    """Reject physically impossible or extreme outlier discharge weights (e.g. grams typed as kg)."""
+    age_months = (
+        round(age_days / 30.4375, 2) if age_days is not None and age_days >= 0 else None
+    )
+    max_weight_kg = 30.0 if (age_months is None or age_months <= 60.0) else 35.0
+    implausible = discharge_weight_kg <= 0 or discharge_weight_kg < 1.0 or discharge_weight_kg > max_weight_kg
+    if (
+        not implausible
+        and age_days is not None
+        and 0 <= age_days <= 1856
+        and sex in ("M", "F")
+    ):
+        zscores = calculate_who_zscores(
+            sex=sex, weight_kg=discharge_weight_kg, age_days=age_days
+        )
+        if zscores.waz is not None and zscores.waz > 5.0:
+            implausible = True
+    if implausible:
+        raise HTTPException(
+            status_code=422,
+            detail="Implausible weight for age — check kg vs grams",
+            headers={"X-Error-Code": "ERR_IMPLAUSIBLE_WEIGHT_FOR_AGE"},
+        )
+
+
 class CaseDischargeService:
     async def discharge_case(
         self,
@@ -103,6 +135,22 @@ class CaseDischargeService:
         from_status = CaseStatus(case.status)
         validate_transition(from_status, CaseStatus.POST_DISCHARGE_FOLLOWUP)
 
+        now = clock.get_now()
+        ben = await db.scalar(
+            select(Beneficiary).where(Beneficiary.pseudonym_id == case.pseudonym_id)
+        )
+        age_days = (
+            (now.date() - ben.dob).days
+            if ben is not None and ben.dob is not None
+            else None
+        )
+        # Check age-specific weight plausibility BEFORE checking progression vs admission weight.
+        _validate_discharge_weight_plausibility(
+            req.discharge_weight_kg,
+            age_days=age_days,
+            sex=ben.sex if ben is not None else None,
+        )
+
         effective_admission = (
             req.admission_weight_kg
             if req.admission_weight_kg is not None
@@ -113,13 +161,21 @@ class CaseDischargeService:
                 status_code=422,
                 detail="admission_weight_kg is required when case has no prior admission weight",
             )
+        clinical_warnings: list[str] = []
         if req.discharge_weight_kg < effective_admission:
-            raise HTTPException(
-                status_code=422,
-                detail="discharge_weight_kg must be >= admission_weight_kg",
+            has_override = has_text(req.clinical_override_note) or has_text(
+                req.counter_referral_note
             )
+            if not has_override:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        "discharge_weight_kg is below admission_weight_kg; "
+                        "provide clinical_override_note or counter_referral_note"
+                    ),
+                )
+            clinical_warnings.append("DISCHARGE_WEIGHT_BELOW_ADMISSION")
 
-        now = clock.get_now()
         aww_id = await _resolve_role_owner(
             db,
             Role.AWW,
@@ -134,11 +190,16 @@ class CaseDischargeService:
         case.target_weight_kg = req.target_weight_kg or round(
             effective_admission * 1.15, 3
         )
-        if req.counter_referral_note is not None:
-            case.counter_referral_note = req.counter_referral_note
+        effective_counter_note = (
+            req.counter_referral_note
+            if req.counter_referral_note is not None
+            else req.clinical_override_note
+        )
+        if effective_counter_note is not None:
+            case.counter_referral_note = effective_counter_note
         if req.counter_referral_feeding_plan is not None:
             case.counter_referral_feeding_plan = req.counter_referral_feeding_plan
-        if req.counter_referral_note is not None or req.counter_referral_feeding_plan is not None:
+        if effective_counter_note is not None or req.counter_referral_feeding_plan is not None:
             case.counter_referral_signed_by = principal.user_id
             case.counter_referral_signed_at = now
         case.status = CaseStatus.POST_DISCHARGE_FOLLOWUP.value
@@ -164,6 +225,8 @@ class CaseDischargeService:
                     "discharge_weight_kg": case.discharge_weight_kg,
                     "target_weight_kg": case.target_weight_kg,
                     "visit_days": list(POST_DISCHARGE_VISIT_DAYS),
+                    "clinical_warnings": clinical_warnings,
+                    "clinical_override_note": req.clinical_override_note,
                 },
                 transition_key=req.transition_key,
             )
@@ -176,10 +239,13 @@ class CaseDischargeService:
             payload={
                 "discharge_weight_kg": case.discharge_weight_kg,
                 "target_weight_kg": case.target_weight_kg,
+                "clinical_warnings": clinical_warnings,
             },
         )
         await db.commit()
-        return await project_case_detail(db, principal, case)
+        return await project_case_detail(
+            db, principal, case, clinical_warnings=clinical_warnings
+        )
 
     async def record_post_discharge_followup(
         self,
@@ -579,7 +645,7 @@ class CaseDischargeService:
                 status_code=422,
                 detail="RUTF appetite test is contraindicated for infants under 6 months",
             )
-        if req.appetite_consumed_g is not None and appetite_passed is None:
+        if req.appetite_consumed_g is not None:
             weight_for_test = req.arrival_weight_kg or case.admission_weight_kg or 5.0
             _, appetite_passed = evaluate_appetite_test(
                 weight_kg=weight_for_test,

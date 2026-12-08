@@ -2,11 +2,37 @@ from __future__ import annotations
 
 from collections import defaultdict
 from typing import Any
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 from app.governance.suppression import suppress_table_rows
-from app.shared.enums import ClinicalFlag
+from app.shared.enums import ClinicalFlag, StockItemType
+from app.stock.service import LOW_STOCK_THRESHOLDS, STOCK_ITEM_DISPLAY_NAMES
 from scripts.seed_gadchiroli import GadchiroliDataset
+
+
+FORECAST_ITEM_CODES: tuple[str, ...] = (
+    StockItemType.RUTF.value,
+    StockItemType.IFA.value,
+    StockItemType.F75_F100.value,
+    StockItemType.ORS_ZINC.value,
+)
+
+
+class SupplyItemSnapshot(BaseModel):
+    item_code: str
+    display_name: str
+    in_stock: int
+    min_threshold: int
+    target_stock: int
+    on_order_qty: int = 0
+    recommended_order_qty: int = 0
+    is_low_stock: bool = False
+
+    @model_validator(mode="after")
+    def _compute_derived_fields(self) -> "SupplyItemSnapshot":
+        self.recommended_order_qty = max(0, self.target_stock - self.in_stock - self.on_order_qty)
+        self.is_low_stock = self.in_stock < self.min_threshold
+        return self
 
 
 class BlockSupplyForecast(BaseModel):
@@ -28,6 +54,14 @@ class BlockSupplyForecast(BaseModel):
     weekly_ifa_doses: int = 0
     weekly_ors_zinc_kits: int = 0
     nrc_bed_utilization_pct: float = 0.0
+    items: list[SupplyItemSnapshot] = Field(default_factory=list)
+    low_stock_items_count: int = 0
+
+    @model_validator(mode="after")
+    def _sync_low_stock_items_count(self) -> "BlockSupplyForecast":
+        if self.items:
+            self.low_stock_items_count = sum(1 for item in self.items if item.is_low_stock)
+        return self
 
 
 def build_block_supply_forecast(
@@ -40,6 +74,11 @@ def build_block_supply_forecast(
     severe_anaemic_pw_count: int,
     current_rutf_stock: int | None = None,
     current_ifa_stock: int | None = None,
+    current_f75_f100_stock: int | None = None,
+    current_ors_zinc_stock: int | None = None,
+    on_order_by_item: dict[str, int] | None = None,
+    min_thresholds: dict[str, int] | None = None,
+    target_stocks: dict[str, int] | None = None,
     default_stock_index: int | None = None,
 ) -> BlockSupplyForecast:
     """Construct a single block supply forecast from live/synthetic counts."""
@@ -63,15 +102,69 @@ def build_block_supply_forecast(
     else:
         curr_ifa = current_ifa_stock
 
+    weekly_thr_packets = uncomplicated_sam_count * 7
+    weekly_ifa_doses = int(round((ifa_30d * 7) / 30.0)) if ifa_30d > 0 else 0
+    weekly_ors_zinc_kits = uncomplicated_sam_count + complicated_sam_count
+    ors_30d = weekly_ors_zinc_kits * 4
+
+    if current_f75_f100_stock is None:
+        if default_stock_index is not None:
+            curr_f75 = int(round((f75_30d / 30.0) * (10.0 if default_stock_index < 2 else 25.0)))
+        else:
+            curr_f75 = 0
+    else:
+        curr_f75 = current_f75_f100_stock
+
+    if current_ors_zinc_stock is None:
+        if default_stock_index is not None:
+            curr_ors = int(round((ors_30d / 30.0) * (10.0 if default_stock_index < 2 else 25.0)))
+        else:
+            curr_ors = 0
+    else:
+        curr_ors = current_ors_zinc_stock
+
     daily_rutf = rutf_30d / 30.0 if rutf_30d > 0 else 0.0
     daily_ifa = ifa_30d / 30.0 if ifa_30d > 0 else 0.0
     rutf_days = round(curr_rutf / daily_rutf, 1) if daily_rutf > 0 else 999.0
     ifa_days = round(curr_ifa / daily_ifa, 1) if daily_ifa > 0 else 999.0
-
-    weekly_thr_packets = uncomplicated_sam_count * 7
-    weekly_ifa_doses = int(round((ifa_30d * 7) / 30.0)) if ifa_30d > 0 else 0
-    weekly_ors_zinc_kits = uncomplicated_sam_count + complicated_sam_count
     nrc_bed_utilization_pct = round(min(100.0, (complicated_sam_count / 10.0) * 100.0), 1)
+
+    thresholds = {**LOW_STOCK_THRESHOLDS, **(min_thresholds or {})}
+    order_map = on_order_by_item or {}
+    in_stock_map = {
+        StockItemType.RUTF.value: curr_rutf,
+        StockItemType.IFA.value: curr_ifa,
+        StockItemType.F75_F100.value: curr_f75,
+        StockItemType.ORS_ZINC.value: curr_ors,
+    }
+    default_target_map = {
+        StockItemType.RUTF.value: max(thresholds[StockItemType.RUTF.value], rutf_30d),
+        StockItemType.IFA.value: max(thresholds[StockItemType.IFA.value], ifa_30d),
+        StockItemType.F75_F100.value: max(thresholds[StockItemType.F75_F100.value], f75_30d),
+        StockItemType.ORS_ZINC.value: max(thresholds[StockItemType.ORS_ZINC.value], ors_30d),
+    }
+    target_map = {**default_target_map, **(target_stocks or {})}
+
+    items: list[SupplyItemSnapshot] = []
+    for item_code in FORECAST_ITEM_CODES:
+        in_stock = int(in_stock_map[item_code])
+        min_thresh = int(thresholds[item_code])
+        target = int(target_map[item_code])
+        on_order = int(order_map.get(item_code, 0))
+        items.append(
+            SupplyItemSnapshot(
+                item_code=item_code,
+                display_name=STOCK_ITEM_DISPLAY_NAMES[item_code],
+                in_stock=in_stock,
+                min_threshold=min_thresh,
+                target_stock=target,
+                on_order_qty=on_order,
+                recommended_order_qty=max(0, target - in_stock - on_order),
+                is_low_stock=in_stock < min_thresh,
+            )
+        )
+
+    low_stock_items_count = sum(1 for item in items if item.is_low_stock)
 
     return BlockSupplyForecast(
         block_id=block_id,
@@ -92,6 +185,8 @@ def build_block_supply_forecast(
         weekly_ifa_doses=weekly_ifa_doses,
         weekly_ors_zinc_kits=weekly_ors_zinc_kits,
         nrc_bed_utilization_pct=nrc_bed_utilization_pct,
+        items=items,
+        low_stock_items_count=low_stock_items_count,
     )
 
 
@@ -188,4 +283,16 @@ def suppress_supply_forecasts(
             row["current_ifa_stock"] = mask_label
             row["ifa_days_of_stock"] = mask_label
             row["weekly_ifa_doses"] = mask_label
+        masked_codes: set[str] = set()
+        if u_masked:
+            masked_codes.update({StockItemType.RUTF.value, StockItemType.ORS_ZINC.value})
+        if c_masked:
+            masked_codes.update({StockItemType.F75_F100.value, StockItemType.ORS_ZINC.value})
+        if a_masked:
+            masked_codes.add(StockItemType.IFA.value)
+        if masked_codes and isinstance(row.get("items"), list):
+            for snap in row["items"]:
+                if isinstance(snap, dict) and snap.get("item_code") in masked_codes:
+                    snap["target_stock"] = mask_label
+                    snap["recommended_order_qty"] = mask_label
     return suppressed

@@ -75,6 +75,7 @@ class StockOrderResponse(BaseModel):
 
 class LowStockAlert(BaseModel):
     item_type: str
+    display_name: str | None = None
     balance: int
     threshold: int
 

@@ -12,7 +12,7 @@ from app.cases.fsm import TERMINAL_STATUSES
 from app.cases.models import CaseRecord, MeasurementReadOnly
 from app.clinical.models import MaternalAncVisit
 from app.consent.service import has_active_phc_consent
-from app.handovers.models import Handover
+from app.handovers.models import HandoverEvent
 from app.identity.models import (
     Beneficiary,
     BirthRecord,
@@ -170,18 +170,18 @@ async def build_maternal_timeline(
 
     thr_rows = (
         await db.scalars(
-            select(Handover)
+            select(HandoverEvent)
             .where(
-                Handover.pseudonym_id == mother_id,
-                Handover.item_type == "THR",
-                Handover.status.in_(
+                HandoverEvent.pseudonym_id == mother_id,
+                HandoverEvent.item_type == "THR",
+                HandoverEvent.status.in_(
                     ("VERIFIED_COMPLETED", "VERIFIED_BY_ASHA_COSIGN", "FALLBACK_COMPLETED")
                 ),
             )
-            .order_by(Handover.issued_at.desc())
+            .order_by(HandoverEvent.initiated_at.desc())
         )
     ).all()
-    thr_dates = [h.issued_at.date().isoformat() for h in thr_rows]
+    thr_dates = [h.initiated_at.date().isoformat() for h in thr_rows]
 
     latest_visit = await db.scalar(
         select(MaternalAncVisit)
