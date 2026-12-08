@@ -6,7 +6,6 @@ import preschoolArt from "../../../assets/art/cat-preschool.jpg";
 import lactatingArt from "../../../assets/art/cat-lactating.jpg";
 import workerArt from "../../../assets/art/role-worker.jpg";
 import toddlerArt from "../../../assets/art/cat-toddler.jpg";
-import infantArt from "../../../assets/art/cat-infant.jpg";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import { listDueImmunizations } from "../../../api/phase4Client";
@@ -51,7 +50,6 @@ const MAIN: Array<{ to: string; icon: IconName; key: string; colour: string; art
   { to: "/ration", icon: "box", key: "dash.ration_short", colour: "bg-[#FEF9E7] text-[#B45309]", art: lactatingArt },
   { to: "/visits", icon: "home", key: "dash.visits_short", colour: "bg-[#F3E8FF] text-[#6D28D9]", art: workerArt },
   { to: "/growth", icon: "scale", key: "dash.growth_short", colour: "bg-[#ECFDF5] text-[#047857]", art: toddlerArt },
-  { to: "/guides", icon: "help", key: "dash.guides_short", colour: "bg-[#FDECEC] text-[#B42318]", art: infantArt },
 ];
 
 const KIND_ICON: Record<string, IconName> = { attendance: "check", snack: "cookie", meal: "bowl" };

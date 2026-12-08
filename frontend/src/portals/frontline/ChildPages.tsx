@@ -32,8 +32,6 @@ import { useToast } from "../../core/ui/Toast";
 import { intlLocale } from "../../i18n/languages";
 import { ageInMonths, toDateKey } from "./aww/dates";
 import { flagTone, matchesTab, personName } from "./people";
-import { guideForFlag } from "./guides/guides";
-import { GuideBanner } from "./guides/GuideBanner";
 
 export function useChildId(): { pid: string; path: string } {
   const { pid = "" } = useParams();
@@ -186,12 +184,6 @@ export function ChildProfilePage() {
                     value={t(child.school_going_flag ? "ui.yes" : "ui.no")}
                   />
                 </section>
-                {[...new Set(open.map((item) => guideForFlag(item.tier1_primary_flag)))].map((guide) => {
-                  const first = open.find((item) => guideForFlag(item.tier1_primary_flag) === guide);
-                  return guide && first ? (
-                    <GuideBanner key={guide} guide={guide} to={`/guides/${guide}?case=${encodeURIComponent(first.case_id)}`} />
-                  ) : null;
-                })}
                 <section className="card p-4">
                   <h2 className="mb-2 font-bold">{t("person.cases")}</h2>
                   {open.length === 0 && <p>{t("person.no_cases")}</p>}
