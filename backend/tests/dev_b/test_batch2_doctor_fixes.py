@@ -10,7 +10,8 @@ from sqlalchemy import select, text
 
 from app.auth.models import User
 from app.auth.security import hash_mpin
-from app.cases.models import CaseRecord
+from app.cases.models import CaseEvent, CaseRecord
+from app.cases.tasks import run_sla_watchdog
 from app.clinical.engine import ClinicalEvaluateApiRequest
 from app.clinical.models import MaternalProfile
 from app.clinical.protocol_2023 import (
@@ -90,6 +91,24 @@ async def _cleanup(*, user_ids: list[str], pids: list[str], cids: list[str]) -> 
                 {"cids": cids},
             )
         if pids:
+            await db.execute(
+                text(
+                    "DELETE FROM clinical_core.notification_logs "
+                    "WHERE beneficiary_pseudonym_id = ANY(:pids)"
+                ),
+                {"pids": pids},
+            )
+            await db.execute(
+                text(
+                    "DELETE FROM clinical_core.case_events "
+                    "WHERE case_id IN (SELECT case_id FROM clinical_core.cases WHERE pseudonym_id = ANY(:pids))"
+                ),
+                {"pids": pids},
+            )
+            await db.execute(
+                text("DELETE FROM clinical_core.cases WHERE pseudonym_id = ANY(:pids)"),
+                {"pids": pids},
+            )
             await db.execute(
                 text("DELETE FROM clinical_core.anc_interventions WHERE mother_pseudonym_id = ANY(:pids)"),
                 {"pids": pids},
@@ -547,5 +566,188 @@ async def test_batch2_anc_clinical_gates_and_audit_log() -> None:
                 ).all()
                 assert len(logs) == 4
                 assert all(row[1] == int_id for row in logs)
+    finally:
+        await _cleanup(user_ids=user_ids, pids=pids, cids=[])
+
+
+@pytest.mark.asyncio
+async def test_batch2_anc_critical_vitals_require_fru_and_escalate_to_asha() -> None:
+    await reset_rate_limits()
+    tag = uuid4().hex[:6]
+    mo_id = f"b2-crit-mo-{tag}"
+    asha_id = f"b2-crit-asha-{tag}"
+    sup_id = f"b2-crit-sup-{tag}"
+    cdpo_id = f"b2-crit-cdpo-{tag}"
+    mother_pid = f"PS-M-CRIT-{tag}"
+    user_ids = [mo_id, asha_id, sup_id, cdpo_id]
+    pids = [mother_pid]
+
+    await _create_user(user_id=mo_id, role=Role.PHC_MO, phc_id="PHC-GDC-01")
+    await _create_user(
+        user_id=asha_id,
+        role=Role.ASHA,
+        awc_id="AWC-GDC-001",
+        village_lgd_code="538401",
+        sector_id="GDC-SEC-01",
+    )
+    await _create_user(
+        user_id=sup_id,
+        role=Role.SUPERVISOR,
+        sector_id="GDC-SEC-01",
+    )
+    await _create_user(user_id=cdpo_id, role=Role.CDPO, block_id="GDC-BLK-01")
+
+    now = clock.get_now()
+    async with AsyncSessionLocal() as db:
+        await set_system_rls_context(db)
+        db.add(
+            Beneficiary(
+                pseudonym_id=mother_pid,
+                source_child_ref=f"SRC-M-CRIT-{tag}",
+                awc_id="AWC-GDC-001",
+                village_lgd_code="538401",
+                sector_id="GDC-SEC-01",
+                block_id="GDC-BLK-01",
+                district_id="GDC",
+                dob=now.date() - timedelta(days=9000),
+                sex="F",
+            )
+        )
+        await db.flush()
+        db.add(
+            MaternalProfile(
+                mother_pseudonym_id=mother_pid,
+                awc_id="AWC-GDC-001",
+                village_lgd_code="538401",
+                gestational_week=32,
+                hb_g_dl=6.5,
+                last_bp_mmhg="148/92",
+                hypertension_flag=True,
+                status="PREGNANT",
+            )
+        )
+        await db.commit()
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            mo_hdr = await _login(client, mo_id)
+
+            # 1. Start treatment -> UNDER_STABILISATION
+            init = await client.post(
+                "/api/v1/clinical/anc-interventions",
+                headers=mo_hdr,
+                json={
+                    "mother_pseudonym_id": mother_pid,
+                    "action": "BLOOD_TRANSFUSION",
+                    "clinical_notes": "Started packed red cell transfusion.",
+                },
+            )
+            assert init.status_code == 200, init.text
+            int_id = init.json()["intervention_id"]
+
+            # 2. Hb 5.0 + BP 200/150 MUST reject STABILIZED & CLEARED with ERR_CRITICAL_VITALS_REQUIRE_FRU
+            for attempted in ("STABILIZED", "CLEARED"):
+                blocked = await client.post(
+                    "/api/v1/clinical/anc-interventions",
+                    headers=mo_hdr,
+                    json={
+                        "mother_pseudonym_id": mother_pid,
+                        "intervention_id": int_id,
+                        "action": "CLINICAL_CLEARANCE" if attempted == "CLEARED" else "BLOOD_TRANSFUSION",
+                        "clearance_status": attempted,
+                        "clinical_notes": "Attempt unsafe status with critical vitals",
+                        "hb_g_dl": 5.0,
+                        "bp_mmhg": "200/150",
+                        "doctor_confirmed": True,
+                    },
+                )
+                assert blocked.status_code == 422, blocked.text
+                assert blocked.json()["code"] == "ERR_CRITICAL_VITALS_REQUIRE_FRU"
+
+            # 3. Direct FRU_REFERRAL succeeds, logs ANC_CRITICAL_FRU_ESCALATION, and dispatches ASHA zero-PII alert
+            fru = await client.post(
+                "/api/v1/clinical/anc-interventions",
+                headers=mo_hdr,
+                json={
+                    "mother_pseudonym_id": mother_pid,
+                    "intervention_id": int_id,
+                    "action": "FRU_REFERRAL",
+                    "clearance_status": "FRU_REFERRAL",
+                    "clinical_notes": "Critical anaemia & hypertensive crisis; emergency ambulance arranged.",
+                    "referral_reason": "Hb 5.0 g/dL and BP 200/150 mmHg",
+                    "hb_g_dl": 5.0,
+                    "bp_mmhg": "200/150",
+                },
+            )
+            assert fru.status_code == 200, fru.text
+            fru_body = fru.json()
+            assert fru_body["clearance_status"] == "FRU_REFERRAL"
+            assert fru_body["escort_alert_dispatched"] is True
+            case_id = fru_body["case_id"]
+            assert case_id is not None
+
+            async with AsyncSessionLocal() as db:
+                await set_system_rls_context(db)
+                case_row = await db.scalar(select(CaseRecord).where(CaseRecord.case_id == case_id))
+                assert case_row is not None
+                assert case_row.owner_role == Role.ASHA.value
+                assert case_row.escalation_level == 0
+                assert case_row.escort_status == "PENDING"
+
+                ce = await db.scalar(
+                    select(CaseEvent).where(
+                        CaseEvent.case_id == case_id,
+                        CaseEvent.notes.like("ANC_CRITICAL_FRU_ESCALATION:%"),
+                    )
+                )
+                assert ce is not None
+
+                audit_esc = await db.scalar(
+                    text(
+                        "SELECT target_id FROM clinical_core.audit_log "
+                        "WHERE actor_id = :aid AND action = 'ANC_CRITICAL_FRU_ESCALATION' "
+                        "AND target_id = :cid LIMIT 1"
+                    ),
+                    {"aid": mo_id, "cid": case_id},
+                )
+                assert audit_esc == case_id
+
+                notif_row = (
+                    await db.execute(
+                        text(
+                            "SELECT recipient_user_id, template_key, urgency, rendered_body "
+                            "FROM clinical_core.notification_logs "
+                            "WHERE beneficiary_pseudonym_id = :pid ORDER BY created_at DESC LIMIT 1"
+                        ),
+                        {"pid": mother_pid},
+                    )
+                ).first()
+                assert notif_row is not None
+                assert notif_row[1] == "PW_SEVERE_ANAEMIA"
+                assert notif_row[2] == "EXPRESS"
+                assert mother_pid in notif_row[3]
+
+                # Simulate ASHA missing escort SLA -> L1 Supervisor -> L2 CDPO escalation
+                case_row.sla_due_at = now - timedelta(minutes=5)
+                await db.commit()
+                res_l1 = await run_sla_watchdog(db)
+                assert any(
+                    e["case_id"] == case_id and e["escalation_level"] == 1 and e["owner_role"] == "SUPERVISOR"
+                    for e in res_l1["escalated_cases"]
+                )
+                await db.refresh(case_row)
+                assert case_row.escalation_level == 1
+                assert case_row.owner_role == Role.SUPERVISOR.value
+
+                case_row.sla_due_at = now - timedelta(minutes=5)
+                await db.commit()
+                res_l2 = await run_sla_watchdog(db)
+                assert any(
+                    e["case_id"] == case_id and e["escalation_level"] == 2 and e["owner_role"] == "CDPO"
+                    for e in res_l2["escalated_cases"]
+                )
+                await db.refresh(case_row)
+                assert case_row.escalation_level == 2
+                assert case_row.owner_role == Role.CDPO.value
     finally:
         await _cleanup(user_ids=user_ids, pids=pids, cids=[])

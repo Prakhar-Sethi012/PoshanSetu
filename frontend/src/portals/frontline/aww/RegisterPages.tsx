@@ -84,6 +84,8 @@ function WomanForm({ category }: { category: WomanCategory }) {
   const navigate = useNavigate();
   const toast = useToast();
   const today = toDateKey(new Date());
+  const lmpMin = shiftDay(today, -301);
+  const lmpMax = shiftDay(today, -28);
   const [name, setName] = useState("");
   const [dob, setDob] = useState("");
   const [relative, setRelative] = useState("");
@@ -93,11 +95,83 @@ function WomanForm({ category }: { category: WomanCategory }) {
   const [school, setSchool] = useState<YesNo | null>(null);
   const [babyDob, setBabyDob] = useState("");
   const [babyName, setBabyName] = useState("");
+  const [ancWeight, setAncWeight] = useState("");
+  const [pregnancyWeek, setPregnancyWeek] = useState("");
+  const [lmpDate, setLmpDate] = useState("");
   const [problems, setProblems] = useState<Problems>({});
+  const [maternalErrors, setMaternalErrors] = useState<{
+    weight?: string;
+    week?: string;
+    lmp?: string;
+  }>({});
   const [saved, setSaved] = useState<WomanAdolescentRecord | null>(null);
   const girl = category === "adolescent";
   const err = (field: keyof Problems) => (problems[field] ? t(problems[field] as string, { ns: "errors" }) : null);
   const listTo = `/beneficiaries/list/${category}`;
+
+  const validateMaternalFields = (weightVal: string, weekVal: string, lmpVal: string) => {
+    const next: { weight?: string; week?: string; lmp?: string } = {};
+    if (category !== "pregnant") return next;
+    if (weightVal.trim()) {
+      const w = Number(weightVal);
+      if (!Number.isFinite(w) || w < 30 || w > 150) {
+        next.weight = "Enter a valid maternal weight (30–150 kg)";
+      }
+    }
+    if (weekVal.trim()) {
+      const wk = Number(weekVal);
+      if (!Number.isInteger(wk) || wk < 4 || wk > 43) {
+        next.week = "Enter a pregnancy week between 4 and 43";
+      }
+    }
+    if (lmpVal) {
+      if (lmpVal < lmpMin || lmpVal > lmpMax) {
+        next.lmp = t("preg.lmp_range");
+      } else if (weekVal.trim()) {
+        const wk = Number(weekVal);
+        const diffWeeks = Math.round(
+          (new Date(`${today}T00:00:00Z`).getTime() - new Date(`${lmpVal}T00:00:00Z`).getTime()) /
+            (7 * 86_400_000),
+        );
+        if (Number.isFinite(wk) && Math.abs(diffWeeks - wk) > 1) {
+          next.lmp = "LMP date and pregnancy week disagree by more than 1 week";
+        }
+      }
+    }
+    return next;
+  };
+
+  const handlePregnancyWeekChange = (value: string) => {
+    setPregnancyWeek(value);
+    const trimmed = value.trim();
+    if (!trimmed) {
+      setMaternalErrors(validateMaternalFields(ancWeight, value, lmpDate));
+      return;
+    }
+    const wk = Number(trimmed);
+    if (Number.isInteger(wk) && wk >= 4 && wk <= 43) {
+      const syncedLmp = shiftDay(today, -wk * 7);
+      setLmpDate(syncedLmp);
+      setMaternalErrors(validateMaternalFields(ancWeight, value, syncedLmp));
+    } else {
+      setMaternalErrors(validateMaternalFields(ancWeight, value, lmpDate));
+    }
+  };
+
+  const handleLmpDateChange = (value: string) => {
+    setLmpDate(value);
+    if (value && value >= lmpMin && value <= lmpMax) {
+      const diffWeeks = Math.round(
+        (new Date(`${today}T00:00:00Z`).getTime() - new Date(`${value}T00:00:00Z`).getTime()) /
+          (7 * 86_400_000),
+      );
+      const nextWeek = diffWeeks >= 4 && diffWeeks <= 43 ? String(diffWeeks) : pregnancyWeek;
+      setPregnancyWeek(nextWeek);
+      setMaternalErrors(validateMaternalFields(ancWeight, nextWeek, value));
+    } else {
+      setMaternalErrors(validateMaternalFields(ancWeight, pregnancyWeek, value));
+    }
+  };
 
   const save = async () => {
     const found: Problems = {};
@@ -113,8 +187,10 @@ function WomanForm({ category }: { category: WomanCategory }) {
     if (abhaIssue) found.abha = abhaIssue;
     if (category === "lactating" && (!babyDob || babyDob > today || babyDob < shiftDay(today, -730))) found.baby = "baby_dob";
     if (babyName.trim() && nameProblem(babyName)) found.baby = "name_letters";
+    const matErr = validateMaternalFields(ancWeight, pregnancyWeek, lmpDate);
     setProblems(found);
-    if (Object.keys(found).length > 0) {
+    setMaternalErrors(matErr);
+    if (Object.keys(found).length > 0 || Object.keys(matErr).length > 0) {
       toast(t("add.fix_red"));
       return;
     }
@@ -138,6 +214,9 @@ function WomanForm({ category }: { category: WomanCategory }) {
           dob,
           category: category === "lactating" ? "LACTATING" : "PREGNANT",
           guardian_phone: cleanPhone,
+          ...(category === "pregnant" && ancWeight.trim() ? { anc_weight_kg: Number(ancWeight) } : {}),
+          ...(category === "pregnant" && pregnancyWeek.trim() ? { gestational_week: Number(pregnancyWeek) } : {}),
+          ...(category === "pregnant" && lmpDate ? { lmp_date: lmpDate } : {}),
         });
       }
       // The list on this phone shows the new person straight away.
@@ -276,6 +355,45 @@ function WomanForm({ category }: { category: WomanCategory }) {
                 onChange={(event) => setBabyDob(event.target.value)}
               />
               <TextField label={t("reg.baby")} value={babyName} maxLength={80} onChange={(event) => setBabyName(event.target.value)} />
+            </>
+          )}
+          {category === "pregnant" && (
+            <>
+              <TextField
+                label={t("measure.weight")}
+                type="number"
+                step="0.1"
+                min={30}
+                max={150}
+                value={ancWeight}
+                placeholder="e.g. 52"
+                error={maternalErrors.weight ?? null}
+                onChange={(event) => {
+                  const val = event.target.value;
+                  setAncWeight(val);
+                  setMaternalErrors(validateMaternalFields(val, pregnancyWeek, lmpDate));
+                }}
+              />
+              <TextField
+                label="Pregnancy Week (4–43)"
+                type="number"
+                step={1}
+                min={4}
+                max={43}
+                value={pregnancyWeek}
+                placeholder="e.g. 20"
+                error={maternalErrors.week ?? null}
+                onChange={(event) => handlePregnancyWeekChange(event.target.value)}
+              />
+              <TextField
+                label="Last menstrual period (LMP)"
+                type="date"
+                min={lmpMin}
+                max={lmpMax}
+                value={lmpDate}
+                error={maternalErrors.lmp ?? null}
+                onChange={(event) => handleLmpDateChange(event.target.value)}
+              />
             </>
           )}
           <Choices

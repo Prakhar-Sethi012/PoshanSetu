@@ -94,7 +94,7 @@ async def _seed_users(prefix: str) -> dict[str, str]:
     return ids
 
 
-async def _seed_children(prefix: str, count: int) -> list[str]:
+async def _seed_children(prefix: str, count: int, block_id: str = "GDC-BLK-01") -> list[str]:
     pids: list[str] = []
     async with AsyncSessionLocal() as db:
         await set_system_rls_context(db)
@@ -107,7 +107,7 @@ async def _seed_children(prefix: str, count: int) -> list[str]:
                     awc_id="AWC-GDC-001",
                     village_lgd_code="538401",
                     sector_id="GDC-SEC-01",
-                    block_id="GDC-BLK-01",
+                    block_id=block_id,
                     district_id="GDC",
                     sex="F",
                     dob=date(2025, 1, 15),
@@ -256,8 +256,9 @@ async def test_overflow_digest_queue_and_life_threatening_bypass(
     _DEMO_OUTBOX.clear()
 
     prefix = f"dig-bypass-{uuid4().hex[:6]}"
+    block_id = f"BLK-{prefix}"
     users = await _seed_users(prefix)
-    pids = await _seed_children(prefix, 8)
+    pids = await _seed_children(prefix, 8, block_id=block_id)
     intake = CaseIntakeService(notifier=LiveNotificationDispatcher())
 
     try:

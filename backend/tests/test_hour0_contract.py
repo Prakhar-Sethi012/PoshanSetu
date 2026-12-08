@@ -126,6 +126,7 @@ def test_locked_domain_fixes_and_untrimmed_enums() -> None:
         "PW_ANAEMIA",
         "PW_SEVERE_ANAEMIA",
         "PW_POOR_GWG",
+        "PW_MISSED_ANC",
         "POST_DISCHARGE_RELAPSE",
     }
     assert {f.value for f in ClinicalFlag} == expected_flags
@@ -381,6 +382,7 @@ def test_clock_uses_shared_pool_and_warns_on_unreachable_redis(
     assert clock.get_redis_client().connection_pool is clock._REDIS_POOL
 
     monkeypatch.setenv("DEMO_TIME_WARP", "true")
+    clock.reset_redis_cooldown()
 
     def _raise_unreachable(_key: str) -> bytes | None:
         raise redis.exceptions.ConnectionError("Simulated Redis unreachable")

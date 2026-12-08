@@ -3,6 +3,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.clinical.maternal_newborn import validate_maternal_lmp_and_week
+from app.shared.clock import get_now
+
 
 class CentreStatusRequest(BaseModel):
     session_date: date | None = None
@@ -101,9 +104,26 @@ class WomanRegisterRequest(BaseModel):
     lmp_date: date | None = None
     edd_date: date | None = None
     gestational_week: int | None = Field(default=None, ge=1, le=45)
+    pregnancy_week: int | None = Field(default=None, ge=1, le=45)
+    visit_date: date | None = None
     hb_g_dl: float | None = Field(default=None, ge=2.0, le=20.0)
-    anc_weight_kg: float | None = Field(default=None, ge=25.0, le=150.0)
+    anc_weight_kg: float | None = Field(default=None, ge=30.0, le=150.0)
+    weight_kg: float | None = Field(default=None, ge=30.0, le=150.0)
     ifa_compliant: bool | None = None
+
+    @model_validator(mode="after")
+    def _validate_pregnancy_fields(self) -> "WomanRegisterRequest":
+        if self.anc_weight_kg is None and self.weight_kg is not None:
+            self.anc_weight_kg = self.weight_kg
+        if self.gestational_week is None and self.pregnancy_week is not None:
+            self.gestational_week = self.pregnancy_week
+        ref_date = self.visit_date or get_now().date()
+        validate_maternal_lmp_and_week(
+            lmp_date=self.lmp_date,
+            gestational_week=self.gestational_week,
+            visit_date=ref_date,
+        )
+        return self
 
 
 class AdolescentRegisterRequest(BaseModel):

@@ -77,6 +77,7 @@ def _extract_expected_roles(deps: list[Any]) -> tuple[set[Role] | None, bool]:
 def _concrete_path(template: str) -> str:
     return (
         template.replace("{case_id}", "CASE-MATRIX-01")
+        .replace("{mother_pseudonym_id}", "PS-M-MATRIX01")
         .replace("{pseudonym_id}", "PS-GDC-MATRIX01")
         .replace("{handover_id}", "HO-MATRIX-01")
         .replace("{review_id}", "SPL-MATRIX-01")
@@ -190,6 +191,8 @@ async def _send_probe(
         return await client.patch(path, headers=headers, json={})
     if path == "/api/v1/cdpo/incentives/compute":
         return await client.post(path, headers=headers, params={"month": "invalid"})
+    if path == "/api/v1/splink/run":
+        return await client.post(path, headers=headers, json={"block_id": "invalid!@#"})
     if path == "/api/v1/ingest/poshan-csv":
         return await client.post(
             path,
@@ -213,7 +216,7 @@ async def test_complete_route_role_matrix_and_anon_401(
     openapi_paths = set(demo_app.openapi()["paths"].keys())
     walked_paths = {p for p, _, _ in walked}
     assert walked_paths == openapi_paths
-    assert len(walked) == 219
+    assert len(walked) == 224
 
     # Check central policy table includes every role set used across routers
     all_policy_sets = {frozenset(v or Role) for v in ROUTE_ROLE_POLICY.values()}
@@ -296,7 +299,7 @@ async def test_complete_route_role_matrix_and_anon_401(
                                 f"Forbidden role {role.value} allowed/wrong ({res.status_code}) on {method} {path_tmpl}"
                             )
 
-            assert checked_protected == 200
+            assert checked_protected == 205
     finally:
         await _cleanup(user_ids=user_ids)
 

@@ -109,7 +109,12 @@ export function ChildProfilePage() {
   const { pid, path } = useChildId();
   const toast = useToast();
   const dateText = useDateText();
+  const { language } = useSettings();
   const { role } = usePrincipal();
+  const shortWeekday = (value: string) => {
+    const date = value.length === 10 ? new Date(`${value}T00:00:00`) : new Date(value);
+    return new Intl.DateTimeFormat(intlLocale(language), { weekday: "short" }).format(date);
+  };
   const [menu, setMenu] = useState(false);
   const { state } = useLocation() as { state: { from?: string } | null };
   const [result, reload] = useLoad(pid, async () => {
@@ -208,9 +213,16 @@ export function ChildProfilePage() {
                       to={`/cases/${encodeURIComponent(item.case_id)}`}
                       className="flex min-h-[52px] items-center justify-between gap-2"
                     >
-                      <Tag tone={flagTone(item.tier1_primary_flag)}>
-                        {t(`flag.${item.tier1_primary_flag}`)}
-                      </Tag>
+                      <span className="min-w-0 flex-1">
+                        <Tag tone={flagTone(item.tier1_primary_flag)}>
+                          {t(`flag.${item.tier1_primary_flag}`)}
+                        </Tag>
+                        {item.status === "POST_DISCHARGE_FOLLOWUP" && item.sla_due_at && (
+                          <span className="mt-1 block text-xs text-muted">
+                            {dateText(item.sla_due_at)} · {shortWeekday(item.sla_due_at)}
+                          </span>
+                        )}
+                      </span>
                       <Icon name="right" size={20} />
                     </Link>
                   ))}

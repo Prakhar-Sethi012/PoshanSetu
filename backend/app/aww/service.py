@@ -342,9 +342,10 @@ class AwwService:
                 )
             else:
                 existing.verified_by = item.verified_by
-                existing.attendance = item.attendance
-                existing.morning_snack = item.morning_snack
-                existing.hot_cooked_meal = item.hot_cooked_meal
+                # Option A lock: a saved Yes stays locked Yes; saved No can update to Yes.
+                existing.attendance = existing.attendance or item.attendance
+                existing.morning_snack = existing.morning_snack or item.morning_snack
+                existing.hot_cooked_meal = existing.hot_cooked_meal or item.hot_cooked_meal
                 existing.updated_by = principal.user_id
                 existing.updated_at = now
 
@@ -535,9 +536,9 @@ class AwwService:
         db.add(
             BeneficiaryPii(
                 pseudonym_id=pid,
-                child_name_enc=encrypt_pii(req.full_name),
-                mother_name_enc=encrypt_pii(req.husband_or_guardian_name),
-                dob_enc=encrypt_pii(req.dob.isoformat()),
+                child_name_enc=encrypt_pii(req.full_name).encode("utf-8"),
+                mother_name_enc=encrypt_pii(req.husband_or_guardian_name).encode("utf-8"),
+                dob_enc=encrypt_pii(req.dob.isoformat()).encode("utf-8"),
                 village_lgd_code=village,
                 dob_year=req.dob.year,
             )
@@ -548,7 +549,7 @@ class AwwService:
                 GuardianContact(
                     contact_id=f"GC-{uuid4().hex[:12].upper()}",
                     pseudonym_id=pid,
-                    phone_enc=encrypt_pii(req.guardian_phone),
+                    phone_enc=encrypt_pii(req.guardian_phone).encode("utf-8"),
                     phone_last4=digits[-4:] if len(digits) >= 4 else None,
                     preferred_locale="mr",
                 )
@@ -634,9 +635,9 @@ class AwwService:
         db.add(
             BeneficiaryPii(
                 pseudonym_id=pid,
-                child_name_enc=encrypt_pii(req.full_name),
-                mother_name_enc=encrypt_pii(req.guardian_name),
-                dob_enc=encrypt_pii(req.dob.isoformat()),
+                child_name_enc=encrypt_pii(req.full_name).encode("utf-8"),
+                mother_name_enc=encrypt_pii(req.guardian_name).encode("utf-8"),
+                dob_enc=encrypt_pii(req.dob.isoformat()).encode("utf-8"),
                 village_lgd_code=village,
                 dob_year=req.dob.year,
             )
@@ -647,7 +648,7 @@ class AwwService:
                 GuardianContact(
                     contact_id=f"GC-{uuid4().hex[:12].upper()}",
                     pseudonym_id=pid,
-                    phone_enc=encrypt_pii(req.guardian_phone),
+                    phone_enc=encrypt_pii(req.guardian_phone).encode("utf-8"),
                     phone_last4=digits[-4:] if len(digits) >= 4 else None,
                     preferred_locale="mr",
                 )
@@ -834,9 +835,9 @@ class AwwService:
         db.add(
             BeneficiaryPii(
                 pseudonym_id=pid,
-                child_name_enc=encrypt_pii(ben_name),
-                mother_name_enc=encrypt_pii(guard_name),
-                dob_enc=encrypt_pii(dob_val.isoformat()),
+                child_name_enc=encrypt_pii(ben_name).encode("utf-8"),
+                mother_name_enc=encrypt_pii(guard_name).encode("utf-8"),
+                dob_enc=encrypt_pii(dob_val.isoformat()).encode("utf-8"),
                 village_lgd_code=village,
                 dob_year=dob_val.year,
             )
@@ -845,7 +846,7 @@ class AwwService:
             GuardianContact(
                 contact_id=f"GC-{uuid4().hex[:12].upper()}",
                 pseudonym_id=pid,
-                phone_enc=encrypt_pii(phone_plain),
+                phone_enc=encrypt_pii(phone_plain).encode("utf-8"),
                 phone_last4=row.phone_last4,
                 preferred_locale="mr",
             )
