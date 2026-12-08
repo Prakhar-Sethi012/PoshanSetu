@@ -1820,7 +1820,7 @@
     "appetite_test": "RUTF / पोषण भूक चाचणी",
     "appetite_PASS": "पास",
     "appetite_FAIL": "नापास",
-    "rutf_grams": "खाल्लेले RUTF (ग्रॅम) · ऐच्छिक तपासणी",
+    "rutf_grams": "खाल्लेले RUTF (ग्रॅम)",
     "disposition_outpatient": "साधा SAM (भूक चाचणी पास, गुंतागुंत नाही) — बाह्य CMAM उपचार योग्य.",
     "disposition_inpatient": "गुंतागुंतीचा SAM (भूक चाचणी नापास किंवा गुंतागुंत/सूज) — NRC भरती आवश्यक.",
     "option_a_title": "पर्याय A: बाह्य SAM व्यवस्थापन",

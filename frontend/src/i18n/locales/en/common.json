@@ -1820,7 +1820,7 @@
     "appetite_test": "RUTF / Therapeutic Feed Appetite Test",
     "appetite_PASS": "Pass",
     "appetite_FAIL": "Fail",
-    "rutf_grams": "Consumed RUTF (g) · Optional check",
+    "rutf_grams": "Consumed RUTF (g)",
     "disposition_outpatient": "Uncomplicated SAM (Appetite Test: Pass, no complications) — Outpatient CMAM recommended.",
     "disposition_inpatient": "Complicated SAM (Appetite Test: Fail or complication/oedema present) — Inpatient NRC admission required.",
     "option_a_title": "Option A: Outpatient SAM Management",
