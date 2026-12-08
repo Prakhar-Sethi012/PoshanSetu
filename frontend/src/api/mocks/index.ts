@@ -3776,7 +3776,19 @@ export function getMockFixture<T>(
     return MOCK_EVALUATIONS[0] as T;
   }
   if (m === "POST" && normalized === "/api/v1/clinical/evaluate-maternal") {
-    return MOCK_MATERNAL_EVALUATION as T;
+    // The result follows the Hb typed in: below 7 is severe, below 11 is low, 11 and above is normal.
+    const req = mockBody(body);
+    const hb = typeof req.hb_g_dl === "number" ? req.hb_g_dl : null;
+    const severe = hb !== null && hb < 7;
+    const low = hb !== null && hb < 11;
+    return {
+      ...MOCK_MATERNAL_EVALUATION,
+      measurement_date: typeof req.visit_date === "string" ? req.visit_date : MOCK_MATERNAL_EVALUATION.measurement_date,
+      tier1_flags: severe ? ["PW_SEVERE_ANAEMIA"] : low ? ["PW_ANAEMIA"] : [],
+      care_level: severe ? "PW_EXPRESS_PHC" : "PW_ROUTINE_JOINT",
+      danger_signs: severe ? ["HB_LT_7"] : [],
+      requires_express_lane: severe,
+    } as T;
   }
   if (m === "POST" && normalized === "/api/v1/clinical/evaluate-birth") {
     return MOCK_BIRTH_EVALUATION as T;
@@ -3962,11 +3974,11 @@ export function getMockFixture<T>(
       kind: (req.flag_type === "HOME_BIRTH" ? "HOME_BIRTH" : "NEW_PREGNANCY"),
       mother_name: String(req.mother_name ?? "—"),
       guardian_name: String(req.husband_name ?? "—"),
-      village: String(req.village_lgd_code ?? "538401"),
+      village: String(req.village ?? req.village_lgd_code ?? "538401"),
       event_date: String(req.event_date ?? new Date().toISOString().slice(0, 10)),
       birth_weight_kg: typeof req.birth_weight_kg === "number" ? req.birth_weight_kg : null,
       notes: String(req.notes ?? ""),
-      urgent: Boolean(req.birth_weight_kg && Number(req.birth_weight_kg) < 2.5),
+      urgent: typeof req.urgent === "boolean" ? req.urgent : Boolean(req.birth_weight_kg && Number(req.birth_weight_kg) < 2.5),
       flagged_by: "demo-asha-01",
     });
     return {
@@ -3993,7 +4005,7 @@ export function getMockFixture<T>(
     const req = mockBody(body);
     const saved = addCommunityMuac({
       pseudonym_id: String(req.pseudonym_id ?? "PS-GDC-CUSTOM"),
-      child_name: String(req.pseudonym_id ?? "Child"),
+      child_name: String(req.child_name ?? req.pseudonym_id ?? "Child"),
       muac_cm: Number(req.muac_cm ?? 12.0),
       screened_by: "demo-asha-01",
     });

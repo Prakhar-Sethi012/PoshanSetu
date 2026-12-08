@@ -568,7 +568,8 @@ export function RationConfirmPage() {
   };
 
   const beneficiaryOk = RECEIVED.includes(status) || otpVerified || offline !== null;
-  const complete = (beneficiaryOk && given !== null) || otpVerified;
+  const withoutPhone = noPhone || offline !== null;
+  const complete = offline !== null ? given !== null : beneficiaryOk;
 
   return (
     <Screen nav>
@@ -674,6 +675,7 @@ export function RationConfirmPage() {
               </section>
             )}
 
+            {withoutPhone && (
             <section className="card flex flex-col gap-3 p-4">
               <h2 className="flex items-center gap-2 font-bold">
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft">B</span>
@@ -691,6 +693,7 @@ export function RationConfirmPage() {
                 <HoldButton label={t("ration.given")} icon="box" onDone={markGiven} />
               )}
             </section>
+            )}
 
             {!beneficiaryOk && !disputed && (
               canOfflineCanvas ? (

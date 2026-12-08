@@ -200,6 +200,8 @@ export default function AshaReferralsPage() {
                       {(() => {
                         const accompanied = escortStatus === "ACCOMPANIED";
                         const delayed = escortStatus === "DELAYED" || delayCaseId === item.case_id;
+                        // Only one answer per referral: once one is saved, the other is locked.
+                        const savedDelayed = escortStatus === "DELAYED";
                         return (
                           <>
                             <button
@@ -208,7 +210,7 @@ export default function AshaReferralsPage() {
                               className={`flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border-2 px-2 text-sm font-bold leading-tight transition-colors ${
                                 accompanied ? "border-green-700 bg-green-700 text-white" : "border-brand-dark bg-card text-ink"
                               }`}
-                              disabled={submit.busy || accompanied}
+                              disabled={submit.busy || accompanied || savedDelayed}
                               onClick={() => {
                                 setDelayCaseId(null);
                                 markAccompanied(item.case_id);
@@ -223,7 +225,7 @@ export default function AshaReferralsPage() {
                               className={`flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl border-2 px-2 text-sm font-bold leading-tight transition-colors ${
                                 delayed && !accompanied ? "border-red-700 bg-red-700 text-white" : "border-brand-dark bg-card text-ink"
                               }`}
-                              disabled={submit.busy}
+                              disabled={submit.busy || accompanied || savedDelayed}
                               onClick={() => setDelayCaseId((cur) => (cur === item.case_id ? null : item.case_id))}
                             >
                               {delayed && !accompanied && <Icon name="check" size={18} />}
@@ -236,7 +238,11 @@ export default function AshaReferralsPage() {
                   )}
 
                   {delayCaseId === item.case_id && (
-                    <div className="flex flex-col gap-3 rounded-xl border border-line bg-canvas p-3">
+                    <div className="flex flex-col gap-3 rounded-xl border-2 border-red-700 bg-card p-4">
+                      <p className="flex items-center gap-2 font-bold text-red-700">
+                        <Icon name="warning" size={20} />
+                        {t("asha.escort_delayed_btn")}
+                      </p>
                       <Choices
                         label={t("asha.barrier_reason_label")}
                         value={barrier}

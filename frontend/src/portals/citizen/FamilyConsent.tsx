@@ -1,3 +1,4 @@
+import { useWords } from "../../core/ui/stitch";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiClient } from "../../api/client";
@@ -100,7 +101,7 @@ function ChildConsent({ pid }: { pid: string }) {
           ) : (
             <History items={data.history} />
           )}
-          <DpdpEraseSection pid={pid} onDone={reload} />
+          <DpdpWithdrawSection grant={data.active_consent} onDone={reload} />
         </>
       )}
     </LoadView>
@@ -296,21 +297,23 @@ function History({ items }: { items: ConsentGrantsPayload[] }) {
   );
 }
 
-function DpdpEraseSection({ pid, onDone }: { pid: string; onDone: () => void }) {
+/** Under DPDP the family takes back consent straight away: no request, no waiting for approval. */
+function DpdpWithdrawSection({ grant, onDone }: { grant: ConsentGrantsPayload | null; onDone: () => void }) {
   const toast = useToast();
+  const x = useWords();
   const [confirming, setConfirming] = useState(false);
-  const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const handleErase = async () => {
+  const withdraw = async () => {
+    if (!grant) return;
     setBusy(true);
     try {
-      await phase3Client.requestDpdpErase(pid, reason.trim() || undefined);
-      toast("DPDP data erasure request submitted");
+      await apiClient.post(`/api/v1/consent/${encodeURIComponent(grant.consent_id)}/revoke`);
+      toast(x("Consent taken back."));
       setConfirming(false);
       onDone();
     } catch {
-      toast("Could not submit DPDP erasure request");
+      toast(x("Could not take back consent. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -318,42 +321,35 @@ function DpdpEraseSection({ pid, onDone }: { pid: string; onDone: () => void }) 
 
   return (
     <section className="card flex flex-col gap-3 border-l-4 border-l-danger p-4">
-      <h3 className="font-bold text-danger">Request Data Erasure (DPDP)</h3>
-      {!confirming ? (
+      <h3 className="font-bold text-danger">{x("Take back consent (DPDP)")}</h3>
+      {!grant ? (
+        <p className="text-sm text-muted">{x("No consent is given now.")}</p>
+      ) : !confirming ? (
         <button
           type="button"
           className="min-h-[44px] rounded-xl border border-danger px-3 text-sm font-bold text-danger"
           onClick={() => setConfirming(true)}
         >
-          Request Data Erasure (DPDP)
+          {x("Take back consent now")}
         </button>
       ) : (
         <div className="flex flex-col gap-2">
-          <p className="text-sm text-muted">
-            This will crypto-shred personal identifiers for {pid}. This action cannot be undone.
-          </p>
-          <input
-            type="text"
-            className="min-h-[40px] rounded-lg border border-line px-3 text-sm"
-            placeholder="Reason (optional)"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-          />
+          <p className="text-sm text-muted">{x("Your child's information will stop being shared right away. Food, weighing and check-ups continue.")}</p>
           <div className="flex gap-2">
             <button
               type="button"
-              className="min-h-[40px] flex-1 rounded-lg border border-line px-3 text-sm font-bold"
+              className="min-h-[44px] flex-1 rounded-lg border border-line px-3 text-sm font-bold"
               onClick={() => setConfirming(false)}
             >
-              Cancel
+              {x("Cancel")}
             </button>
             <button
               type="button"
               disabled={busy}
-              className="min-h-[40px] flex-1 rounded-lg bg-danger px-3 text-sm font-bold text-white disabled:opacity-50"
-              onClick={() => void handleErase()}
+              className="min-h-[44px] flex-1 rounded-lg bg-danger px-3 text-sm font-bold text-white disabled:opacity-50"
+              onClick={() => void withdraw()}
             >
-              {busy ? "Submitting..." : "Confirm Erasure"}
+              {x("Yes, take back")}
             </button>
           </div>
         </div>

@@ -15,9 +15,13 @@ import {
   abhaProblem,
   ageProblem,
   nameProblem,
+  newWomanId,
   phoneProblem,
+  readWomen,
+  writeWomen,
   type WomanCategory,
 } from "./women";
+import { usePrincipal } from "../../../core/auth/AuthContext";
 
 const TARGET: Record<CategoryId, string> = {
   infant: "/beneficiaries/add/child",
@@ -76,6 +80,7 @@ export function AddOtherPage() {
 /** Registration asks only who the person is. Checks and moves come later, from the person's row in the list. */
 function WomanForm({ category }: { category: WomanCategory }) {
   const { t } = useTranslation(["common", "errors"]);
+  const principal = usePrincipal();
   const navigate = useNavigate();
   const toast = useToast();
   const today = toDateKey(new Date());
@@ -135,6 +140,23 @@ function WomanForm({ category }: { category: WomanCategory }) {
           guardian_phone: cleanPhone,
         });
       }
+      // The list on this phone shows the new person straight away.
+      writeWomen(principal, [
+        {
+          id: res.pseudonym_id || newWomanId(),
+          category,
+          name: cleanName,
+          dob,
+          phone: cleanPhone ?? "",
+          abha: abha.trim(),
+          relative: cleanRel,
+          lives,
+          school: category === "adolescent" ? school : null,
+          ...(category === "lactating" ? { babyDob, ...(babyName.trim() ? { babyName: babyName.trim() } : {}) } : {}),
+          addedAt: today,
+        },
+        ...readWomen(principal).filter((item) => item.id !== res.pseudonym_id),
+      ]);
       setSaved(res);
     } catch {
       toast(t("unknown", { ns: "errors" }));

@@ -45,6 +45,8 @@ function DaySheet({ date, today, onDate }: DaySheetProps) {
   const [params, setParams] = useSearchParams();
 
   const [children, setChildren] = useState<DailyTrackChildRow[]>([]);
+  /** The day as last saved on the server: a saved "Yes" cannot be changed back to "No". */
+  const [savedRows, setSavedRows] = useState<DailyTrackChildRow[]>([]);
   const [isCentreOpen, setIsCentreOpen] = useState(true);
   const [isPastLocked, setIsPastLocked] = useState(date < today);
   const [loading, setLoading] = useState(true);
@@ -59,6 +61,7 @@ function DaySheet({ date, today, onDate }: DaySheetProps) {
     try {
       const res = await phase3Client.getDailyTrack(date);
       setChildren(res.children);
+      setSavedRows(res.children);
       setIsCentreOpen(res.is_centre_open);
       setIsPastLocked(res.is_past_locked);
       const initialVer: Record<string, VerifyState> = {};
@@ -153,6 +156,7 @@ function DaySheet({ date, today, onDate }: DaySheetProps) {
     try {
       const res = await phase3Client.saveDailyTrack({ track_date: date, items });
       setChildren(res.children);
+      setSavedRows(res.children);
       setDirty(false);
       toast(t("daily.saved"));
       return true;
@@ -208,13 +212,17 @@ function DaySheet({ date, today, onDate }: DaySheetProps) {
           ? child.morning_snack
           : child.hot_cooked_meal;
     const isChosen = mark === "yes" ? current : !current && Boolean(verified[child.pseudonym_id]);
+    const saved = savedRows.find((row) => row.pseudonym_id === child.pseudonym_id);
+    const savedYes = Boolean(
+      saved && (kind === "attendance" ? saved.attendance : kind === "snack" ? saved.morning_snack : saved.hot_cooked_meal),
+    );
     return (
       <HoldCircle
         label={t(`daily.${mark}`, { name: child.child_name })}
         icon={mark === "yes" ? "check" : "close"}
         tone={mark}
         chosen={isChosen}
-        disabled={locked || !verified[child.pseudonym_id]}
+        disabled={locked || !verified[child.pseudonym_id] || (savedYes && mark === "no")}
         onDone={() => setChildMark(child.pseudonym_id, kind, mark)}
       />
     );

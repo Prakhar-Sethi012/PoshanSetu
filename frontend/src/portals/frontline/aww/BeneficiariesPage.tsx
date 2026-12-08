@@ -82,6 +82,11 @@ export default function BeneficiariesPage() {
                   <p className="text-sm text-muted">
                     {req.category} · {req.guardian_name ?? "Guardian"} · ••••{req.phone_last4}
                   </p>
+                  {Boolean(req.payload_json.dob || req.payload_json.sex) && (
+                    <p className="text-sm">
+                      {[req.payload_json.dob ? `DOB ${String(req.payload_json.dob)}` : null, req.payload_json.sex === "M" ? "Boy" : req.payload_json.sex === "F" ? "Girl" : null, req.payload_json.age_months != null ? `${String(req.payload_json.age_months)} months` : null].filter(Boolean).join(" · ")}
+                    </p>
+                  )}
                 </div>
                 <div className="flex gap-2">
                   <button

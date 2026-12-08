@@ -139,6 +139,64 @@ export function FamilyNav({ active }: { active: (typeof FAMILY_TABS)[number]["ke
 }
 
 /** The family's profile, laid out like the staff profile page: who they are, details, and account. */
+/** Settings: SMS and notification choices (moved here from the Support page). */
+function SmsSettings() {
+  const { t } = useTranslation("common");
+  const x = useWords();
+  const { toast } = useStitch();
+  const [smsOpen, setSmsOpen] = useState(false);
+  const [smsPrefs, setSmsPrefs] = useState(readSmsPrefs);
+  return (
+    <>
+      <SectionTitle icon="settings">{t("settings.title")}</SectionTitle>
+      <div className="space-y-2">
+        <button type="button" className="w-full text-left h-16 px-3 bg-surface-container-lowest rounded-lg shadow-sm flex items-center justify-between gap-3 active:bg-surface-container-low transition-colors" aria-expanded={smsOpen} onClick={() => setSmsOpen(!smsOpen)}>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-lg bg-surface-container-high flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-primary text-[22px]" aria-hidden="true">chat</span>
+            </div>
+            <div className="min-w-0">
+              <h4 className="font-noto text-a-body-md-medium text-on-surface truncate">
+                {x("SMS Notification Preferences")}
+              </h4>
+            </div>
+          </div>
+          <span className="material-symbols-outlined text-outline text-[20px]" aria-hidden="true">{smsOpen ? "expand_less" : "expand_more"}</span>
+        </button>
+        {smsOpen && (
+          <div className="rounded-lg border border-[#E5E7EB] bg-surface-container-lowest divide-y divide-[#E5E7EB]">
+            {(["grievance", "ration", "vaccine", "checkup"] as const).map((key) => (
+              <div key={key} className="flex min-h-[56px] items-center justify-between gap-3 px-3">
+                <span className="font-noto text-a-body-md-medium text-on-surface">{t(`sms.${key}`)}</span>
+                <span className="grid shrink-0 grid-cols-2 overflow-hidden rounded-lg border border-[#E5E7EB]" role="group" aria-label={t(`sms.${key}`)}>
+                  {[true, false].map((on) => (
+                    <button
+                      key={String(on)}
+                      type="button"
+                      aria-pressed={smsPrefs[key] === on}
+                      className={`min-h-[40px] px-3 font-noto text-a-label-md font-semibold ${
+                        smsPrefs[key] === on ? (on ? "bg-[#00666f] text-white" : "bg-[#64748b] text-white") : "bg-white text-on-surface-variant"
+                      }`}
+                      onClick={() => {
+                        const next = { ...smsPrefs, [key]: on };
+                        if (!saveSmsPrefs(next)) return;
+                        setSmsPrefs(next);
+                        toast(t(on ? "sms.on" : "sms.off", { name: t(`sms.${key}`) }));
+                      }}
+                    >
+                      {t(on ? "sms.enable" : "sms.disable")}
+                    </button>
+                  ))}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
 export function FamilyProfilePage() {
   const x = useWords();
   const local = useLocalName();
@@ -154,6 +212,11 @@ export function FamilyProfilePage() {
     <div className="mx-auto w-full max-w-[480px] bg-canvas flex flex-col min-h-screen">
       <FamilyHeader />
       <Main>
+        <section className="card flex flex-col items-center gap-2 p-5 text-center">
+          <img src={beneficiaryArt} alt="" className="h-24 w-24 rounded-full border-4 border-brand-soft bg-white object-cover" />
+          <p className="break-words text-xl font-bold">{children[0] ? t("fprofile.family_of", { name: local(children[0].name) }) : t("roles.beneficiary")}</p>
+          <p className="font-semibold text-muted">{t("roles.beneficiary")}</p>
+        </section>
         {/* Stitch "Changes 2.0" — Profile: QR pass and household details. */}
         <article className="flex items-center justify-between gap-2 rounded-[12px] border-2 border-[#0E9AA7] bg-white p-4">
           <div className="flex min-w-0 items-center gap-3">
@@ -185,11 +248,6 @@ export function FamilyProfilePage() {
             ))}
           </ul>
         </article>
-        <section className="card flex flex-col items-center gap-2 p-5 text-center">
-          <img src={beneficiaryArt} alt="" className="h-24 w-24 rounded-full border-4 border-brand-soft bg-white object-cover" />
-          <p className="break-words text-xl font-bold">{children[0] ? t("fprofile.family_of", { name: local(children[0].name) }) : t("roles.beneficiary")}</p>
-          <p className="font-semibold text-muted">{t("roles.beneficiary")}</p>
-        </section>
 
         <SectionTitle icon="user">{t("profile.details")}</SectionTitle>
         <div className="card divide-y divide-line">
@@ -224,6 +282,8 @@ export function FamilyProfilePage() {
             </Link>
           ))}
         </div>
+
+        <SmsSettings />
 
         <SectionTitle icon="settings">{t("profile.account")}</SectionTitle>
         <div className="card divide-y divide-line">
@@ -672,19 +732,19 @@ export function FamilyHelpPage() {
   const { t } = useTranslation("common");
   const x = useWords();
   const { toast } = useStitch();
-  const [smsOpen, setSmsOpen] = useState(false);
-  const [smsPrefs, setSmsPrefs] = useState(readSmsPrefs);
   const [text, setText] = useState("");
-  const [category, setCategory] = useState("Delayed THR / Ration");
+  const [category, setCategory] = useState("");
   const [sms, setSms] = useState(true);
   const [tickets, setTickets] = useState<Ticket[]>(readTickets);
   const dateText = useDateText();
   const submitTicket = () => {
+    if (!category) return;
     if (!text.trim()) return toast(x("Please describe your issue."));
     const ticket: Ticket = { id: `GRV-${1043 + tickets.length}`, category, text: text.trim(), at: new Date().toISOString(), sms };
     if (!addTicket(ticket)) return toast(t("storage", { ns: "errors" }));
     setTickets([ticket, ...tickets]);
     setText("");
+    setCategory("");
     toast(t("family.ticket_saved", { id: ticket.id }));
   };
   const listen = () => {
@@ -720,6 +780,9 @@ export function FamilyHelpPage() {
                   </label>
                   <div className="relative">
                     <select id="grievanceCategory" className="w-full h-12 pl-3.5 pr-10 rounded-lg bg-surface-container-low text-on-surface font-noto text-a-body-md appearance-none focus:outline-none focus:ring-2 focus:ring-primary focus:bg-surface-container-lowest transition-all" aria-label={x("Issue Category")} value={category} onChange={(event) => setCategory(event.target.value)}>
+                      <option value="" disabled>
+                        {x("Choose the problem")}
+                      </option>
                       <option value="Delayed THR / Ration">
                         {x("Delayed THR / Ration")}
                       </option>
@@ -735,12 +798,16 @@ export function FamilyHelpPage() {
                       <option value="Anganwadi Center Closed / Worker Support">
                         {x("Anganwadi Center Closed / Worker Support")}
                       </option>
+                      <option value="Other">
+                        {x("Other")}
+                      </option>
                     </select>
                     <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-on-surface-variant">
                       <span className="material-symbols-outlined text-[20px]" aria-hidden="true">expand_more</span>
                     </div>
                   </div>
                 </div>
+                {category && (
                 <div className="space-y-1">
                   <div className="flex justify-between items-center">
                     <label htmlFor="grievanceDescription" className="font-noto text-a-label-md text-on-surface">
@@ -757,6 +824,9 @@ export function FamilyHelpPage() {
                     </button>
                   </div>
                 </div>
+                )}
+                {category && text.trim() && (
+                <>
                 <div className="flex items-center justify-between p-2.5 bg-surface-container-low rounded-lg">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="material-symbols-outlined text-primary text-[20px]" aria-hidden="true">add_a_photo</span>
@@ -784,6 +854,8 @@ export function FamilyHelpPage() {
                     {x("Submit Grievance")}
                   </span>
                 </button>
+                </>
+                )}
               </form>
             </section>
             <section className="space-y-2">
@@ -881,48 +953,6 @@ export function FamilyHelpPage() {
                 {x("Support Channels")}
               </span>
               <div className="space-y-2">
-                <button type="button" className="w-full text-left h-16 px-3 bg-surface-container-lowest rounded-lg shadow-sm flex items-center justify-between gap-3 active:bg-surface-container-low transition-colors" aria-expanded={smsOpen} onClick={() => setSmsOpen(!smsOpen)}>
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-lg bg-surface-container-high flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined text-primary text-[22px]" aria-hidden="true">chat</span>
-                    </div>
-                    <div className="min-w-0">
-                      <h4 className="font-noto text-a-body-md-medium text-on-surface truncate">
-                        {x("SMS Notification Preferences")}
-                      </h4>
-                    </div>
-                  </div>
-                  <span className="material-symbols-outlined text-outline text-[20px]" aria-hidden="true">{smsOpen ? "expand_less" : "expand_more"}</span>
-                </button>
-                {smsOpen && (
-                  <div className="rounded-lg border border-[#E5E7EB] bg-surface-container-lowest divide-y divide-[#E5E7EB]">
-                    {(["grievance", "ration", "vaccine", "checkup"] as const).map((key) => (
-                      <div key={key} className="flex min-h-[56px] items-center justify-between gap-3 px-3">
-                        <span className="font-noto text-a-body-md-medium text-on-surface">{t(`sms.${key}`)}</span>
-                        <span className="grid shrink-0 grid-cols-2 overflow-hidden rounded-lg border border-[#E5E7EB]" role="group" aria-label={t(`sms.${key}`)}>
-                          {[true, false].map((on) => (
-                            <button
-                              key={String(on)}
-                              type="button"
-                              aria-pressed={smsPrefs[key] === on}
-                              className={`min-h-[40px] px-3 font-noto text-a-label-md font-semibold ${
-                                smsPrefs[key] === on ? (on ? "bg-[#00666f] text-white" : "bg-[#64748b] text-white") : "bg-white text-on-surface-variant"
-                              }`}
-                              onClick={() => {
-                                const next = { ...smsPrefs, [key]: on };
-                                if (!saveSmsPrefs(next)) return;
-                                setSmsPrefs(next);
-                                toast(t(on ? "sms.on" : "sms.off", { name: t(`sms.${key}`) }));
-                              }}
-                            >
-                              {t(on ? "sms.enable" : "sms.disable")}
-                            </button>
-                          ))}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
                 <div className="h-16 px-3 bg-surface-container-lowest rounded-lg shadow-sm flex items-center justify-between gap-3 border border-[#E5E7EB]">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-lg bg-tertiary-fixed flex items-center justify-center shrink-0">

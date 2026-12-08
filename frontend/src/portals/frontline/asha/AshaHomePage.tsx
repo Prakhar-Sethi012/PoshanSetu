@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { SyncReminder } from "../MorePages";
+import { useWeekday } from "../CasePages";
 import { useTranslation } from "react-i18next";
 import ashaArt from "../../../assets/art/role-asha.svg";
 import pregnantArt from "../../../assets/art/cat-pregnant.jpg";
@@ -34,6 +35,7 @@ interface PostNrcEntry {
 export default function AshaHomePage() {
   const { t } = useTranslation("common");
   const principal = usePrincipal();
+  const weekday = useWeekday();
   const dateText = useDateText();
   const portal = usePortalState();
   const [tab, setTab] = useState<AshaTab>("all");
@@ -326,8 +328,13 @@ export default function AshaHomePage() {
                                 key={task.task_id}
                                 tone={task.status === "COMPLETED" ? "ok" : task === nextTask ? "warn" : "grey"}
                               >
-                                {t("case.day", { day: task.day_offset })}{" "}
-                                {task.status === "COMPLETED" ? "✓" : `· ${dateText(task.due_at)}`}
+                                <span className="flex flex-col items-center leading-tight">
+                                  <span>
+                                    {t("case.day", { day: task.day_offset })}{" "}
+                                    {task.status === "COMPLETED" ? "✓" : `· ${dateText(task.due_at)}`}
+                                  </span>
+                                  {task.status !== "COMPLETED" && <span className="text-xs font-normal">{weekday(task.due_at)}</span>}
+                                </span>
                               </Tag>
                             ))}
                           </div>

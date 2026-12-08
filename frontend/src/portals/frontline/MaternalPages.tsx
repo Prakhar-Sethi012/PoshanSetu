@@ -71,6 +71,15 @@ export function PregnantPage() {
   const [params] = useSearchParams();
   const woman = readWomen(principal).find((item) => item.id === params.get("woman")) ?? null;
   const [lmp, setLmp] = useState("");
+  // LMP must fall before this pregnancy began: 4 to 43 weeks before the visit date.
+  const shiftDays = (key: string, days: number) => {
+    const d = new Date(`${key}T00:00:00`);
+    d.setDate(d.getDate() + days);
+    return toDateKey(d);
+  };
+  const lmpMax = shiftDays(visit || today, -28);
+  const lmpMin = shiftDays(visit || today, -301);
+  const lmpBad = lmp !== "" && (lmp > lmpMax || lmp < lmpMin);
   const [lost, setLost] = useState<"yes" | "no" | null>(null);
   const [report, setReport] = useState<Photo | null>(null);
   const [kept, setKept] = useState(false);
@@ -87,7 +96,7 @@ export function PregnantPage() {
 
   const check = () => {
     const weeks = readNumber(week, 1, 45);
-    const hbValue = readNumber(hb, 1, 25);
+    const hbValue = readNumber(hb, 2, 20);
     const kg = readNumber(weight, 20, 200);
     const lastKg = readNumber(lastWeight, 20, 200);
     setAnswer(null);
@@ -96,6 +105,7 @@ export function PregnantPage() {
     if (Number.isNaN(kg)) return setBad("weight");
     if (Number.isNaN(lastKg)) return setBad("last");
     if (weeks === null && hbValue === null && kg === null) return setBad("hb");
+    if (lastVisit && lastVisit > (visit || today)) return setBad("last_visit");
     setBad(null);
     void submit.run(async () => {
       setAnswer(
@@ -170,8 +180,9 @@ export function PregnantPage() {
           <TextField
             label={t("preg.last_visit")}
             type="date"
-            max={today}
+            max={visit || today}
             value={lastVisit}
+            error={bad === "last_visit" ? t("preg.last_visit_after") : null}
             onChange={(event) => setLastVisit(event.target.value)}
           />
           <Choices
@@ -192,7 +203,7 @@ export function PregnantPage() {
         {principal.role === "AWW" && (
           <section className="card flex flex-col gap-4 p-4">
             <h2 className="font-bold">{t("reg.periods")}</h2>
-            <TextField label={t("reg.lmp")} type="date" max={today} value={lmp} onChange={(event) => setLmp(event.target.value)} />
+            <TextField label={t("reg.lmp")} type="date" min={lmpMin} max={lmpMax} value={lmp} error={lmpBad ? t("preg.lmp_range") : null} onChange={(event) => setLmp(event.target.value)} />
             <Choices
               label={t("reg.miscarriage")}
               value={lost}

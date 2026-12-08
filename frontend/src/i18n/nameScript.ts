@@ -39,6 +39,7 @@ export const DEVANAGARI: Record<string, string> = {
   Savita: "सविता",
   Kavita: "कविता",
   Meena: "मीना",
+  Kavya: "काव्या",
   Veladi: "वेलाडी",
   Gawde: "गावडे",
   Suman: "सुमन",

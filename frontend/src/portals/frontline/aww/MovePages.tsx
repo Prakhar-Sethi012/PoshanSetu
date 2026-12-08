@@ -392,7 +392,14 @@ export function MoveToLactatingPage() {
       .catch(() => setWomen([]));
   }, []);
 
+  const today = new Date().toISOString().slice(0, 10);
+  const minDate = new Date(Date.now() - 183 * 86_400_000).toISOString().slice(0, 10);
+
   const handleSubmit = async () => {
+    if (!deliveryDate || deliveryDate > today || deliveryDate < minDate) {
+      toast(x("Delivery date must be within the last 6 months"));
+      return;
+    }
     if (!selectedPid) {
       toast("Select a pregnant woman");
       return;
@@ -454,6 +461,8 @@ export function MoveToLactatingPage() {
             Delivery Date
             <input
               type="date"
+              min={minDate}
+              max={today}
               className="mt-1 w-full min-h-[48px] rounded-lg border border-[#E5E7EB] px-3"
               value={deliveryDate}
               onChange={(e) => setDeliveryDate(e.target.value)}

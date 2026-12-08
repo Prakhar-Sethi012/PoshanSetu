@@ -280,6 +280,60 @@ const TITLES: Record<ServicePage, string> = {
   ifa: "Iron & Folic Acid",
 };
 
+/** "What happens" on each service page: a few plain lines, text only. */
+const WHAT_HAPPENS: Record<ServicePage, string[]> = {
+  thr: [
+    "Every month the Anganwadi worker gives take-home ration packets.",
+    "The packets are for the beneficiary only, not for the whole family.",
+    "Bring your QR card or ID when you collect the ration.",
+  ],
+  pregnancy: [
+    "The worker records your weight, Hb (blood) and pregnancy month.",
+    "Low Hb or slow weight gain is shown here so you can get help early.",
+    "Eat one extra meal a day and take your iron tablets.",
+  ],
+  anc: [
+    "At an ANC (antenatal care) check-up your weight, blood pressure and Hb are checked.",
+    "The baby's growth is checked and iron and calcium tablets are given.",
+    "Go for at least 4 check-ups during pregnancy. Bring your MCP card.",
+  ],
+  growth: [
+    "The child is weighed and measured at the Anganwadi every month.",
+    "The result is compared with the WHO growth chart.",
+    "If growth is slow, the worker will tell you what extra food to give.",
+  ],
+  meals: [
+    "Children 3–6 years get a morning snack and a hot cooked meal at the Anganwadi.",
+    "Their attendance is marked every day.",
+    "Send the child every day so they do not miss a meal.",
+  ],
+  delivery: [
+    "After delivery the worker and ASHA check the mother and baby at home.",
+    "The mother gets take-home ration for 6 months after delivery.",
+    "Breastfeed the baby only, for the first 6 months.",
+  ],
+  birth: [
+    "The baby's birth date, weight and place of birth are recorded here.",
+    "A baby under 2.5 kg needs extra care and more home visits.",
+    "Register the birth to get the birth certificate.",
+  ],
+  visits: [
+    "The Anganwadi worker or ASHA visits your home on fixed days.",
+    "They check the baby's weight, feeding and danger signs.",
+    "Ask them any question about the baby or mother.",
+  ],
+  vaccines: [
+    "Vaccines protect the child from serious diseases.",
+    "Each vaccine is given on its due date at the Anganwadi or health centre.",
+    "Mild fever after a vaccine is normal. Keep breastfeeding.",
+  ],
+  ifa: [
+    "Adolescent girls get one iron and folic acid (IFA) tablet every week.",
+    "The tablet prevents anaemia (low blood).",
+    "Take it after food, with water, not with tea.",
+  ],
+};
+
 /** The 10 Stitch detail screens, one per service, for the member in ?member=. */
 export function FamilyServicePage() {
   const { page = "" } = useParams();
@@ -290,7 +344,24 @@ export function FamilyServicePage() {
   return (
     <Shell title={TITLES[key]} member={member}>
       <ServiceBody page={key} member={member} />
+      <WhatHappens page={key} />
     </Shell>
+  );
+}
+
+function WhatHappens({ page }: { page: ServicePage }) {
+  const x = useWords();
+  return (
+    <section className={CARD}>
+      <h2 className="text-[14px] font-semibold uppercase">{x("What happens")}</h2>
+      <ul className="flex flex-col gap-1.5">
+        {WHAT_HAPPENS[page].map((line) => (
+          <li key={line} className="text-[14px] leading-snug">
+            • {x(line)}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -299,8 +370,6 @@ function ServiceBody({ page, member }: { page: ServicePage; member: FamilyMember
   const local = useLocalName();
   const dateText = useDateText();
   const month = useMonth();
-  const { toast } = useStitch();
-  const [thrDone, setThrDone] = useState(false);
   const [ifaDone, setIfaDone] = useState(false);
   const none = <p className="text-[14px] text-[#5C5F60]">{x("Nothing recorded yet.")}</p>;
 
@@ -308,7 +377,6 @@ function ServiceBody({ page, member }: { page: ServicePage; member: FamilyMember
     case "thr": {
       const thr = member.thr;
       if (!thr) return none;
-      const received = !thr.ready || thrDone;
       return (
         <>
           <article className={CARD}>
@@ -324,24 +392,12 @@ function ServiceBody({ page, member }: { page: ServicePage; member: FamilyMember
                   </span>
                 </div>
               </div>
-              {received ? <Pill text={thrDone ? `${x("Received")} ${dateText(new Date().toISOString())}` : "Received"} /> : <Pill text="Ready" tone="warn" />}
+              {thr.ready ? <Pill text="Ready" tone="warn" /> : <Pill text="Received" />}
             </header>
             <div className="flex items-center justify-between border-t border-[#E5E7EB] pt-2">
               <span className="text-[14px] text-[#5C5F60]">{x("Next ration")}</span>
               <span className="text-[14px] font-semibold tabular-nums">{dateText(daysFromToday(thr.nextDays))}</span>
             </div>
-            {!received && (
-              <button
-                type="button"
-                className="min-h-12 w-full rounded-[10px] bg-[#0B7F8A] px-4 text-[15px] font-bold text-white"
-                onClick={() => {
-                  setThrDone(true);
-                  toast(x("Ration receipt confirmed."));
-                }}
-              >
-                {x("Confirm Receipt")}
-              </button>
-            )}
           </article>
           <Section title="HISTORY">
             {thr.history.map((row, index) => (
