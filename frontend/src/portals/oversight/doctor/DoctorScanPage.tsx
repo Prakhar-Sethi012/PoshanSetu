@@ -8,12 +8,13 @@ import type {
 } from "../../../api/types";
 import { newEventId } from "../../../core/outbox";
 import { QrInput } from "../../../core/ui/capture";
-import { Notice, Tag, TextField } from "../../../core/ui/forms";
+import { Notice, Tag } from "../../../core/ui/forms";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
 import { useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { useDateText } from "../../frontline/ChildPages";
 import { caseIdFromSlip } from "../shared";
+import { markArrivalVerified } from "./verified";
 
 export default function DoctorScanPage() {
   const { t } = useTranslation("common");
@@ -24,8 +25,8 @@ export default function DoctorScanPage() {
   const submit = useSubmit();
 
   const hintedCase = params.get("case");
+  // One box for both: a scanned slip, or the 8-character code typed with "Type code".
   const [slip, setSlip] = useState("");
-  const [shortCode, setShortCode] = useState("");
   const [transitionKey] = useState(newEventId);
   const [verified, setVerified] = useState<CaseVerifyArrivalResponse | null>(null);
 
@@ -40,13 +41,14 @@ export default function DoctorScanPage() {
     }
   };
 
-  const verify = (overrideCode?: string) => {
-    const rawSlip = slip.trim();
-    const typed = (overrideCode ?? shortCode).trim().toUpperCase();
+  const verify = () => {
+    const entered = slip.trim();
+    const typed = /^[0-9A-Fa-f]{8}$/.test(entered) ? entered.toUpperCase() : "";
+    const rawSlip = typed ? "" : entered;
 
     const parsedCase = rawSlip ? caseIdFromSlip(rawSlip) : null;
+    if (!entered) return submit.setErrorKey("slip_code");
     if (rawSlip && !parsedCase) return submit.setErrorKey("slip");
-    if (!rawSlip && !/^[0-9A-F]{8}$/.test(typed)) return submit.setErrorKey("slip_code");
 
     void submit.run(async () => {
       const targetCaseId = parsedCase ?? (await resolveCaseBySig8(typed));
@@ -60,6 +62,7 @@ export default function DoctorScanPage() {
             transition_key: transitionKey,
           },
         );
+        markArrivalVerified(arrival.case_id);
         setVerified(arrival);
         toast(t("doctor.arrived_at_phc"));
         navigate(`/doctor/triage/${encodeURIComponent(arrival.case_id)}`, {
@@ -70,6 +73,7 @@ export default function DoctorScanPage() {
         if (err instanceof ApiError && err.status === 409) {
           const detailStr = typeof err.detail === "string" ? err.detail.toLowerCase() : "";
           if (err.code === "ALREADY_ARRIVED" || detailStr.includes("already")) {
+            markArrivalVerified(targetCaseId);
             toast(t("doctor.arrived_at_phc"));
             navigate(`/doctor/triage/${encodeURIComponent(targetCaseId)}`);
             return;
@@ -113,35 +117,23 @@ export default function DoctorScanPage() {
 
             <QrInput kind="R" label={t("referral.title")} value={slip} onChange={setSlip} />
 
-            {!slip && (
-              <section className="card flex flex-col gap-3 p-4">
-                <TextField
-                  label={t("doctor.enter_short_code")}
-                  placeholder="A1B2C3D4"
-                  autoCapitalize="characters"
-                  maxLength={8}
-                  value={shortCode}
-                  onChange={(e) => setShortCode(e.target.value.toUpperCase())}
-                />
-                {API_MODE === "mock" && (
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-bold text-ink"
-                      onClick={() => setShortCode("A1B2C3D4")}
-                    >
-                      Aarav Madavi: A1B2C3D4
-                    </button>
-                    <button
-                      type="button"
-                      className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-bold text-ink"
-                      onClick={() => setShortCode("C9D8E7F6")}
-                    >
-                      No-Consent Slip: C9D8E7F6
-                    </button>
-                  </div>
-                )}
-              </section>
+            {API_MODE === "mock" && !slip && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-bold text-ink"
+                  onClick={() => setSlip("A1B2C3D4")}
+                >
+                  Aarav Madavi: A1B2C3D4
+                </button>
+                <button
+                  type="button"
+                  className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-bold text-ink"
+                  onClick={() => setSlip("C9D8E7F6")}
+                >
+                  No-Consent Slip: C9D8E7F6
+                </button>
+              </div>
             )}
 
             <FieldError id="doctor-scan-err">{submit.error}</FieldError>

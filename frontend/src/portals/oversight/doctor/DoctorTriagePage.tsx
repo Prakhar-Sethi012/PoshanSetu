@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import {
   saveDoctorTriage,
   type ComplicationKey,
 } from "../../../api/mocks/portalState";
 import type {
-  AppetiteTestResponse,
+  BeneficiaryDetailResponse,
   CaseDetail,
   ConsentHistoryResponse,
   MeasurementListResponse,
@@ -21,6 +21,7 @@ import { useToast } from "../../../core/ui/Toast";
 import { toDateKey } from "../../frontline/aww/dates";
 import { GrowthTable } from "../../frontline/ChildPages";
 import { flagTone } from "../../frontline/people";
+import { isArrivalVerified, statusShowsArrival } from "./verified";
 
 const COMPLICATIONS: ComplicationKey[] = [
   "ACUTE_INFECTION",
@@ -30,6 +31,23 @@ const COMPLICATIONS: ComplicationKey[] = [
 ];
 
 const OEDEMA_LEVELS: Array<"NONE" | "+" | "++" | "+++"> = ["NONE", "+", "++", "+++"];
+const OEDEMA_KEY = { NONE: "none", "+": "slight", "++": "moderate", "+++": "severe" } as const;
+
+/** RUTF appetite test by arrival weight: feed offered, and the 75% the child must eat to pass. */
+export function appetiteRule(weightKg: number): { offered: number; min: number } {
+  const offered = weightKg < 5 ? 15 : weightKg < 10 ? 30 : 45;
+  return { offered, min: offered * 0.75 };
+}
+
+/** Whole months between a date of birth and today. */
+function ageMonths(dob: string | null | undefined): number | null {
+  if (!dob) return null;
+  const born = new Date(`${dob.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(born.getTime())) return null;
+  const now = new Date();
+  const months = (now.getFullYear() - born.getFullYear()) * 12 + (now.getMonth() - born.getMonth()) - (now.getDate() < born.getDate() ? 1 : 0);
+  return Math.max(0, months);
+}
 const NRC_FACILITIES = [
   "NRC Gadchiroli District Hospital",
   "NRC Aheri Sub-District Hospital",
@@ -47,9 +65,9 @@ export default function DoctorTriagePage() {
 
   const [complications, setComplications] = useState<ComplicationKey[]>([]);
   const [oedema, setOedema] = useState<"NONE" | "+" | "++" | "+++">("NONE");
-  const [appetite, setAppetite] = useState<"PASS" | "FAIL">("FAIL");
+  /** The doctor may still choose Fail after a pass result (e.g. the child ate but vomited). */
+  const [failChosen, setFailChosen] = useState(false);
   const [consumedG, setConsumedG] = useState("");
-  const [appetiteCalc, setAppetiteCalc] = useState<AppetiteTestResponse | null>(null);
 
   const [arrivalWeight, setArrivalWeight] = useState("6.4");
   const [dosage, setDosage] = useState("RUTF 2 sachets / day");
@@ -65,38 +83,48 @@ export default function DoctorTriagePage() {
     const encoded = encodeURIComponent(caseId);
     const detail = await apiClient.get<CaseDetail>(`/api/v1/cases/${encoded}`);
     const pid = encodeURIComponent(detail.pseudonym_id);
-    const [growth, consent] = await Promise.all([
+    const [growth, consent, child] = await Promise.all([
       apiClient
         .get<MeasurementListResponse>(`/api/v1/measurements?pseudonym_id=${pid}`)
         .catch(() => ({ items: [], total: 0, limit: 50, offset: 0 })),
       apiClient
         .get<ConsentHistoryResponse>(`/api/v1/consent/${pid}`)
         .catch(() => ({ pseudonym_id: detail.pseudonym_id, active_consent: null, history: [] })),
+      apiClient.get<BeneficiaryDetailResponse>(`/api/v1/identity/beneficiaries/${pid}`).catch(() => null),
     ]);
 
     const pidMeasurements = growth.items.filter((m) => m.pseudonym_id === detail.pseudonym_id);
     if (pidMeasurements[0]?.weight_kg) {
       setArrivalWeight(String(pidMeasurements[0].weight_kg));
     }
-    return { detail, growth: pidMeasurements, consent };
+    const dob = child && "dob" in child ? child.dob : null;
+    return { detail, growth: pidMeasurements, consent, ageMonths: ageMonths(dob) };
   });
 
-  const isComplicated =
-    appetite === "FAIL" || complications.length > 0 || oedema !== "NONE";
+  // The appetite test decides from the grams eaten: below 75% of the feed offered is a fail,
+  // and a fail cannot be switched back to pass.
+  const weightNow = readNumber(arrivalWeight, 0.3, 50);
+  const rule = weightNow !== null && !Number.isNaN(weightNow) ? appetiteRule(weightNow) : null;
+  const eaten = consumedG.trim() === "" ? null : readNumber(consumedG, 0, 500);
+  const eatenValid = eaten !== null && !Number.isNaN(eaten);
+  const appetiteResult: "PASS" | "FAIL" | null = rule && eatenValid ? (eaten >= rule.min ? "PASS" : "FAIL") : null;
+  const appetiteNow: "PASS" | "FAIL" = appetiteResult === "PASS" && !failChosen ? "PASS" : "FAIL";
 
-  const checkAppetiteG = (detail: CaseDetail, wtKg: number) => {
-    const g = readNumber(consumedG, 0, 500);
-    if (g === null || Number.isNaN(g)) return;
-    void submit.run(async () => {
-      const res = await apiClient.post<AppetiteTestResponse>("/api/v1/clinical/appetite-test", {
-        weight_kg: wtKg,
-        consumed_g: g,
+  const isComplicated =
+    appetiteNow === "FAIL" || complications.length > 0 || oedema !== "NONE";
+
+  /** Keeps the record on the server; the pass/fail on screen is worked out here. */
+  const recordAppetite = (detail: CaseDetail) => {
+    if (!rule || !eatenValid) return;
+    void apiClient
+      .post("/api/v1/clinical/appetite-test", {
+        weight_kg: weightNow,
+        consumed_g: eaten,
         pseudonym_id: detail.pseudonym_id,
         case_id: detail.case_id,
-      });
-      setAppetiteCalc(res);
-      setAppetite(res.passed ? "PASS" : "FAIL");
-    });
+      })
+      .catch(() => undefined);
+    setFailChosen(false);
   };
 
   const startOutpatient = (detail: CaseDetail) => {
@@ -110,7 +138,7 @@ export default function DoctorTriagePage() {
         arrival_weight_kg: wt,
         oedema_grade: oedema,
         complications,
-        appetite_passed: appetite === "PASS",
+        appetite_passed: appetiteNow === "PASS",
         cmam_regimen: {
           dosage: dosage.trim(),
           protocol: protocolText.trim(),
@@ -125,7 +153,7 @@ export default function DoctorTriagePage() {
         pseudonym_id: detail.pseudonym_id,
         complications,
         oedema_grade: oedema,
-        appetite_test: appetite,
+        appetite_test: appetiteNow,
         current_weight_kg: wt,
         disposition: "OUTPATIENT_CMAM",
         cmam_dosage: dosage.trim(),
@@ -150,7 +178,7 @@ export default function DoctorTriagePage() {
         arrival_weight_kg: wt,
         oedema_grade: oedema,
         complications,
-        appetite_passed: appetite === "PASS",
+        appetite_passed: appetiteNow === "PASS",
         nrc_facility_id: nrcFacility,
         nrc_admission_date: admissionDate,
         notes: `Admitted to ${nrcFacility} on ${admissionDate}`,
@@ -161,7 +189,7 @@ export default function DoctorTriagePage() {
         pseudonym_id: detail.pseudonym_id,
         complications,
         oedema_grade: oedema,
-        appetite_test: appetite,
+        appetite_test: appetiteNow,
         current_weight_kg: wt,
         disposition: "INPATIENT_NRC",
         nrc_facility: nrcFacility,
@@ -179,7 +207,7 @@ export default function DoctorTriagePage() {
       <Header title={t("doctor.triage_title")} backTo="/doctor/inbox" action={<LanguageSelect />} />
       <Main>
         <LoadView result={result} reload={reload}>
-          {({ detail, growth, consent }) => {
+          {({ detail, growth, consent, ageMonths: childAge }) => {
             const consentActive =
               detail.status !== "REDACTED" &&
               !("consent_active" in detail && detail.consent_active === false) &&
@@ -190,6 +218,19 @@ export default function DoctorTriagePage() {
               detail.status === "POST_DISCHARGE_FOLLOWUP" ||
               detail.status.startsWith("CLOSED_");
             const redacted = detail.status === "REDACTED" || !consentActive;
+            const arrived = statusShowsArrival(String(detail.status)) || isArrivalVerified(detail.case_id);
+            if (!arrived) {
+              return (
+                <>
+                  <Notice tone="warn" icon="qr">
+                    {t("doctor.verify_first")}
+                  </Notice>
+                  <Link to={`/doctor/scan?case=${encodeURIComponent(detail.case_id)}`} className="btn-primary">
+                    {t("doctor.verify_slip")}
+                  </Link>
+                </>
+              );
+            }
             const latest = growth[0] ?? null;
             const name =
               !redacted && "child_name" in detail && detail.child_name
@@ -228,7 +269,7 @@ export default function DoctorTriagePage() {
                     <section className="card flex flex-col gap-1 p-4">
                       <h2 className="font-bold">{t("doctor.current_referral_vitals")}</h2>
                       <Row label={t("measure.weight")} value={`${arrivalWeight} kg`} />
-                      <Row label={t("measure.swelling")} value={oedema} />
+                      <Row label={t("doctor.pedal_oedema")} value={t(`doctor.oedema_${OEDEMA_KEY[oedema]}`)} />
                       <Row label={t("ack.centre")} value={detail.awc_id} />
                     </section>
                   </>
@@ -271,50 +312,66 @@ export default function DoctorTriagePage() {
                     onChange={(vals) => setComplications(vals as ComplicationKey[])}
                   />
                   <Choices
-                    label={t("measure.swelling")}
+                    label={t("doctor.pedal_oedema")}
                     value={oedema}
                     options={OEDEMA_LEVELS.map((val) => ({
                       value: val,
-                      label: val === "NONE" ? t("measure.none") : val,
+                      label: t(`doctor.oedema_${OEDEMA_KEY[val]}`),
                     }))}
                     onChange={setOedema}
                   />
-                  <Choices
-                    label={t("doctor.appetite_test")}
-                    value={appetite}
-                    options={[
-                      { value: "PASS", label: t("doctor.appetite_PASS") },
-                      { value: "FAIL", label: t("doctor.appetite_FAIL") },
-                    ]}
-                    onChange={setAppetite}
-                  />
-                  <div className="flex items-end gap-2">
-                    <div className="flex-1">
-                      <TextField
-                        label={t("doctor.rutf_grams")}
-                        inputMode="decimal"
-                        placeholder="30"
-                        value={consumedG}
-                        onChange={(e) => setConsumedG(e.target.value)}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      className="btn-outline text-xs"
-                      onClick={() => {
-                        const wt = readNumber(arrivalWeight, 0.3, 50) ?? 6.4;
-                        checkAppetiteG(detail, Number.isNaN(wt) ? 6.4 : wt);
-                      }}
-                    >
-                      {t("ui.check")}
-                    </button>
-                  </div>
-                  {appetiteCalc && (
-                    <p className="text-xs font-semibold text-muted">
-                      Min required: {appetiteCalc.required_min_dose_g}g ·{" "}
-                      {appetiteCalc.passed ? t("doctor.appetite_PASS") : t("doctor.appetite_FAIL")}
+                  <div className="flex flex-col gap-2">
+                    <span className="font-semibold">{t("doctor.appetite_test")}</span>
+                    <p className="rounded-lg bg-brand-soft px-3 py-2 text-sm font-semibold text-brand-dark">
+                      {rule
+                        ? t("doctor.appetite_offered", { offered: rule.offered, min: rule.min })
+                        : t("doctor.appetite_need_weight")}
                     </p>
-                  )}
+                    <div className="flex items-end gap-2">
+                      <div className="flex-1">
+                        <TextField
+                          label={t("doctor.rutf_grams")}
+                          inputMode="decimal"
+                          placeholder={rule ? String(rule.offered) : ""}
+                          value={consumedG}
+                          onChange={(e) => {
+                            setConsumedG(e.target.value);
+                            setFailChosen(false);
+                          }}
+                        />
+                      </div>
+                      <button type="button" className="btn-outline text-xs" disabled={!rule || !eatenValid} onClick={() => recordAppetite(detail)}>
+                        {t("ui.check")}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("doctor.appetite_test")}>
+                      {(["PASS", "FAIL"] as const).map((value) => {
+                        const locked = value === "PASS" && appetiteResult !== "PASS";
+                        const on = appetiteNow === value;
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            role="radio"
+                            aria-checked={on}
+                            disabled={locked}
+                            onClick={() => setFailChosen(value === "FAIL")}
+                            className={`min-h-[52px] rounded-xl border-2 px-2 text-sm font-bold leading-tight disabled:cursor-not-allowed disabled:opacity-40 ${
+                              on ? (value === "PASS" ? "border-ok bg-ok-soft" : "border-danger bg-[#FEF2F2] text-danger") : "border-line bg-card"
+                            }`}
+                          >
+                            {t(value === "PASS" ? "doctor.option_a_pass" : "doctor.option_b_fail")}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {rule && eatenValid && (
+                      <p role="status" className={`text-sm font-semibold ${appetiteResult === "FAIL" ? "text-danger" : "text-ok"}`}>
+                        {t(appetiteResult === "FAIL" ? "doctor.appetite_failed_locked" : "doctor.appetite_passed_note", { g: eaten, min: rule.min })}
+                      </p>
+                    )}
+                    {rule && !eatenValid && <p className="text-sm text-muted">{t("doctor.appetite_enter_g")}</p>}
+                  </div>
                 </section>
 
                 <Notice
@@ -329,6 +386,9 @@ export default function DoctorTriagePage() {
                 {!isComplicated ? (
                   <section className="card flex flex-col gap-4 p-4">
                     <h3 className="font-bold">{t("doctor.option_a_title")}</h3>
+                    <p className="rounded-lg bg-[#FEF3C7] px-3 py-2 text-base font-bold text-[#92400E]">
+                      {childAge !== null ? t("doctor.child_age", { months: childAge }) : t("doctor.child_age_unknown")}
+                    </p>
                     <TextField
                       label={t("doctor.cmam_dosage")}
                       value={dosage}

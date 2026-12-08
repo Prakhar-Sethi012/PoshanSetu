@@ -327,7 +327,35 @@ export const MOCK_CASES: CaseNamedListItem[] = [
     child_name: "Vivaan Deshmukh",
     mother_name: "Priya Deshmukh",
   },
+  {
+    view: "named",
+    case_id: "CASE-GDC-010",
+    pseudonym_id: "PS-GDC-1010NR",
+    awc_id: "AWC-GDC-001",
+    village_lgd_code: "538401",
+    sector_id: "GDC-SEC-01",
+    block_id: "GDC-BLK-01",
+    phc_id: "PHC-GDC-01",
+    status: "IN_NRC_CARE",
+    tier1_primary_flag: "SAM_COMPLICATED",
+    care_level: "EXPRESS_LANE_NRC",
+    is_express_lane: false,
+    is_overflow_queue: false,
+    owner_user_id: "MO-PHC-0012",
+    owner_role: "PHC_MO",
+    sla_due_at: "2026-12-12T12:00:00Z",
+    escalation_level: 0,
+    acknowledged_at: "2026-11-24T10:00:00Z",
+    created_at: "2026-11-24T09:00:00Z",
+    child_name: "Rohan Gedam",
+    mother_name: "Kavita Gedam",
+  },
 ];
+
+/** Case details the doctor's NRC screens need from the start (weight when admitted to the NRC). */
+const MOCK_NRC_SEED: Record<string, Partial<CaseNamedResponse>> = {
+  "CASE-GDC-010": { admission_weight_kg: 6.3 },
+};
 
 export const MOCK_CASE_LIST: CaseListResponse = {
   items: MOCK_CASES,
@@ -2259,6 +2287,7 @@ const MOCK_CHILD_AGE: Record<string, { sex: string; dob: string; school_going_fl
   "PS-GDC-515A1C": { sex: "M", dob: "2024-02-10", school_going_flag: false },
   "PS-GDC-616B2D": { sex: "F", dob: "2022-08-05", school_going_flag: true },
   "PS-GDC-717C3E": { sex: "M", dob: "2026-07-02", school_going_flag: false },
+  "PS-GDC-1010NR": { sex: "M", dob: "2025-08-14", school_going_flag: false },
   "PS-GDC-818D4F": { sex: "F", dob: "2021-12-15", school_going_flag: true },
   "PS-GDC-904R1V": { sex: "M", dob: "2025-07-10", school_going_flag: false },
 };
@@ -2657,6 +2686,7 @@ function mockCase(caseId: string): CaseNamedResponse {
   return {
     ...MOCK_CASE_DETAIL,
     ...[...MOCK_CASES, ...SECTOR_SAMPLE.cases].find((item) => item.case_id === caseId),
+    ...MOCK_NRC_SEED[caseId],
     case_id: caseId,
     ...mockChanges.get(caseId),
   };
@@ -2842,7 +2872,7 @@ export function getMockFixture<T>(
         child_name: MOCK_BENEFICIARY_DETAIL.child_name,
         mother_name: MOCK_BENEFICIARY_DETAIL.mother_name,
         guardian_phone: MOCK_BENEFICIARY_DETAIL.guardian_phone,
-        dob: MOCK_BENEFICIARY_DETAIL.dob,
+        dob: MOCK_CHILD_AGE[benMatch[1]]?.dob ?? MOCK_BENEFICIARY_DETAIL.dob,
         clinical_summary: "Consented referral record (RESIDENT)",
       } as T;
     }
@@ -3764,14 +3794,22 @@ export function getMockFixture<T>(
     const clearance = String(req.clearance_status ?? "UNDER_STABILIZATION") as "REFERRED" | "UNDER_STABILIZATION" | "STABILIZED" | "FRU_REFERRED" | "CLEARED";
     const note = String(req.note ?? "");
     const nowIso = new Date().toISOString();
-    if (target && (action === "IV_IRON_SUCROSE" || action === "BLOOD_TRANSFUSION" || action === "FRU_REFERRAL")) {
-      updateAncAlert(
-        target.anc_id,
-        action,
-        note,
-        clearance === "CLEARED" ? "STABILIZED" : (clearance as "REFERRED" | "UNDER_STABILIZATION" | "STABILIZED" | "FRU_REFERRED"),
-        "demo-mo-01",
-      );
+    if (target) {
+      // Mirrors the backend gates: "Cleared" needs safe updated vitals, notes and the doctor's confirmation.
+      const hb = typeof req.hb_g_dl === "number" ? req.hb_g_dl : null;
+      const bp = /^(\d{2,3})\/(\d{2,3})$/.exec(String(req.bp_mmhg ?? ""));
+      if (clearance === "CLEARED") {
+        const unsafe =
+          hb === null || hb < 7 || !bp || Number(bp[1]) >= 140 || Number(bp[2]) >= 90 || note.trim().length < 5 || req.doctor_confirmed !== true;
+        if (unsafe) throw { status: 422, detail: "Cannot clear: update Hb and BP to safe values, add notes and confirm." };
+      }
+      if (clearance === "FRU_REFERRED" && (note.trim().length < 5 || String(req.referral_reason ?? "").trim().length < 5)) {
+        throw { status: 422, detail: "FRU referral needs clinical notes and a referral reason." };
+      }
+      updateAncAlert(target.anc_id, action, note, clearance, "demo-mo-01", {
+        hb_g_dl: hb,
+        bp_mmhg: bp ? `${bp[1]}/${bp[2]}` : null,
+      });
     }
     return {
       intervention_id: target?.anc_id ?? String(req.intervention_id ?? `ANCI-${Date.now()}`),

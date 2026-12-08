@@ -7,6 +7,7 @@ import type {
   CaseDetail,
   CaseListResponse,
   CaseWorklistItem,
+  MeasurementListResponse,
   PostDischargeTimelineResponse,
 } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
@@ -18,16 +19,16 @@ import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { useDateText } from "../../frontline/ChildPages";
 import { namesOf } from "../../frontline/people";
-import { AncManagementList } from "./AncManagement";
 
-type NrcTab = "nrc" | "cmam" | "watch" | "anc";
+/** High-risk ANC mothers stay only in the inbox's High-Risk ANC tab, never among the children here. */
+type NrcTab = "nrc" | "cmam" | "watch";
 
 export default function DoctorNrcPage() {
   const { t } = useTranslation("common");
   const [params] = useSearchParams();
   const initialTab = (params.get("tab") as NrcTab | null) ?? "nrc";
   const [tab, setTab] = useState<NrcTab>(
-    ["nrc", "cmam", "watch", "anc"].includes(initialTab) ? initialTab : "nrc",
+    ["nrc", "cmam", "watch"].includes(initialTab) ? initialTab : "nrc",
   );
 
   const principal = usePrincipal();
@@ -41,6 +42,7 @@ export default function DoctorNrcPage() {
   const [cureId, setCureId] = useState<string | null>(null);
   const [cureWt, setCureWt] = useState("7.4");
   const [cureMuac, setCureMuac] = useState("12.8");
+  const [cureNext, setCureNext] = useState("");
 
   const [result, reload] = useLoad(`doctor-nrc:${principal.user_id}`, async () => {
     const casesRes = await apiClient.get<CaseListResponse>("/api/v1/cases?limit=200");
@@ -63,10 +65,25 @@ export default function DoctorNrcPage() {
             .catch(() => null),
         })),
     );
+    // Weight trend, MUAC and last visit for each child on outpatient CMAM.
+    const cmamGrowth = await Promise.all(
+      casesRes.items
+        .filter((c) => c.status === "IN_FOLLOWUP")
+        .map(async (c) => {
+          const res = await apiClient
+            .get<MeasurementListResponse>(`/api/v1/measurements?pseudonym_id=${encodeURIComponent(c.pseudonym_id)}`)
+            .catch(() => null);
+          const items = (res?.items ?? [])
+            .filter((m) => m.pseudonym_id === c.pseudonym_id)
+            .sort((a, b) => b.measurement_date.localeCompare(a.measurement_date));
+          return [c.case_id, items] as const;
+        }),
+    );
     return {
       cases: casesRes.items,
       nrcDetails: nrcDetails.filter(Boolean) as CaseDetail[],
       timelines,
+      cmamGrowth: new Map(cmamGrowth),
     };
   });
 
@@ -108,10 +125,12 @@ export default function DoctorNrcPage() {
         final_weight_kg: Number.isNaN(wt) ? 7.4 : wt,
         ...(muac !== null && !Number.isNaN(muac) ? { final_muac_cm: muac } : {}),
         outcome: "CURED",
-        notes: "Outpatient SAM cured and closed",
+        next_visit_date: cureNext,
+        notes: `Outpatient SAM cured and closed. Next visit: ${cureNext}`,
         transition_key: newEventId(),
       });
       setCureId(null);
+      setCureNext("");
       toast(t("close.done"));
       reload();
     });
@@ -121,13 +140,12 @@ export default function DoctorNrcPage() {
     <Screen nav>
       <Header title={t("doctor.nrc_page_title")} backTo="/doctor/inbox" action={<LanguageSelect />} />
       <Main>
-        <div className="grid grid-cols-4 gap-1" role="tablist">
+        <div className="grid grid-cols-3 gap-1" role="tablist">
           {(
             [
               ["nrc", "doctor.tab_nrc"],
               ["cmam", "doctor.tab_cmam"],
               ["watch", "doctor.tab_watch"],
-              ["anc", "doctor.tab_anc"],
             ] as Array<[NrcTab, string]>
           ).map(([key, labelKey]) => (
             <button
@@ -150,7 +168,7 @@ export default function DoctorNrcPage() {
         <FieldError id="doctor-nrc-err">{submit.error}</FieldError>
 
         <LoadView result={result} reload={reload}>
-          {({ cases, nrcDetails, timelines }) => {
+          {({ cases, nrcDetails, timelines, cmamGrowth }) => {
             const admitted = cases.filter((c) => c.status === "IN_NRC_CARE");
             const cmamCases = cases.filter((c) => c.status === "IN_FOLLOWUP");
             const detailById = new Map(nrcDetails.map((d) => [d.case_id, d]));
@@ -205,6 +223,14 @@ export default function DoctorNrcPage() {
                   {cmamCases.map((item) => {
                     const { name, mother } = namesOf(item);
                     const triage = portal.triages[item.case_id];
+                    const growth = cmamGrowth.get(item.case_id) ?? [];
+                    const weights = growth.filter((m) => m.weight_kg !== null).slice(0, 3).reverse();
+                    const latest = growth[0];
+                    const latestMuac = growth.find((m) => m.muac_cm !== null)?.muac_cm ?? null;
+                    const change =
+                      weights.length >= 2
+                        ? Math.round(((weights[weights.length - 1].weight_kg as number) - (weights[0].weight_kg as number)) * 10) / 10
+                        : null;
                     return (
                       <article key={item.case_id} className="card flex flex-col gap-3 p-4">
                         <div className="flex items-start justify-between gap-2">
@@ -214,12 +240,34 @@ export default function DoctorNrcPage() {
                               <p className="text-sm text-muted">{t("person.mother", { name: mother })}</p>
                             )}
                             <p className="text-xs text-muted">
-                              {triage?.cmam_dosage ?? "Outpatient CMAM"}
-                              {triage?.followup_date ? ` · Next visit: ${triage.followup_date}` : ""}
+                              {triage?.cmam_dosage ?? t("doctor.tab_cmam")}
+                              {triage?.followup_date ? ` · ${t("doctor.next_visit")}: ${dateText(triage.followup_date)}` : ""}
                             </p>
                           </div>
                           <Tag tone="grey">{t("status.IN_FOLLOWUP")}</Tag>
                         </div>
+                        <dl className="grid grid-cols-3 gap-2 text-center">
+                          <div className="rounded-xl bg-canvas p-2">
+                            <dt className="text-xs text-muted">{t("doctor.weight_trend")}</dt>
+                            <dd className="text-sm font-bold">
+                              {weights.length ? weights.map((m) => m.weight_kg).join(" → ") : "—"}
+                            </dd>
+                            {change !== null && (
+                              <dd className={`text-xs font-bold ${change > 0 ? "text-ok" : "text-danger"}`}>
+                                {change > 0 ? "+" : ""}
+                                {change} kg
+                              </dd>
+                            )}
+                          </div>
+                          <div className="rounded-xl bg-canvas p-2">
+                            <dt className="text-xs text-muted">{t("doctor.muac_cm")}</dt>
+                            <dd className="text-sm font-bold">{latestMuac ?? "—"}</dd>
+                          </div>
+                          <div className="rounded-xl bg-canvas p-2">
+                            <dt className="text-xs text-muted">{t("doctor.last_visit")}</dt>
+                            <dd className="text-sm font-bold">{latest ? dateText(latest.measurement_date) : "—"}</dd>
+                          </div>
+                        </dl>
 
                         {cureId === item.case_id ? (
                           <div className="flex flex-col gap-3 rounded-xl border border-line bg-canvas p-3">
@@ -237,6 +285,14 @@ export default function DoctorNrcPage() {
                                 onChange={(e) => setCureMuac(e.target.value)}
                               />
                             </div>
+                            <TextField
+                              label={t("doctor.next_visit_date")}
+                              type="date"
+                              min={new Date().toISOString().slice(0, 10)}
+                              value={cureNext}
+                              onChange={(e) => setCureNext(e.target.value)}
+                            />
+                            {!cureNext && <p className="text-sm text-muted">{t("doctor.next_visit_needed")}</p>}
                             <div className="grid grid-cols-2 gap-2">
                               <button
                                 type="button"
@@ -248,7 +304,7 @@ export default function DoctorNrcPage() {
                               <button
                                 type="button"
                                 className="btn-primary text-xs"
-                                disabled={submit.busy}
+                                disabled={submit.busy || !cureNext}
                                 onClick={() => cureOutpatient(item)}
                               >
                                 {t("doctor.mark_cured_cmam", { defaultValue: "Mark Cured" })}
@@ -333,7 +389,6 @@ export default function DoctorNrcPage() {
                                 {t("doctor.watch_day", { day: watchDay })}
                               </span>
                             )}
-                            <Tag tone="ok">{t("doctor.tab_watch")}</Tag>
                           </span>
                         </div>
 
@@ -390,12 +445,7 @@ export default function DoctorNrcPage() {
               );
             }
 
-            return (
-              <>
-                <SectionTitle icon="warning">{t("doctor.card_anc")}</SectionTitle>
-                <AncManagementList />
-              </>
-            );
+            return null;
           }}
         </LoadView>
       </Main>
