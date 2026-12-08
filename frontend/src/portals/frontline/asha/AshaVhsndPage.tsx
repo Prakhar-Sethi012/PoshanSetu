@@ -4,7 +4,6 @@ import { useSearchParams } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import {
   addAwwNewCaseFlag,
-  addCommunityMuac,
   toggleVhsndMobilized,
   usePortalState,
 } from "../../../api/mocks/portalState";
@@ -17,6 +16,7 @@ import type {
 } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { newEventId } from "../../../core/outbox";
+import { readJson, scopedKey, writeJson } from "../../../core/storage";
 import { Choices, Notice, readNumber, Tag, TextField } from "../../../core/ui/forms";
 import { FieldError, Header, LanguageSelect, Main, Screen, SectionTitle } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
@@ -53,6 +53,17 @@ export default function AshaVhsndPage() {
   const [muacPid, setMuacPid] = useState("PS-GDC-515A1C");
   const [muacCm, setMuacCm] = useState("");
   const [muacErr, setMuacErr] = useState<string | null>(null);
+
+  // What the ASHA did for each silent drop-off, kept on this phone.
+  type DropAction = "visit" | "away" | "relink";
+  const dropKey = scopedKey(principal, "dropoff_actions");
+  const [dropDone, setDropDone] = useState<Record<string, DropAction>>(() => readJson(dropKey, {}));
+  const markDrop = (pid: string, action: DropAction) => {
+    const next = { ...dropDone, [pid]: action };
+    if (!writeJson(dropKey, next)) return toast(t("storage", { ns: "errors" }));
+    setDropDone(next);
+    toast(t(`asha.dropoff_${action}_done`));
+  };
 
   const [result, reload] = useLoad("asha-vhsnd", async () => {
     const [casesRes, convergence, vhsndItems, flagsList] = await Promise.all([
@@ -115,18 +126,9 @@ export default function AshaVhsndPage() {
         event_date: eventDate || today,
         birth_weight_kg: bw !== null && !Number.isNaN(bw) ? bw : undefined,
         notes: flagNotes.trim() || undefined,
-      });
-
-      addAwwNewCaseFlag({
-        kind: flagKind,
-        mother_name: motherName.trim(),
-        guardian_name: guardianName.trim() || "—",
-        village: village.trim() || "Porla",
-        event_date: eventDate || today,
-        birth_weight_kg: bw !== null && !Number.isNaN(bw) ? bw : null,
-        notes: flagNotes.trim(),
+        // One flag per send: the server keeps the single entry, already marked urgent when needed.
         urgent,
-        flagged_by: principal.user_id,
+        village: village.trim() || "Porla",
       });
       setMotherName("");
       setGuardianName("");
@@ -144,15 +146,11 @@ export default function AshaVhsndPage() {
     setMuacErr(null);
     void submit.run(async () => {
       const pid = muacPid.trim() || "PS-GDC-CUSTOM";
-      await apiClient.post<CommunityMuacApi>("/api/v1/asha/muac-screenings", {
-        pseudonym_id: pid,
-        muac_cm: parsedMuac,
-      });
-      const saved = addCommunityMuac({
+      // One screening is one record: the server saves it once, with the child's name.
+      const saved = await apiClient.post<CommunityMuacApi>("/api/v1/asha/muac-screenings", {
         pseudonym_id: pid,
         child_name: childName,
         muac_cm: parsedMuac,
-        screened_by: principal.user_id,
       });
       if (saved.band === "RED") {
         addAwwNewCaseFlag({
@@ -264,6 +262,22 @@ export default function AshaVhsndPage() {
                             <Tag tone="danger">{alert.days_since_rch_event}d overdue</Tag>
                           </div>
                           <p className="text-sm text-muted">{alert.assigned_frontline_workflow}</p>
+                          {dropDone[alert.pseudonym_id] ? (
+                            <Tag tone="ok">{t(`asha.dropoff_${dropDone[alert.pseudonym_id]}_done`)}</Tag>
+                          ) : (
+                            <div className="mt-1 grid gap-2">
+                              {(["visit", "away", "relink"] as const).map((action) => (
+                                <button
+                                  key={action}
+                                  type="button"
+                                  className="btn-outline min-h-[44px] text-sm"
+                                  onClick={() => markDrop(alert.pseudonym_id, action)}
+                                >
+                                  {t(`asha.dropoff_${action}`)}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </article>
                       ))}
                     </>

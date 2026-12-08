@@ -22,6 +22,8 @@ import { PhotoProof, type Photo } from "../../core/ui/proof";
 import { toDateKey } from "./aww/dates";
 import { GrowthTable, useDateText } from "./ChildPages";
 import { useSigns } from "./MeasurePages";
+import { useSettings } from "../../core/settings/SettingsContext";
+import { intlLocale } from "../../i18n/languages";
 import { closeProblem, closeProof, flagTone, needsMeasurement, onlyMeasurement, personName, type OEDEMA } from "./people";
 
 function useCase() {
@@ -31,6 +33,12 @@ function useCase() {
 }
 
 /** Roles without names (CDPO) get the ID; only fields every role has are used directly. */
+/** The day of the week for a date, in the chosen language (e.g. "Sun"). */
+export function useWeekday() {
+  const { language } = useSettings();
+  return (value: string | Date) => new Intl.DateTimeFormat(intlLocale(language), { weekday: "long" }).format(new Date(value));
+}
+
 export function whoIs(item: CaseDetail) {
   return {
     name: "child_name" in item ? personName(item) : item.pseudonym_id,
@@ -43,6 +51,7 @@ export function CasePage() {
   const { path, api } = useCase();
   const { role } = usePrincipal();
   const dateText = useDateText();
+  const weekday = useWeekday();
   const toast = useToast();
   const refer = useSubmit();
   const [asking, setAsking] = useState(false);
@@ -119,7 +128,8 @@ export function CasePage() {
                         </span>
                         <span className="flex-1">
                           <span className="block font-semibold">{t("case.day", { day: task.day_offset })}</span>
-                          <span className="text-sm text-muted">{dateText(task.due_at)}</span>
+                          <span className="block text-sm text-muted">{dateText(task.due_at)}</span>
+                          <span className="block text-xs text-muted">{weekday(task.due_at)}</span>
                         </span>
                         {task.status !== "COMPLETED" && (
                           <Link
@@ -401,6 +411,9 @@ export function CloseCasePage() {
 const DAYS = ["15", "30", "45", "60"];
 
 export function VisitPage() {
+  const dateText = useDateText();
+  const weekday = useWeekday();
+  const now = new Date().toISOString();
   const { t } = useTranslation(["common", "errors"]);
   const { path, api } = useCase();
   const [params] = useSearchParams();
@@ -453,8 +466,10 @@ export function VisitPage() {
                 <PersonCard
                   name={who.name}
                   sub={who.mother ? t("person.mother", { name: who.mother }) : undefined}
-                 
                 />
+                <p className="rounded-xl bg-brand-soft px-4 py-2 font-bold text-brand-dark">
+                  {t("case.today", { date: dateText(now), day: weekday(now) })}
+                </p>
                 {done ? (
                   <>
                     <Notice

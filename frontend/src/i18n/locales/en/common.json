@@ -521,6 +521,7 @@
     "due": "Do before",
     "checks": "Checks after hospital",
     "day": "Day {{day}}",
+    "today": "Today: {{day}}, {{date}}",
     "fill": "Fill",
     "weight_note": "Weigh the child on each day.",
     "send": "Send to health centre",
@@ -698,6 +699,8 @@
     "weight": "Mother's weight (kg)",
     "last_weight": "Last weight (kg)",
     "last_visit": "Last visit date",
+    "last_visit_after": "Last visit cannot be after this visit date",
+    "lmp_range": "LMP must be 4 to 43 weeks before the visit date",
     "ifa": "Takes iron tablets?",
     "not_saved": "This is only a check. It is not saved.",
     "keep": "Note this check on her record",
@@ -1000,9 +1003,9 @@
     },
     "visits": {
       "title": "Home visits",
-      "s1": "Tap Start visit next to the child you are visiting.",
-      "s2": "At the home, take a photo with the child and family. The visit cannot be saved without it.",
-      "s3": "Tick what you checked, then hold Save visit."
+      "s1": "Children due for a home visit show at the top.",
+      "s2": "Tap Start visit next to the child you are visiting.",
+      "s3": "Visits already done show below with their date."
     },
     "child": {
       "title": "Child page",
@@ -1020,8 +1023,9 @@
     "pregnant": {
       "title": "Pregnancy check",
       "s1": "Open it from the pregnant woman's ⋮ in the list.",
-      "s2": "Fill the visit date, pregnancy week, Hb and weight.",
-      "s3": "Tap Check. If there is a risk, it shows in red."
+      "s2": "Fill the visit date, pregnancy week, Hb and weight. The last visit cannot be after this visit.",
+      "s3": "LMP must be 4 to 43 weeks before the visit date.",
+      "s4": "Tap Check. If there is a risk, it shows in red."
     },
     "profile": {
       "title": "Profile",
@@ -1079,6 +1083,412 @@
       "s1": "Fill house, village, block and district.",
       "s2": "Type the 6-digit PIN code.",
       "s3": "Choose Yes if this is a seasonal or temporary address, then tap Save Updated Address."
+    },
+    "benlist": {
+      "title": "Beneficiary list",
+      "s1": "This list shows everyone in one group.",
+      "s2": "Type a name in Search to find a person.",
+      "s3": "Tap a name to open that person's details.",
+      "s4": "Tap ⋮ next to a person for more options, like Pregnancy check."
+    },
+    "woman": {
+      "title": "Woman or girl details",
+      "s1": "See her name, age, group and centre at the top.",
+      "s2": "For a pregnant woman, tap Move to lactating after delivery. The delivery date must be within the last 6 months.",
+      "s3": "For a girl, fill weight, height and Hb, then save BMI & IFA.",
+      "s4": "Use Record outcome if the pregnancy ended."
+    },
+    "migration": {
+      "title": "Migration",
+      "s1": "Migrate In: type the person's Aadhaar, ABHA or mobile number and verify with OTP.",
+      "s2": "Migrated Out: see people who moved away from your centre.",
+      "s3": "Verified people join your list within 12 hours."
+    },
+    "movelact": {
+      "title": "Move to lactating",
+      "s1": "Choose the pregnant woman from the list.",
+      "s2": "Choose the delivery date. It cannot be a future date or older than 6 months.",
+      "s3": "Type the baby's name if you want the baby added too.",
+      "s4": "Tap Save. She moves to the lactating mothers list."
+    },
+    "catchange": {
+      "title": "Category changes",
+      "s1": "See people whose group changed, like a child turning 3 or a mother after 6 months.",
+      "s2": "Each row shows the old group, the new group and the date.",
+      "s3": "Check that each change is correct."
+    },
+    "serviceend": {
+      "title": "Service end",
+      "s1": "See people whose time in the scheme is ending.",
+      "s2": "Each row shows when their service ends.",
+      "s3": "Tell the family before the service ends."
+    },
+    "ration_confirm": {
+      "title": "Confirming a ration",
+      "s1": "The beneficiary scans the QR on your screen or opens their page, then taps Received.",
+      "s2": "No phone? Type the mother's OTP, or tap Beneficiary has no phone and let her sign after the voice plays.",
+      "s3": "Only when the beneficiary has no phone, you also hold Ration given on your phone.",
+      "s4": "When it says Done, tap Give ration to the next child."
+    },
+    "growth_child": {
+      "title": "Child's growth",
+      "s1": "The top shows the child's current status: normal, MAM or SAM.",
+      "s2": "SAM means refer the child to the health centre today.",
+      "s3": "The growth record lists every past measurement.",
+      "s4": "Tap View child details to open the child's page."
+    },
+    "homevisit": {
+      "title": "Recording a home visit",
+      "s1": "At the home, take one photo with the child and the family.",
+      "s2": "Location is added by itself when the phone allows it.",
+      "s3": "Tick everything you checked, then save the visit."
+    },
+    "casepage": {
+      "title": "Case page",
+      "s1": "See why the case is open and what to do before the due date.",
+      "s2": "The timeline shows each follow-up day with its date and weekday.",
+      "s3": "Tap a follow-up day to record that visit.",
+      "s4": "Use Referral slip or Close case when needed."
+    },
+    "followup": {
+      "title": "Follow-up visit",
+      "s1": "Check today's date and day shown at the top.",
+      "s2": "Take the photo at the home first.",
+      "s3": "Choose which follow-up day this is, then fill weight, swelling and danger signs.",
+      "s4": "Save. Danger signs send the case back as urgent."
+    },
+    "referral": {
+      "title": "Referral slip",
+      "s1": "This slip sends the child to the health centre.",
+      "s2": "The family shows the code or QR at the health centre.",
+      "s3": "Tap Print or Download PDF to give a paper copy."
+    },
+    "closecase": {
+      "title": "Closing a case",
+      "s1": "Choose why you are closing the case.",
+      "s2": "Add the proof: a new measurement, date and who checked.",
+      "s3": "Write a note if needed, then confirm Close case."
+    },
+    "discharge": {
+      "title": "Sending home",
+      "s1": "Fill the details from the hospital when the child comes home.",
+      "s2": "Save to start the follow-up visits after hospital.",
+      "s3": "The follow-up days then show on the case page."
+    },
+    "newborn": {
+      "title": "Delivery & newborn",
+      "s1": "Fill the delivery date and birth weight.",
+      "s2": "Add pregnancy weeks and the hospital ID if you have them.",
+      "s3": "Tap Add baby to register the newborn, or Move to lactating for the mother."
+    },
+    "outbox": {
+      "title": "Saved on phone",
+      "s1": "Records saved without internet wait here.",
+      "s2": "They are sent by themselves when the internet comes back.",
+      "s3": "Do not log out while records are waiting."
+    },
+    "guides": {
+      "title": "Guides",
+      "s1": "Each guide is for one problem you may see in the field.",
+      "s2": "Tap a guide to open it.",
+      "s3": "Each guide shows only what to do now."
+    },
+    "guide": {
+      "title": "Do now checklist",
+      "s1": "Read each step in the list.",
+      "s2": "Tick a step when you have done it.",
+      "s3": "Your ticks are saved on this phone."
+    },
+    "childcard": {
+      "title": "Child QR card",
+      "s1": "This card has the child's QR code and ID.",
+      "s2": "Tap Download PDF or Print to give the card to the family.",
+      "s3": "The family shows this card when taking ration."
+    },
+    "consent": {
+      "title": "Consent",
+      "s1": "Explain to the family why the data is collected.",
+      "s2": "Take the family's yes with phone OTP, or with a witness if there is no phone.",
+      "s3": "Food and care continue even without consent."
+    },
+    "verify": {
+      "title": "Verify person",
+      "s1": "Verify only when the family agrees.",
+      "s2": "Tap Start to begin, or Skip.",
+      "s3": "Food is still given if you skip."
+    },
+    "abha": {
+      "title": "Find ABHA",
+      "s1": "Type the family's phone number and tap Send OTP.",
+      "s2": "Or type the ABHA number if you have it.",
+      "s3": "No ABHA? Tap Skip. Food is still given."
+    },
+    "profileedit": {
+      "title": "Edit profile",
+      "s1": "Tap Take a photo to change your photo.",
+      "s2": "Change your name or ABHA ID. Aadhaar cannot be changed here.",
+      "s3": "Tap Update next to mobile or address to change them, then tap Save."
+    },
+    "asha_home": {
+      "title": "ASHA home",
+      "s1": "The cards at the top show urgent escorts and missed ANC alerts.",
+      "s2": "The 60-day watch lists children back from hospital, with each follow-up date and weekday.",
+      "s3": "Tap a card or a day to open that work."
+    },
+    "asha_visit": {
+      "title": "Newborn home visit",
+      "s1": "Fill the visit date, baby's weight and temperature.",
+      "s2": "Tick breastfeeding and cord care, and any danger signs.",
+      "s3": "Save. Danger signs make the case urgent."
+    },
+    "asha_referrals": {
+      "title": "Referrals & escort",
+      "s1": "Each card is a child sent to the health centre.",
+      "s2": "Choose only one: Accompanied, or Escort delayed.",
+      "s3": "For Escort delayed, choose the reason, add a note and save.",
+      "s4": "Tap View growth note to see the child's growth."
+    },
+    "asha_cosign": {
+      "title": "Ration co-sign",
+      "s1": "Some rations need the ASHA's sign as a witness.",
+      "s2": "Check the ration with the family, then sign on your own phone.",
+      "s3": "You can only sign from your own ASHA login."
+    },
+    "asha_vhsnd": {
+      "title": "VHSND & community",
+      "s1": "Due: mark mothers and children you mobilised for the health day.",
+      "s2": "Drop-off cards: Log home visit, Mark migrated / away, or Re-link to AWC queue.",
+      "s3": "Flag: send a new pregnancy or home birth to the AWW queue once.",
+      "s4": "MUAC: choose the child, type the arm size and save one screening."
+    },
+    "doc_inbox": {
+      "title": "Doctor inbox",
+      "s1": "Express Lane shows the sickest children first.",
+      "s2": "Tap Open Triage to check a child, or Mark as seen.",
+      "s3": "Use the tabs for all referrals and high-risk ANC alerts.",
+      "s4": "Tap Verify Referral Slip to scan a slip at the counter."
+    },
+    "doc_scan": {
+      "title": "Verify referral slip",
+      "s1": "Scan the QR on the family's referral slip.",
+      "s2": "Or type the code written on the slip.",
+      "s3": "A valid slip opens the child's case."
+    },
+    "doc_triage": {
+      "title": "Triage",
+      "s1": "See the child's measurements and danger signs.",
+      "s2": "Do the appetite test and examine the child.",
+      "s3": "Choose the care: NRC admission or care at home, then save."
+    },
+    "doc_nrc": {
+      "title": "NRC & care",
+      "s1": "NRC tab: children admitted now. Record weight and discharge when ready.",
+      "s2": "60-day watch: children sent home, with their follow-up days.",
+      "s3": "ANC tab: high-risk mothers and the action taken."
+    },
+    "doc_discharge": {
+      "title": "NRC discharge",
+      "s1": "Type the admission and discharge weight.",
+      "s2": "Write the care note and feeding plan for the family.",
+      "s3": "Save to send the child home and start the 60-day watch."
+    },
+    "inbox": {
+      "title": "Inbox",
+      "s1": "Cases sent to you show here, newest first.",
+      "s2": "Tap a case to open it.",
+      "s3": "Act on the red ones first."
+    },
+    "arrival": {
+      "title": "Arrival check",
+      "s1": "See children who reached the health centre.",
+      "s2": "Confirm arrival when the child is there.",
+      "s3": "Children who did not arrive stay open for follow-up."
+    },
+    "emergency": {
+      "title": "Emergency cases",
+      "s1": "All emergency cases in your area show here.",
+      "s2": "Tap a case to see details.",
+      "s3": "Tap Seen once you have acted on it."
+    },
+    "risk": {
+      "title": "Fraud warning",
+      "s1": "See why this ration was flagged and its records.",
+      "s2": "Write what you found and add a photo if you can.",
+      "s3": "Mark it solved, or give a task to the worker."
+    },
+    "samechild": {
+      "title": "Same child?",
+      "s1": "One child may be added two times.",
+      "s2": "Tap Find now to look for records that match.",
+      "s3": "Tap a pair to check it."
+    },
+    "samechild_check": {
+      "title": "Check the two records",
+      "s1": "Compare the two records and the match reasons.",
+      "s2": "Tap Same child, join if they are one child.",
+      "s3": "Tap Two children if they are different."
+    },
+    "upload": {
+      "title": "Upload Poshan Tracker file",
+      "s1": "Tap Choose file and pick the CSV or Excel file.",
+      "s2": "The result shows new rows, rows already there and mistakes.",
+      "s3": "Fix rows with mistakes and upload again."
+    },
+    "rationreport": {
+      "title": "Ration report",
+      "s1": "See how many rations were confirmed by families.",
+      "s2": "Use the filter for waiting, not received or time over.",
+      "s3": "Fraud risk warnings show at the bottom. Tap one to check it."
+    },
+    "centrelist": {
+      "title": "Monthly centre report",
+      "s1": "Each card is one centre with its score.",
+      "s2": "Tap Open report to see that centre's month.",
+      "s3": "Tap Compare centres to see them side by side."
+    },
+    "centrereport": {
+      "title": "Centre report",
+      "s1": "See growth, cases, ration and data quality for the month.",
+      "s2": "Problems like SAM children show at the top.",
+      "s3": "Tap Take centre visit to record your visit."
+    },
+    "centrevisit": {
+      "title": "Centre visit",
+      "s1": "Take a photo at the centre.",
+      "s2": "Answer every line of the checklist and add notes.",
+      "s3": "Tap Save visit to get the visit score."
+    },
+    "compare": {
+      "title": "Compare centres",
+      "s1": "Centres are shown side by side for the month.",
+      "s2": "The weakest centre is marked.",
+      "s3": "Compare measured, ration and quality."
+    },
+    "quality": {
+      "title": "Measuring quality",
+      "s1": "See the quality score of each centre.",
+      "s2": "Show weak centres first to act on them.",
+      "s3": "Tap Visit centre or Report for a centre."
+    },
+    "stock": {
+      "title": "Stock needed",
+      "s1": "See which items will run out soon.",
+      "s2": "Each row shows how much is needed for 30 days.",
+      "s3": "Order low items now."
+    },
+    "summary": {
+      "title": "Oversight summary",
+      "s1": "See urgent, overdue and active cases for your area.",
+      "s2": "Cases to review show with the time left.",
+      "s3": "Download the monthly summary when needed."
+    },
+    "watch": {
+      "title": "Watch & act",
+      "s1": "Choose the action type and the centre.",
+      "s2": "Write the note and save the action.",
+      "s3": "Recent actions show in the log below."
+    },
+    "fieldvisit": {
+      "title": "Field supervision",
+      "s1": "Tap Start visit at the centre. Location is saved.",
+      "s2": "Go through the checklist: water, toilet, kitchen, scale and children.",
+      "s3": "Add photos or a remark, then save the visit report."
+    },
+    "visitlogs": {
+      "title": "Visit logs",
+      "s1": "See how well field phones are syncing.",
+      "s2": "Conflicts and retryable records are counted.",
+      "s3": "Block supervision visits are listed below."
+    },
+    "rewards": {
+      "title": "Incentives",
+      "s1": "Choose the month.",
+      "s2": "Tap Recompute Eligibility to update the list.",
+      "s3": "Approve each worker, or add a hold reason."
+    },
+    "staff": {
+      "title": "Staff & centres",
+      "s1": "Register a new AWC with its code.",
+      "s2": "Create staff accounts and assign them to a centre or sector.",
+      "s3": "Reset a worker's MPIN when they forget it."
+    },
+    "records": {
+      "title": "Records & open data",
+      "s1": "Check that no old record was changed.",
+      "s2": "The result shows how many records were checked.",
+      "s3": "Log a security incident if something is wrong."
+    },
+    "fam_register": {
+      "title": "Family registration",
+      "s1": "Type your mobile number and verify it with OTP.",
+      "s2": "Fill the details of the mother or child.",
+      "s3": "Send the request. The Anganwadi worker approves it."
+    },
+    "fam_login": {
+      "title": "Family login",
+      "s1": "Type the mobile number you registered with.",
+      "s2": "Type the OTP you get by SMS.",
+      "s3": "No password is needed."
+    },
+    "fam_home": {
+      "title": "Your services",
+      "s1": "Choose the family member at the top.",
+      "s2": "Tap a service to see its details and what happens.",
+      "s3": "Your next visit and ration show here."
+    },
+    "fam_service": {
+      "title": "Service details",
+      "s1": "See the records for this service and who did each one.",
+      "s2": "Read What happens to know what to expect.",
+      "s3": "Tap back to see other services."
+    },
+    "fam_qr": {
+      "title": "Family QR card",
+      "s1": "Show this QR at the Anganwadi when taking ration.",
+      "s2": "Download it to keep a copy on your phone.",
+      "s3": "Do not share it with strangers."
+    },
+    "fam_verify": {
+      "title": "Verify identity",
+      "s1": "Verify only if you agree.",
+      "s2": "Follow the steps shown on the screen.",
+      "s3": "Services continue even if you skip."
+    },
+    "fam_consent": {
+      "title": "Your consent",
+      "s1": "See what data you agreed to share and why.",
+      "s2": "You can withdraw your consent at any time.",
+      "s3": "Food and care continue even after you withdraw."
+    },
+    "fam_profile": {
+      "title": "Family profile",
+      "s1": "Your name and family members are at the top.",
+      "s2": "Change SMS alerts in Settings.",
+      "s3": "Add a nominee or log out from Account."
+    },
+    "fam_mobile": {
+      "title": "Change mobile number",
+      "s1": "Type the new mobile number.",
+      "s2": "Type the OTP sent to the new number.",
+      "s3": "Your login uses the new number after this."
+    },
+    "fam_help": {
+      "title": "Help & support",
+      "s1": "Choose the problem first.",
+      "s2": "Describe what happened.",
+      "s3": "Add a photo if you want, then tap Submit."
+    },
+    "fam_ack": {
+      "title": "Did you get the ration?",
+      "s1": "Check the item, centre and date.",
+      "s2": "Tap Listen to hear it read out.",
+      "s3": "Tap Received if you got it, or Not received if you did not."
+    },
+    "sup_home": {
+      "title": "Supervisor home",
+      "s1": "See urgent cases and centres that need you today.",
+      "s2": "Use the bottom bar for cases, centres and reports.",
+      "s3": "Tap any row to open it."
     }
   },
   "hold": {
@@ -1272,6 +1682,12 @@
     "change_first": "Turn a switch on or off to change your consent."
   },
   "asha": {
+    "dropoff_visit": "Log home visit",
+    "dropoff_away": "Mark migrated / temporarily away",
+    "dropoff_relink": "Re-link to AWC queue",
+    "dropoff_visit_done": "Home visit logged",
+    "dropoff_away_done": "Marked migrated / away",
+    "dropoff_relink_done": "Sent to AWC queue",
     "home_title": "Today's Visits",
     "card_due_today": "Due Today",
     "card_due_sub": "HBNC & High-Risk ANC",

@@ -188,6 +188,7 @@ export function HelpPage() {
 
 const MORE_TOPICS: Record<string, string[]> = {
   AWW: ["home", "beneficiaries", "add", "daily", "ration", "growth", "visits", "profile"],
-  ASHA: ["cases", "pregnant", "ration", "visits", "profile"],
-  PHC_MO: ["officer", "cases", "profile"],
+  ASHA: ["asha_home", "asha_referrals", "asha_vhsnd", "asha_visit", "asha_cosign", "profile"],
+  PHC_MO: ["doc_inbox", "doc_scan", "doc_triage", "doc_nrc", "doc_discharge", "profile"],
+  SUPERVISOR: ["sup_home", "centrelist", "rationreport", "quality", "fieldvisit", "profile"],
 };

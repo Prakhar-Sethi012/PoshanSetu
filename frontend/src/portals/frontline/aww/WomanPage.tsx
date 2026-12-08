@@ -20,7 +20,9 @@ import { useToast } from "../../../core/ui/Toast";
 import { ImmunizationPanel, useDateText } from "../ChildPages";
 import { MaternalTimelineCard } from "../../../components/MaternalTimelineCard";
 import { toDateKey } from "./dates";
-import { ageYears } from "./women";
+import { ageYears, readWomen, writeWomen } from "./women";
+import { usePrincipal } from "../../../core/auth/AuthContext";
+import { shiftDay } from "./dates";
 
 /** One woman's or girl's details, with the options that come after registration. */
 export default function WomanPage() {
@@ -30,6 +32,9 @@ export default function WomanPage() {
   const toast = useToast();
   const dateText = useDateText();
   const today = toDateKey(new Date());
+  const principal = usePrincipal();
+  // A move to lactating is for a delivery in the last 6 months, never a future date.
+  const moveMin = shiftDay(today, -183);
 
   const [woman, setWoman] = useState<WomanAdolescentRecord | null>(null);
   const [loading, setLoading] = useState(true);
@@ -58,7 +63,22 @@ export default function WomanPage() {
     setLoading(true);
     try {
       const list = await phase3Client.listWomen();
-      const found = list.find((item) => item.pseudonym_id === id) ?? null;
+      const local = readWomen(principal).find((item) => item.id === id);
+      // Women and girls kept on this phone are shown from the phone when the server list does not have them.
+      const found =
+        list.find((item) => item.pseudonym_id === id) ??
+        (local
+          ? {
+              pseudonym_id: local.id,
+              category: local.category.toUpperCase(),
+              full_name: local.name,
+              dob: local.dob,
+              awc_id: principal.awc_id ?? "",
+              village_lgd_code: principal.village_lgd_code ?? "",
+              status: "ACTIVE",
+              school_going_flag: local.school !== "no",
+            }
+          : null);
       setWoman(found);
       if (found) setSchoolGoing(found.school_going_flag);
     } catch {
@@ -66,7 +86,7 @@ export default function WomanPage() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, principal]);
 
   useEffect(() => {
     void loadWoman();
@@ -104,13 +124,19 @@ export default function WomanPage() {
   const girl = woman.category === "ADOLESCENT";
 
   const move = async () => {
-    if (!babyDob || babyDob > today) return setBad(true);
+    if (!babyDob || babyDob > today || babyDob < moveMin) return setBad(true);
     try {
       await phase3Client.moveToLactating(woman.pseudonym_id, {
         delivery_date: babyDob,
         baby_name: babyName.trim() || undefined,
         baby_sex: babyName.trim() ? babySex : undefined,
       });
+      writeWomen(
+        principal,
+        readWomen(principal).map((item) =>
+          item.id === woman.pseudonym_id ? { ...item, category: "lactating" as const, babyDob } : item,
+        ),
+      );
       setMoving(false);
       toast(t("ben.moved", { name: woman.full_name }));
       await loadWoman();
@@ -290,6 +316,7 @@ export default function WomanPage() {
             <TextField
               label={t("birth.date")}
               type="date"
+              min={moveMin}
               max={today}
               value={babyDob}
               error={bad ? t("date", { ns: "errors" }) : null}
