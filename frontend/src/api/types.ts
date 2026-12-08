@@ -504,7 +504,43 @@ export interface BlockTriageStateResponse {
   batch_triage_active: boolean;
   batch_triage_expires_at: string | null;
   toggled_by: string | null;
+  reason?: string | null;
   updated_at: string;
+}
+
+export interface CaseEscalationAckResponse {
+  case_id: string;
+  pseudonym_id: string;
+  status: string;
+  escalation_level: number;
+  owner_role: string;
+  acknowledged_at: string | null;
+  escalation_acknowledged_at: string;
+  escalation_acknowledged_by: string;
+  event_type: string;
+  admin_actions: string[];
+  idempotent_replay: boolean;
+}
+
+export type CaseWatchActionType = "NUDGE_SUPERVISOR" | "NUDGE_PHC" | "LOG_WATCH_ACTION";
+
+export interface CaseWatchActionRequest {
+  action_type: CaseWatchActionType;
+  notes: string;
+  transition_key?: string | null;
+}
+
+export interface CaseWatchActionResponse {
+  event_id: string;
+  case_id: string;
+  action_type: CaseWatchActionType;
+  notes: string;
+  actor_id: string;
+  actor_role: string;
+  sla_due_at: string;
+  acknowledged_at: string | null;
+  logged_at: string;
+  idempotent_replay: boolean;
 }
 
 export interface CaseReferralQrResponse {
@@ -1056,6 +1092,18 @@ export interface QrVerifyResponse {
   case_id: string | null;
 }
 
+export interface SplinkRecordSummary {
+  awc_id?: string | null;
+  awc_name?: string | null;
+  measurement_count?: number;
+  handover_count?: number;
+  active_case_count?: number;
+  consent_verified?: boolean;
+  rch_linked?: boolean;
+  registered_at?: string | null;
+  last_visit_at?: string | null;
+}
+
 export interface SplinkQueueSupervisorItem {
   view: "supervisor";
   review_id: string;
@@ -1063,6 +1111,7 @@ export interface SplinkQueueSupervisorItem {
   right_pseudonym_id: string;
   match_probability: number;
   comparison_scores: Record<string, unknown>;
+  match_reasons?: string[];
   status: "PENDING" | "CONFIRMED_MERGE" | "KEPT_SEPARATE";
   resolved_by: string | null;
   resolved_at: string | null;
@@ -1072,6 +1121,8 @@ export interface SplinkQueueSupervisorItem {
   right_child_name: string | null;
   right_mother_name: string | null;
   right_dob: string | null;
+  left_summary?: SplinkRecordSummary | null;
+  right_summary?: SplinkRecordSummary | null;
 }
 
 export interface SplinkQueuePseudonymisedItem {
@@ -1082,9 +1133,12 @@ export interface SplinkQueuePseudonymisedItem {
   right_pseudonym_id: string;
   match_probability: number;
   comparison_scores: Record<string, unknown>;
+  match_reasons?: string[];
   status: "PENDING" | "CONFIRMED_MERGE" | "KEPT_SEPARATE";
   resolved_by: string | null;
   resolved_at: string | null;
+  left_summary?: SplinkRecordSummary | null;
+  right_summary?: SplinkRecordSummary | null;
 }
 
 export type SplinkQueueItem =
@@ -1210,6 +1264,17 @@ export interface DistrictSummaryKPI {
   digit_heaping_alerts: number;
 }
 
+export interface SupplyItemSnapshot {
+  item_code: string;
+  display_name: string;
+  in_stock: number;
+  min_threshold: number;
+  target_stock: SuppressedCount;
+  on_order_qty: number;
+  recommended_order_qty: SuppressedCount;
+  is_low_stock: boolean;
+}
+
 export interface BlockSupplyForecast {
   block_id: string;
   block_name: string;
@@ -1229,6 +1294,8 @@ export interface BlockSupplyForecast {
   weekly_ifa_doses: number;
   weekly_ors_zinc_kits: number;
   nrc_bed_utilization_pct: number;
+  items?: SupplyItemSnapshot[];
+  low_stock_items_count?: number;
 }
 
 export interface SuppressedSupplyForecastRow

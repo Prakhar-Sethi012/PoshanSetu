@@ -146,6 +146,88 @@ _PII_FORBIDDEN_KEYS = frozenset(
 )
 
 
+def derive_match_reasons(
+    comparison_scores: dict[str, Any],
+    *,
+    match_probability: float | None = None,
+    left_ben: Beneficiary | None = None,
+    right_ben: Beneficiary | None = None,
+) -> list[str]:
+    """Derive human-readable, zero-PII match reasons from Splink comparison scores."""
+    reasons: list[str] = []
+
+    mother_sim = comparison_scores.get("mother_name_similarity")
+    gamma_mother = int(comparison_scores.get("gamma_mother_name") or 0)
+    if isinstance(mother_sim, (int, float)):
+        pct = int(round(float(mother_sim) * 100))
+        if float(mother_sim) >= 0.999:
+            reasons.append("Exact mother name match")
+        elif pct >= 70:
+            reasons.append(f"Mother name {pct}% match")
+        elif gamma_mother >= 1:
+            reasons.append("Similar mother name")
+    elif gamma_mother >= 1:
+        reasons.append("Similar mother name")
+
+    child_sim = comparison_scores.get("child_name_similarity")
+    gamma_child = int(comparison_scores.get("gamma_child_name") or 0)
+    if isinstance(child_sim, (int, float)):
+        pct = int(round(float(child_sim) * 100))
+        if float(child_sim) >= 0.999:
+            reasons.append("Exact child name match")
+        elif pct >= 70:
+            reasons.append(f"Child name {pct}% match")
+        elif gamma_child >= 1:
+            reasons.append("Similar child name")
+    elif gamma_child >= 1:
+        reasons.append("Similar child name")
+
+    if bool(comparison_scores.get("phone_last4_exact")) or int(
+        comparison_scores.get("gamma_phone_last4") or 0
+    ) >= 1:
+        reasons.append("Same phone last 4 digits")
+
+    dob_diff_days = comparison_scores.get("dob_diff_days")
+    if dob_diff_days is None and left_ben is not None and right_ben is not None:
+        dob_diff_days = abs((left_ben.dob - right_ben.dob).days)
+
+    if bool(comparison_scores.get("dob_exact")) or int(
+        comparison_scores.get("gamma_dob") or 0
+    ) >= 1:
+        reasons.append("Exact DOB match")
+    elif dob_diff_days is not None and 0 < int(dob_diff_days) <= 7:
+        days = int(dob_diff_days)
+        reasons.append(f"DOB within {days} {'day' if days == 1 else 'days'}")
+    elif bool(comparison_scores.get("dob_year_exact")):
+        reasons.append("Same birth year")
+
+    if bool(comparison_scores.get("sex_exact")):
+        reasons.append("Same sex")
+
+    left_awc = comparison_scores.get("left_awc_id")
+    right_awc = comparison_scores.get("right_awc_id")
+    same_sector = comparison_scores.get("same_sector")
+    if same_sector is None and left_ben is not None and right_ben is not None:
+        same_sector = left_ben.sector_id == right_ben.sector_id
+
+    if left_awc and right_awc and left_awc == right_awc:
+        reasons.append("Same AWC")
+    elif bool(same_sector):
+        reasons.append("Same sector")
+    elif comparison_scores.get("block_id"):
+        reasons.append("Same block")
+
+    if not reasons:
+        if match_probability is not None:
+            reasons.append(
+                f"Probabilistic linkage score {int(round(float(match_probability) * 100))}%"
+            )
+        else:
+            reasons.append("Probabilistic identity match")
+
+    return reasons
+
+
 def project_splink_queue_item(
     principal: Principal,
     row: SplinkReviewQueue,
@@ -157,6 +239,12 @@ def project_splink_queue_item(
 ) -> SplinkQueueItemProjection:
     """Project a Splink review queue entry strictly according to caller RBAC role."""
     scores = _sanitise_comparison_payload(dict(row.comparison_payload_json or {}))
+    match_reasons = derive_match_reasons(
+        scores,
+        match_probability=row.match_probability,
+        left_ben=left_ben,
+        right_ben=right_ben,
+    )
     if principal.role == Role.CDPO:
         return SplinkQueuePseudonymisedItem(
             view="pseudonymised",
@@ -165,6 +253,7 @@ def project_splink_queue_item(
             right_pseudonym_id=row.right_pseudonym_id,
             match_probability=row.match_probability,
             comparison_scores=scores,
+            match_reasons=match_reasons,
             status=row.status,
             resolved_by=row.resolved_by,
             resolved_at=row.resolved_at,
@@ -176,6 +265,7 @@ def project_splink_queue_item(
         right_pseudonym_id=row.right_pseudonym_id,
         match_probability=row.match_probability,
         comparison_scores=scores,
+        match_reasons=match_reasons,
         status=row.status,
         resolved_by=row.resolved_by,
         resolved_at=row.resolved_at,
@@ -460,10 +550,12 @@ async def run_splink_linkage(
             "child_name": child_name,
             "mother_name": mother_name,
             "dob": dob_str,
+            "dob_date": ben.dob,
             "dob_year": dob_year,
             "phone_last4": phone_last4,
             "sex": ben.sex,
             "awc_id": ben.awc_id,
+            "sector_id": ben.sector_id,
             "block_id": ben.block_id,
         }
 
@@ -584,6 +676,7 @@ async def run_splink_linkage(
                 safe_payload = _sanitise_comparison_payload(
                     {
                         "block_id": meta_l["block_id"],
+                        "same_sector": meta_l["sector_id"] == meta_r["sector_id"],
                         "left_awc_id": meta_l["awc_id"],
                         "right_awc_id": meta_r["awc_id"],
                         "child_name_similarity": _string_similarity(
@@ -593,6 +686,9 @@ async def run_splink_linkage(
                             meta_l["mother_name"], meta_r["mother_name"]
                         ),
                         "dob_exact": meta_l["dob"] == meta_r["dob"],
+                        "dob_diff_days": abs(
+                            (meta_l["dob_date"] - meta_r["dob_date"]).days
+                        ),
                         "dob_year_exact": meta_l["dob_year"] == meta_r["dob_year"],
                         "phone_last4_exact": bool(
                             meta_l["phone_last4"]

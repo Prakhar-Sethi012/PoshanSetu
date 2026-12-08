@@ -58,6 +58,21 @@ export function useDateText() {
   };
 }
 
+export function useDateTimeText() {
+  const { language } = useSettings();
+  return (value: string | null | undefined) => {
+    if (!value) return "—";
+    const date = value.length === 10 ? new Date(`${value}T00:00:00`) : new Date(value);
+    return new Intl.DateTimeFormat(intlLocale(language), {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(date);
+  };
+}
+
 export function GrowthTable({ items }: { items: MeasurementHistoryItem[] }) {
   const { t } = useTranslation("common");
   const dateText = useDateText();

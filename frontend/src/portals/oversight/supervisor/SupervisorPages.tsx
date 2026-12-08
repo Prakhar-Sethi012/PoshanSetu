@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import { phase3Client } from "../../../api/phase3Client";
 import type {
@@ -15,15 +15,14 @@ import type {
   HandoverStatus,
   IngestionReceipt,
   PhcInboxResponse,
-  QrBatchSignResponse,
   QualityScoreRow,
   SplinkQueueItem,
   SplinkQueueResponse,
+  SplinkRecordSummary,
   SplinkRunResponse,
 } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
-import { downloadQrPdf, QrImage } from "../../../core/ui/capture";
-import { AskBox, Choices, Notice, Row, Tag, TextField, type Tone } from "../../../core/ui/forms";
+import { AskBox, Choices, Notice, Row, Tag, type Tone } from "../../../core/ui/forms";
 import infantArt from "../../../assets/art/cat-infant.jpg";
 import lactatingArt from "../../../assets/art/cat-lactating.jpg";
 import pregnantArt from "../../../assets/art/cat-pregnant.jpg";
@@ -36,13 +35,13 @@ import { Icon, type IconName } from "../../../core/ui/Icon";
 import { Empty, FieldError, Header, LanguageSelect, Main, OnlinePill, Screen, SectionTitle } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
-import { useDateText } from "../../frontline/ChildPages";
+import { useDateText, useDateTimeText } from "../../frontline/ChildPages";
 import { dueState, flagTone, matchesTab, personName } from "../../frontline/people";
 import { centreWorkers, newId, readNotes, saveNotes } from "./supervisorStore";
 import { readJson, writeJson } from "../../../core/storage";
 import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
 import { RecordBadges } from "../../frontline/RationPages";
-import { expiryCode, OfficerScreen, Tile } from "../shared";
+import { OfficerScreen, Tile } from "../shared";
 
 const WEAK_SCORE = 70;
 
@@ -106,13 +105,31 @@ export function SupervisorHome() {
       />
       <Main>
         <LoadView result={result} reload={reload}>
-          {({ scores, same, cases, grievances }) => {
+          {({ inbox, scores, same, cases, grievances }) => {
             // Every open express-lane case in the sector.
             const emergency = cases.items.filter((item) => item.is_express_lane && matchesTab(item, "all"));
             const openGrievances = grievances.filter((g) => g.status !== "RESOLVED");
+            const casesHandled = cases.items.filter(
+              (item) => item.acknowledged_at !== null || item.status.startsWith("CLOSED_"),
+            ).length;
+            const seeTodayCount = inbox.same_day_overflow.length + inbox.routine_referrals.length;
             const counts = { urgent: emergency.length, weak: scores.filter(isWeak).length, same: same.total };
             return (
               <>
+                <div className="grid grid-cols-2 gap-2">
+                  <Link to="/emergency" className="block transition-transform active:scale-95">
+                    <Tile value={emergency.length} label="Urgent today" tone="danger" />
+                  </Link>
+                  <Link to="/inbox?bucket=today" className="block transition-transform active:scale-95">
+                    <Tile value={seeTodayCount} label={t("inbox.today")} tone="warn" />
+                  </Link>
+                  <Link to="/inbox?bucket=all" className="block transition-transform active:scale-95">
+                    <Tile value={casesHandled} label="Cases handled" tone="ok" />
+                  </Link>
+                  <Link to="/quality" className="block transition-transform active:scale-95">
+                    <Tile value={counts.weak} label={t("sup.weak")} tone={counts.weak > 0 ? "danger" : "ok"} />
+                  </Link>
+                </div>
                 {SUP_GROUPS.map((group) => (
                   <section key={group.key} className="flex flex-col gap-3">
                     <SectionTitle icon={group.icon}>{t(group.key)}</SectionTitle>
@@ -226,6 +243,7 @@ export function SupervisorHome() {
 export function EmergencyCasesPage() {
   const { t } = useTranslation("common");
   const { user_id } = usePrincipal();
+  const dateTimeText = useDateTimeText();
   const [result, reload] = useLoad(`emergency:${user_id}`, () => apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"));
   return (
     <OfficerScreen title={t("glance.emergency")} backTo="/home">
@@ -256,11 +274,21 @@ export function EmergencyCasesPage() {
                           className="card flex min-h-[64px] items-center gap-3 border-l-4 border-l-red-700 p-3"
                         >
                           <span className="min-w-0 flex-1">
-                            <span className="block break-words font-bold">{personName(item)}</span>
-                            <span className="mt-1 flex flex-wrap gap-1.5">
+                            <span className="mb-1 flex flex-wrap gap-1.5">
                               <Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>
-                              {due !== "none" && due !== "later" && <Tag tone="danger">{t(`work.due_${due}`)}</Tag>}
+                              {item.acknowledged_at ? (
+                                <Tag tone="ok">{t("inbox.seen")}</Tag>
+                              ) : (
+                                due !== "none" && due !== "later" && <Tag tone="danger">{t(`work.due_${due}`)}</Tag>
+                              )}
                             </span>
+                            <span className="block break-words font-bold">{personName(item)}</span>
+                            {item.sla_due_at && (
+                              <span className="mt-0.5 block text-xs text-muted">
+                                Do before: {dateTimeText(item.sla_due_at)}
+                                {due === "overdue" ? " (Overdue)" : ""}
+                              </span>
+                            )}
                           </span>
                           <Icon name="right" size={20} />
                         </Link>
@@ -593,17 +621,34 @@ export function SameChildPage() {
             <Link
               key={item.review_id}
               to={`/same-child/${encodeURIComponent(item.review_id)}`}
-              className="card flex min-h-[72px] items-center gap-3 px-4 py-2"
+              className="card flex min-h-[72px] items-center gap-3 px-4 py-3"
             >
-              <span className="min-w-0 flex-1 break-words font-bold">
-                {item.view === "supervisor" && item.left_child_name
-                  ? item.left_child_name
-                  : item.left_pseudonym_id}
+              <span className="min-w-0 flex-1">
+                <span className="mb-1 flex flex-wrap items-center gap-1.5">
+                  <Tag tone="warn">{Math.round(item.match_probability * 100)}% match</Tag>
+                  <span className="text-xs text-muted">{item.review_id}</span>
+                </span>
+                <span className="block break-words font-bold">
+                  {item.view === "supervisor" && item.left_child_name
+                    ? item.left_child_name
+                    : item.left_pseudonym_id}
+                </span>
                 <span className="block text-sm font-normal text-muted">
                   {item.left_pseudonym_id} · {item.right_pseudonym_id}
                 </span>
+                {item.match_reasons && item.match_reasons.length > 0 && (
+                  <span className="mt-1.5 flex flex-wrap gap-1">
+                    {item.match_reasons.map((reason) => (
+                      <span
+                        key={reason}
+                        className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900"
+                      >
+                        {reason}
+                      </span>
+                    ))}
+                  </span>
+                )}
               </span>
-              <Tag tone="warn">{Math.round(item.match_probability * 100)}%</Tag>
               <Icon name="right" size={20} />
             </Link>
           ));
@@ -657,13 +702,44 @@ export function SameChildCheckPage() {
         {(data) => {
           const item = data.items.find((entry) => entry.review_id === reviewId);
           if (!item || item.status !== "PENDING") return <Empty>{t("same.gone")}</Empty>;
+          const leftScore = summaryScore(item.left_summary);
+          const rightScore = summaryScore(item.right_summary);
+          const recommendedSide =
+            leftScore > rightScore ? "left" : rightScore > leftScore ? "right" : null;
           return (
             <>
               <SectionTitle>
                 {t("same.alike", { percent: Math.round(item.match_probability * 100) })}
               </SectionTitle>
-              <RecordCard item={item} side="left" keep={keep} onKeep={setKeep} />
-              <RecordCard item={item} side="right" keep={keep} onKeep={setKeep} />
+              {item.match_reasons && item.match_reasons.length > 0 && (
+                <section className="card flex flex-col gap-2 p-4">
+                  <p className="text-sm font-bold text-ink">Match reasons</p>
+                  <ul className="flex flex-wrap gap-1.5">
+                    {item.match_reasons.map((reason) => (
+                      <li
+                        key={reason}
+                        className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900"
+                      >
+                        {reason}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              <RecordCard
+                item={item}
+                side="left"
+                keep={keep}
+                recommended={recommendedSide === "left"}
+                onKeep={setKeep}
+              />
+              <RecordCard
+                item={item}
+                side="right"
+                keep={keep}
+                recommended={recommendedSide === "right"}
+                onKeep={setKeep}
+              />
               {!isNamed(item) && <p className="text-muted">{t("same.no_names")}</p>}
               <FieldError id="decide-error">{submit.error}</FieldError>
               {asking ? (
@@ -698,23 +774,67 @@ export function SameChildCheckPage() {
   );
 }
 
+function summaryScore(summary?: SplinkRecordSummary | null): number {
+  if (!summary) return 0;
+  return (
+    (summary.consent_verified ? 1000 : 0) +
+    (summary.rch_linked ? 200 : 0) +
+    (summary.measurement_count ?? 0) * 10 +
+    (summary.handover_count ?? 0) * 5 +
+    (summary.active_case_count ?? 0) * 2
+  );
+}
+
+function formatMonthYear(iso?: string | null): string {
+  if (!iso) return "—";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  return new Intl.DateTimeFormat("en-IN", { month: "short", year: "numeric" }).format(parsed);
+}
+
+function formatDayMonthYear(iso?: string | null): string {
+  if (!iso) return "—";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(parsed);
+}
+
 function RecordCard({
   item,
   side,
   keep,
+  recommended,
   onKeep,
 }: {
   item: SplinkQueueItem;
   side: "left" | "right";
   keep: string | null;
+  recommended: boolean;
   onKeep: (id: string) => void;
 }) {
   const { t } = useTranslation("common");
   const dateText = useDateText();
   const id = item[`${side}_pseudonym_id`];
+  const summary = item[`${side}_summary`];
+  const awcLabel =
+    summary?.awc_name && summary?.awc_id
+      ? `${summary.awc_name} · ${summary.awc_id}`
+      : summary?.awc_name ?? summary?.awc_id ?? "Block AWC record";
+  const measCount = summary?.measurement_count ?? 0;
+  const handoverCount = summary?.handover_count ?? 0;
+  const activeCases = summary?.active_case_count ?? 0;
+  const consentVerified = Boolean(summary?.consent_verified);
+  const rchLinked = Boolean(summary?.rch_linked);
+  const registeredText = formatMonthYear(summary?.registered_at);
+  const lastVisitText = formatDayMonthYear(summary?.last_visit_at);
+
   return (
     <label
-      className={`flex items-start gap-3 rounded-2xl border-2 bg-card p-4 ${
+      className={`flex items-start gap-3 rounded-2xl border-2 bg-card p-4 transition-colors ${
         keep === id ? "border-brand-dark" : "border-line"
       }`}
     >
@@ -725,15 +845,61 @@ function RecordCard({
         checked={keep === id}
         onChange={() => onKeep(id)}
       />
-      <span className="min-w-0 flex-1">
-        <span className="block font-bold">{t("same.keep")}</span>
-        <span className="block break-words text-sm text-muted">{id}</span>
+      <span className="min-w-0 flex-1 space-y-2">
+        <span className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-bold">{t("same.keep")}</span>
+          {recommended && (
+            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-900">
+              Recommended · More history
+            </span>
+          )}
+        </span>
+        <span className="block break-words text-sm font-semibold text-muted">{id}</span>
+        <span className="block space-y-1.5 rounded-xl border border-line bg-surface p-2.5 text-xs">
+          <span className="block text-ink">
+            <span className="font-semibold text-muted">Centre:</span> {awcLabel}
+          </span>
+          <span className="flex flex-wrap items-center gap-1.5 text-ink">
+            <span className="font-semibold text-muted">History:</span>
+            <span>
+              {measCount} measurements · {handoverCount} handovers
+            </span>
+            {activeCases > 0 && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">
+                {activeCases} active case{activeCases === 1 ? "" : "s"}
+              </span>
+            )}
+          </span>
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold text-muted">Status:</span>
+            <span
+              className={`rounded-full px-2 py-0.5 font-semibold ${
+                consentVerified
+                  ? "bg-emerald-100 text-emerald-900"
+                  : "bg-amber-100 text-amber-900"
+              }`}
+            >
+              {consentVerified ? "Consent verified" : "Consent pending"}
+            </span>
+            <span
+              className={`rounded-full px-2 py-0.5 font-semibold ${
+                rchLinked ? "bg-teal-100 text-teal-900" : "bg-slate-200 text-slate-700"
+              }`}
+            >
+              {rchLinked ? "RCH Linked" : "AWC Only"}
+            </span>
+          </span>
+          <span className="block text-ink">
+            <span className="font-semibold text-muted">Timeline:</span> Registered {registeredText}{" "}
+            · Last visit {lastVisitText}
+          </span>
+        </span>
         {item.view === "supervisor" && (
-          <>
+          <span className="block space-y-0.5 pt-1">
             <Row label={t("add.child_name")} value={item[`${side}_child_name`] ?? "—"} />
             <Row label={t("add.mother_name")} value={item[`${side}_mother_name`] ?? "—"} />
             <Row label={t("add.dob")} value={dateText(item[`${side}_dob`])} />
-          </>
+          </span>
         )}
       </span>
     </label>
@@ -835,98 +1001,6 @@ export function UploadPage() {
   );
 }
 
-const ID = /^[A-Za-z0-9_.:-]{3,64}$/;
-
-export function PacketQrPage() {
-  const { t } = useTranslation("common");
-  const principal = usePrincipal();
-  const toast = useToast();
-  const submit = useSubmit();
-  const [centre, setCentre] = useState(principal.awc_id ?? "");
-  const [item, setItem] = useState("THR_ENERGIZED_MIX");
-  const [month, setMonth] = useState("");
-  const [qr, setQr] = useState<QrBatchSignResponse | null>(null);
-
-  const make = () => {
-    const expiry = expiryCode(month, new Date());
-    if (!ID.test(centre.trim())) return submit.setErrorKey("centre");
-    if (!ID.test(item.trim())) return submit.setErrorKey("item");
-    if (!expiry) return submit.setErrorKey("expiry");
-    void submit.run(async () => {
-      setQr(
-        await apiClient.post<QrBatchSignResponse>("/api/v1/qr/sign-batch", {
-          awc_id: centre.trim(),
-          item_type: item.trim(),
-          exp_yymm: expiry,
-        }),
-      );
-    });
-  };
-
-  return (
-    <OfficerScreen title={t("packet.title")} backTo="/home">
-      {qr ? (
-        <>
-          <section className="card flex flex-col items-center gap-3 p-5 text-center">
-            <QrImage text={qr.qr_payload} alt={t("packet.title")} />
-            <div className="w-full">
-              <Row label={t("packet.number")} value={qr.batch_id} />
-              <Row label={t("ack.centre")} value={qr.awc_id} />
-              <Row label={t("ack.item")} value={qr.item_type.replace(/_/g, " ")} />
-              <Row label={t("packet.expiry")} value={`${qr.exp_yymm.slice(2)}/20${qr.exp_yymm.slice(0, 2)}`} />
-            </div>
-          </section>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() =>
-              void downloadQrPdf(
-                `${qr.batch_id}.pdf`,
-                "PoshanSetu Packet",
-                [qr.batch_id, qr.awc_id, qr.item_type],
-                qr.qr_payload,
-              ).catch(() => toast(t("card.failed")))
-            }
-          >
-            <Icon name="download" />
-            {t("card.download")}
-          </button>
-          <button type="button" className="btn-outline" onClick={() => setQr(null)}>
-            {t("packet.another")}
-          </button>
-        </>
-      ) : (
-        <section className="card flex flex-col gap-4 p-4">
-          <TextField
-            label={t("packet.centre")}
-            autoCapitalize="characters"
-            value={centre}
-            maxLength={64}
-            onChange={(event) => setCentre(event.target.value)}
-          />
-          <TextField
-            label={t("ack.item")}
-            value={item}
-            maxLength={64}
-            onChange={(event) => setItem(event.target.value)}
-          />
-          <TextField
-            label={t("packet.expiry")}
-            type="month"
-            placeholder="2027-06"
-            value={month}
-            onChange={(event) => setMonth(event.target.value)}
-          />
-          <FieldError id="packet-error">{submit.error}</FieldError>
-          <button type="button" className="btn-primary" disabled={submit.busy} onClick={make}>
-            {t(submit.busy ? "ui.loading" : "packet.make")}
-          </button>
-        </section>
-      )}
-    </OfficerScreen>
-  );
-}
-
 const STATUS_TONE: Record<HandoverStatus, Tone> = {
   PENDING_BENEFICIARY_ACK: "warn",
   PENDING_SYNC: "grey",
@@ -942,8 +1016,10 @@ const STATUS_TONE: Record<HandoverStatus, Tone> = {
 export function RationReportPage() {
   const { t } = useTranslation("common");
   const { user_id } = usePrincipal();
+  const [searchParams] = useSearchParams();
   const dateText = useDateText();
-  const [status, setStatus] = useState<HandoverStatus | "">("");
+  const initialStatus = (searchParams.get("status") ?? "") as HandoverStatus | "";
+  const [status, setStatus] = useState<HandoverStatus | "">(initialStatus);
   const [kpi, reloadKpi] = useLoad(user_id, () =>
     apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
   );

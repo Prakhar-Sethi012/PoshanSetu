@@ -13,6 +13,8 @@ from app.cases.schemas import (
     CaseCmamExitRequest,
     CaseDetailProjection,
     CaseDischargeRequest,
+    CaseEscalationAckRequest,
+    CaseEscalationAckResponse,
     CaseEscortRequest,
     CaseListResponse,
     CaseReferralQrResponse,
@@ -20,6 +22,8 @@ from app.cases.schemas import (
     CaseTriageRequest,
     CaseVerifyArrivalRequest,
     CaseVerifyArrivalResponse,
+    CaseWatchActionRequest,
+    CaseWatchActionResponse,
     EscortBarrierItem,
     PhcInboxResponse,
     PostDischargeFollowupRequest,
@@ -159,11 +163,31 @@ async def transition_case(
 @router.post("/{case_id}/acknowledge", response_model=CaseDetailProjection)
 async def acknowledge_case(
     case_id: str,
-    principal: ClinicalCarePrincipal,
+    principal: PhcVerificationPrincipal,
     payload: CaseAcknowledgeRequest = CaseAcknowledgeRequest(),
     db: AsyncSession = Depends(get_db),
 ) -> CaseDetailProjection:
     return await _case_service.acknowledge_case(db, principal, case_id, payload)
+
+
+@router.post("/{case_id}/acknowledge-escalation", response_model=CaseEscalationAckResponse)
+async def acknowledge_escalation(
+    case_id: str,
+    principal: CdpoPrincipal,
+    payload: CaseEscalationAckRequest = CaseEscalationAckRequest(),
+    db: AsyncSession = Depends(get_db),
+) -> CaseEscalationAckResponse:
+    return await _case_service.acknowledge_escalation(db, principal, case_id, payload)
+
+
+@router.post("/{case_id}/watch-action", response_model=CaseWatchActionResponse)
+async def log_case_watch_action(
+    case_id: str,
+    payload: CaseWatchActionRequest,
+    principal: LinkageOversightPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> CaseWatchActionResponse:
+    return await _case_service.log_watch_action(db, principal, case_id, payload)
 
 
 @router.post("/{case_id}/discharge", response_model=CaseDetailProjection)

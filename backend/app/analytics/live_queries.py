@@ -330,10 +330,10 @@ async def query_live_supply_forecast(
         elif hb < 11.0:
             anaemic_pw[blk] += 1
 
-    # Live stock balances from clinical_core.stock_ledger (BLOCK + AWC scopes)
+    # Live stock balances and open orders from clinical_core.stock_ledger / stock_orders (BLOCK + AWC scopes)
     block_list = sorted(str(b) for b in present_blocks)
-    rutf_stock: dict[str, int] = defaultdict(int)
-    ifa_stock: dict[str, int] = defaultdict(int)
+    stock_by_block: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    on_order_by_block: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     stock_rows = (
         await db.execute(
             text(
@@ -350,7 +350,7 @@ async def query_live_supply_forecast(
                            sl.item_type,
                            sl.balance_after
                     FROM clinical_core.stock_ledger sl
-                    WHERE sl.item_type IN ('RUTF', 'IFA')
+                    WHERE sl.item_type IN ('RUTF', 'IFA', 'F75_F100', 'ORS_ZINC')
                     ORDER BY sl.scope_type, sl.scope_id, sl.item_type, sl.recorded_at DESC, sl.entry_id DESC
                 )
                 SELECT
@@ -372,14 +372,49 @@ async def query_live_supply_forecast(
     ).mappings().all()
     for srow in stock_rows:
         blk = str(srow["block_id"])
+        item_type = str(srow["item_type"])
         bal = int(srow["balance_after"] or 0)
-        if srow["item_type"] == "RUTF":
-            rutf_stock[blk] += bal
-        elif srow["item_type"] == "IFA":
-            ifa_stock[blk] += bal
+        stock_by_block[blk][item_type] += bal
+
+    order_rows = (
+        await db.execute(
+            text(
+                f"""
+                WITH awc_blocks AS (
+                    SELECT DISTINCT b.awc_id, b.block_id
+                    FROM clinical_core.beneficiaries b
+                    WHERE {where_sql}
+                )
+                SELECT
+                    CASE
+                        WHEN so.scope_type = 'BLOCK' THEN so.scope_id
+                        ELSE ab.block_id
+                    END AS block_id,
+                    so.item_type,
+                    SUM(GREATEST(0, so.requested_qty - so.received_qty))::int AS open_qty
+                FROM clinical_core.stock_orders so
+                LEFT JOIN awc_blocks ab
+                  ON so.scope_type = 'AWC' AND so.scope_id = ab.awc_id
+                WHERE so.status IN ('ORDERED', 'PARTIAL')
+                  AND so.item_type IN ('RUTF', 'IFA', 'F75_F100', 'ORS_ZINC')
+                  AND (
+                      (so.scope_type = 'BLOCK' AND so.scope_id = ANY(:block_ids))
+                      OR (so.scope_type = 'AWC' AND ab.block_id IS NOT NULL)
+                  )
+                GROUP BY 1, 2
+                """
+            ),
+            {**params, "block_ids": block_list},
+        )
+    ).mappings().all()
+    for orow in order_rows:
+        blk = str(orow["block_id"])
+        item_type = str(orow["item_type"])
+        on_order_by_block[blk][item_type] += int(orow["open_qty"] or 0)
 
     forecasts: list[BlockSupplyForecast] = []
     for blk_id in block_list:
+        blk_stock = stock_by_block[blk_id]
         forecasts.append(
             build_block_supply_forecast(
                 block_id=blk_id,
@@ -388,8 +423,11 @@ async def query_live_supply_forecast(
                 complicated_sam_count=comp_sam[blk_id],
                 anaemic_pw_count=anaemic_pw[blk_id],
                 severe_anaemic_pw_count=severe_anaemic_pw[blk_id],
-                current_rutf_stock=rutf_stock[blk_id],
-                current_ifa_stock=ifa_stock[blk_id],
+                current_rutf_stock=blk_stock.get("RUTF", 0),
+                current_ifa_stock=blk_stock.get("IFA", 0),
+                current_f75_f100_stock=blk_stock.get("F75_F100", 0),
+                current_ors_zinc_stock=blk_stock.get("ORS_ZINC", 0),
+                on_order_by_item=dict(on_order_by_block[blk_id]),
             )
         )
     return forecasts

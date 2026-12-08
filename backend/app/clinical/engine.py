@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Literal
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.clinical.longitudinal_trends import (
     PostDischargeContext,
     PriorClinicalVisit,
     evaluate_longitudinal_trends,
 )
-from app.clinical.protocol_2023 import evaluate_child_protocol_2023
+from app.clinical.protocol_2023 import evaluate_child_protocol_2023, normalize_oedema_grade
 from app.quality.evaluator import evaluate_measurement_quality
 from app.quality.longitudinal import PriorMeasurement
 from app.quality.validators import MeasurementInput, compute_age_months
@@ -46,7 +46,12 @@ class ClinicalEvaluateApiRequest(ClinicalMeasurementRequest):
     muac_cm: float | None = Field(default=None, ge=5.0, le=30.0)
     temperature_c: float | None = Field(default=None, ge=30.0, le=45.0)
     appetite_consumed_g: float | None = Field(default=None, ge=0.0, le=500.0)
-    oedema_grade: Literal["NONE", "+", "++", "+++"] = "NONE"
+    oedema_grade: str = "NONE"
+
+    @field_validator("oedema_grade", mode="before")
+    @classmethod
+    def _normalize_oedema_grade(cls, value: str | None) -> str:
+        return normalize_oedema_grade(value)
 
     @model_validator(mode="after")
     def _validate_clinical_dates_and_age(self) -> "ClinicalEvaluateApiRequest":

@@ -21,6 +21,8 @@ from app.cases.schemas import (
     CaseCmamExitRequest,
     CaseDetailProjection,
     CaseDischargeRequest,
+    CaseEscalationAckRequest,
+    CaseEscalationAckResponse,
     CaseEscortRequest,
     CaseListResponse,
     CaseReferralQrResponse,
@@ -28,6 +30,8 @@ from app.cases.schemas import (
     CaseTriageRequest,
     CaseVerifyArrivalRequest,
     CaseVerifyArrivalResponse,
+    CaseWatchActionRequest,
+    CaseWatchActionResponse,
     PhcInboxResponse,
     PostDischargeFollowupRequest,
     PostDischargeFollowupResponse,
@@ -120,6 +124,24 @@ class CaseService:
         req: CaseAcknowledgeRequest,
     ) -> CaseDetailProjection:
         return await self._transitions.acknowledge_case(db, principal, case_id, req)
+
+    async def acknowledge_escalation(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseEscalationAckRequest,
+    ) -> CaseEscalationAckResponse:
+        return await self._transitions.acknowledge_escalation(db, principal, case_id, req)
+
+    async def log_watch_action(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        case_id: str,
+        req: CaseWatchActionRequest,
+    ) -> CaseWatchActionResponse:
+        return await self._transitions.log_watch_action(db, principal, case_id, req)
 
     async def discharge_case(
         self,

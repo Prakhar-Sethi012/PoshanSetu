@@ -124,9 +124,25 @@ const mockRegRequests: AwwRegistrationRequestItem[] = [
   },
 ];
 
+export const MOCK_LOW_STOCK_THRESHOLDS: Record<string, number> = {
+  RUTF: 20,
+  IFA: 50,
+  THR: 15,
+  F75_F100: 10,
+  ORS_ZINC: 25,
+};
+
+export const MOCK_STOCK_DISPLAY_NAMES: Record<string, string> = {
+  RUTF: "RUTF sachets",
+  IFA: "IFA tablets",
+  THR: "THR packets",
+  F75_F100: "Hospital milk packets (F-75, F-100)",
+  ORS_ZINC: "ORS + Zinc kits",
+};
+
 const mockStockBalances: Record<string, number> = {
-  RUTF: 45,
-  IFA: 120,
+  RUTF: 4,
+  IFA: 35,
   THR: 80,
   F75_F100: 18,
   ORS_ZINC: 35,
@@ -146,6 +162,32 @@ const mockStockOrders: StockOrderResponse[] = [
     short_qty: 50,
   },
 ];
+
+export function getMockStockState(): {
+  balances: Record<string, number>;
+  openOrders: StockOrderResponse[];
+} {
+  return {
+    balances: { ...mockStockBalances },
+    openOrders: mockStockOrders.filter((o) => o.status !== "RECEIVED"),
+  };
+}
+
+export function resetMockStock(): void {
+  Object.assign(mockStockBalances, { RUTF: 4, IFA: 35, THR: 80, F75_F100: 18, ORS_ZINC: 35 });
+  mockStockOrders.splice(0, mockStockOrders.length, {
+    order_id: "ORD-MOCK-01",
+    scope_type: "AWC",
+    scope_id: "AWC-GDC-001",
+    item_type: "RUTF",
+    requested_qty: 50,
+    received_qty: 0,
+    status: "ORDERED",
+    ordered_by: "demo-aww-01",
+    ordered_at: nowIso(),
+    short_qty: 50,
+  });
+}
 
 const mockNominees: NomineeResponse[] = [
   {
@@ -428,8 +470,13 @@ export function handlePhase3Mock(
       scope_id: qp.get("awc_id") ?? "AWC-GDC-001",
       balances: { ...mockStockBalances },
       low_stock_alerts: Object.entries(mockStockBalances)
-        .filter(([, bal]) => bal < 20)
-        .map(([item_type, balance]) => ({ item_type, balance, threshold: 20 })),
+        .filter(([item_type, bal]) => bal < (MOCK_LOW_STOCK_THRESHOLDS[item_type] ?? 20))
+        .map(([item_type, balance]) => ({
+          item_type,
+          display_name: MOCK_STOCK_DISPLAY_NAMES[item_type] ?? item_type,
+          balance,
+          threshold: MOCK_LOW_STOCK_THRESHOLDS[item_type] ?? 20,
+        })),
       recent_entries: [],
       open_orders: mockStockOrders.filter((o) => o.status !== "RECEIVED"),
     } satisfies StockSummaryResponse;

@@ -240,6 +240,7 @@ export interface StockOrderResponse {
 
 export interface LowStockAlert {
   item_type: string;
+  display_name?: string | null;
   balance: number;
   threshold: number;
 }

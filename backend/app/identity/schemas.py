@@ -169,6 +169,7 @@ class SplinkQueuePseudonymisedItem(BaseModel):
     right_pseudonym_id: str
     match_probability: float
     comparison_scores: dict[str, Any]
+    match_reasons: list[str] = Field(default_factory=list)
     status: str
     resolved_by: str | None = None
     resolved_at: datetime | None = None
@@ -188,6 +189,7 @@ class SplinkQueueSupervisorItem(BaseModel):
     right_pseudonym_id: str
     match_probability: float
     comparison_scores: dict[str, Any]
+    match_reasons: list[str] = Field(default_factory=list)
     status: str
     resolved_by: str | None = None
     resolved_at: datetime | None = None

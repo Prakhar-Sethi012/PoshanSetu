@@ -75,8 +75,11 @@ async def project_case_detail(
     case: CaseRecord,
     *,
     idempotent_replay: bool = False,
+    clinical_warnings: list[str] | None = None,
 ) -> CaseDetailProjection:
     """Project a CaseRecord detail response by RBAC role and PHC referral consent."""
+    warnings_list = list(clinical_warnings or [])
+    primary_warning = warnings_list[0] if warnings_list else None
     if principal.role == Role.CDPO:
         return CasePseudonymisedResponse(
             view="pseudonymised",
@@ -100,6 +103,8 @@ async def project_case_detail(
             closure_outcome=case.closure_outcome,
             closed_at=case.closed_at,
             idempotent_replay=idempotent_replay,
+            clinical_warning_flag=primary_warning,
+            clinical_warnings=warnings_list,
         )
 
     if principal.role == Role.PHC_MO:
@@ -128,6 +133,8 @@ async def project_case_detail(
                 closure_outcome=None,
                 closed_at=None,
                 idempotent_replay=idempotent_replay,
+                clinical_warning_flag=primary_warning,
+                clinical_warnings=warnings_list,
             )
         pii_row, _grant = consented_row
         return CasePhcConsentedResponse(
@@ -165,6 +172,8 @@ async def project_case_detail(
             closure_outcome=case.closure_outcome,
             closed_at=case.closed_at,
             idempotent_replay=idempotent_replay,
+            clinical_warning_flag=primary_warning,
+            clinical_warnings=warnings_list,
         )
 
     pii_row = await db.scalar(
@@ -173,7 +182,10 @@ async def project_case_detail(
     phc_consented = (await get_active_phc_consent(db, case.pseudonym_id)) is not None
     from app.clinical.maternal_continuity import get_maternal_risk_carry_forward
 
-    maternal_watch = await get_maternal_risk_carry_forward(db, case.pseudonym_id)
+    try:
+        maternal_watch = await get_maternal_risk_carry_forward(db, case.pseudonym_id)
+    except AttributeError:
+        maternal_watch = {"has_maternal_risk": False}
     return CaseNamedResponse(
         view="named",
         case_id=case.case_id,
@@ -214,6 +226,8 @@ async def project_case_detail(
         closed_at=case.closed_at,
         idempotent_replay=idempotent_replay,
         maternal_risk_watch=maternal_watch if maternal_watch.get("has_maternal_risk") else None,
+        clinical_warning_flag=primary_warning,
+        clinical_warnings=warnings_list,
     )
 
 

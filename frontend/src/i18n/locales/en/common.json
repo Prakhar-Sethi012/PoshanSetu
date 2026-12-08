@@ -357,8 +357,8 @@
     "arm": "Arm size (cm)",
     "muac": "MUAC (cm)",
     "weight_short": "kg",
-    "height_short": "Height",
-    "arm_short": "Arm",
+    "height_short": "Height (cm)",
+    "arm_short": "Arm (cm)",
     "arm_hint": "Only after 6 months",
     "posture": "How measured?",
     "lying": "Lying",
@@ -405,7 +405,7 @@
   "flag": {
     "NORMAL": "Normal",
     "MAM": "MAM",
-    "SAM_UNCOMPLICATED": "SAM",
+    "SAM_UNCOMPLICATED": "SAM — confirm today",
     "SAM_COMPLICATED": "SAM, very ill",
     "SUW": "Very low weight",
     "MUW": "Low weight",
@@ -778,8 +778,8 @@
     "round": "Rounded numbers",
     "good": "Good",
     "measured30": "Measured in 30 days",
-    "right": "Correct",
-    "rounded": "Rounded",
+    "right": "Correct (90d)",
+    "rounded": "Rounded (90d)",
     "copied": "Copied",
     "centres": "Centres",
     "attention": "Need attention",
@@ -829,14 +829,6 @@
     "how_old": "Rows already in the app are skipped.",
     "how_urgent": "Very ill children go straight to the emergency list."
   },
-  "packet": {
-    "title": "Packet QR",
-    "centre": "Centre ID",
-    "expiry": "Use before",
-    "number": "Packet number",
-    "make": "Make QR",
-    "another": "Make another"
-  },
   "report": {
     "title": "Ration report",
     "confirmed_of": "{{done}} of {{total}} rations confirmed"
@@ -844,7 +836,7 @@
   "alerts": {
     "title": "Alert settings",
     "quiet": "Quiet mode (14 days)",
-    "quiet_sub": "Doctors get no alerts. Cases go to the supervisor.",
+    "quiet_sub": "Urgent doctor pings paused for calibration; all alerts logged for review and handled via supervisor queue",
     "batch": "Group mode (24 hours)",
     "batch_sub": "Use when too many cases come together.",
     "on": "On",

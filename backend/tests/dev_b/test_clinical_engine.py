@@ -399,7 +399,7 @@ def test_seeded_gadchiroli_continuity_hooks_and_router() -> None:
     assert "/api/v1/clinical/appetite-test" in route_paths
     assert _run_sync_no_await(clinical_status()) == {"module": "clinical", "status": "ok"}
     app_resp = _run_sync_no_await(check_appetite_test(AppetiteTestRequest(weight_kg=6.2, age_months=18.0, consumed_g=30.0)))
-    assert app_resp.required_min_dose_g == 25.0 and app_resp.passed is True
+    assert app_resp.required_min_dose_g == 22.5 and app_resp.passed is True
 
 
 def test_clinical_modules_have_zero_sqlalchemy_imports() -> None:

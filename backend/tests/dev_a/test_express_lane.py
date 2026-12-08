@@ -314,7 +314,11 @@ async def test_two_hour_ack_escalation_shadow_mode_and_batch_triage(
             shadow_toggle = await client.post(
                 "/api/v1/cdpo/shadow-mode",
                 headers=cdpo_headers,
-                json={"enabled": True, "duration_days": 14},
+                json={
+                    "enabled": True,
+                    "duration_days": 14,
+                    "reason": "Pilot onboarding calibration window",
+                },
             )
             assert shadow_toggle.status_code == 200
             assert shadow_toggle.json()["shadow_mode_until"] is not None
@@ -354,7 +358,11 @@ async def test_two_hour_ack_escalation_shadow_mode_and_batch_triage(
             batch_toggle = await client.post(
                 "/api/v1/cdpo/batch-triage",
                 headers=cdpo_headers,
-                json={"active": True, "duration_hours": 24},
+                json={
+                    "active": True,
+                    "duration_hours": 24,
+                    "reason": "Monsoon referral surge triage",
+                },
             )
             assert batch_toggle.status_code == 200
             assert batch_toggle.json()["batch_triage_active"] is True

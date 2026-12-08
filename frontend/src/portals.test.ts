@@ -206,3 +206,184 @@ describe("ASHA and PHC_MO reactive mock workflows", () => {
     expect(getPortalState().counterReferrals["CASE-GDC-001"].signed_by).toBe("Dr. Anil Kumre");
   });
 });
+
+describe("Batch 1 oversight frontend contracts", () => {
+  it("prevents CDPO clinical clock hijack and enforces governance reason + stock/splink contracts", async () => {
+    const cdpo = new PoshanApiClient({ mode: "mock", baseUrl: "", devRole: "CDPO" });
+    const sup = new PoshanApiClient({ mode: "mock", baseUrl: "", devRole: "SUPERVISOR" });
+    await cdpo.post("/api/v1/demo/reset", {});
+
+    // CDPO gets 403 on clinical /acknowledge
+    await expect(
+      cdpo.post("/api/v1/cases/CASE-GDC-004/acknowledge", {}),
+    ).rejects.toMatchObject({ status: 403 });
+
+    // Non-escalated case returns 409 on /acknowledge-escalation; L2 returns 200 without setting acknowledged_at
+    await expect(
+      cdpo.post("/api/v1/cases/CASE-GDC-001/acknowledge-escalation", {}),
+    ).rejects.toMatchObject({ status: 409 });
+
+    const escAck = await cdpo.post<{ acknowledged_at: string | null; admin_actions: string[] }>(
+      "/api/v1/cases/CASE-GDC-004/acknowledge-escalation",
+      {},
+    );
+    expect(escAck.acknowledged_at).toBeNull();
+    expect(escAck.admin_actions).toEqual(["Nudge Supervisor/PHC", "Log Watch Action"]);
+
+    // Watch action requires non-empty notes
+    await expect(
+      cdpo.post("/api/v1/cases/CASE-GDC-004/watch-action", {
+        action_type: "NUDGE_PHC",
+        notes: "   ",
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+
+    const watch = await sup.post<{ action_type: string; acknowledged_at: string | null }>(
+      "/api/v1/cases/CASE-GDC-001/watch-action",
+      { action_type: "LOG_WATCH_ACTION", notes: "Following up with AWC worker" },
+    );
+    expect(watch.action_type).toBe("LOG_WATCH_ACTION");
+    expect(watch.acknowledged_at).toBeNull();
+
+    // Quiet Mode & Group Mode require 5+ non-whitespace reason chars
+    await expect(
+      cdpo.post("/api/v1/cdpo/shadow-mode", { enabled: true, duration_days: 14, reason: "a b " }),
+    ).rejects.toMatchObject({ status: 422 });
+    await expect(
+      cdpo.post("/api/v1/cdpo/batch-triage", { active: true, duration_hours: 24 }),
+    ).rejects.toMatchObject({ status: 422 });
+
+    const quietOn = await cdpo.post<{ reason?: string | null; shadow_mode_until: string | null }>(
+      "/api/v1/cdpo/shadow-mode",
+      { enabled: true, duration_days: 14, reason: "Diarrhea camp in Sector 2" },
+    );
+    expect(quietOn.reason).toBe("Diarrhea camp in Sector 2");
+    expect(quietOn.shadow_mode_until).not.toBeNull();
+
+    // Splink queue provides non-empty match_reasons for both Supervisor and CDPO
+    const supSplink = await sup.get<{ items: Array<{ match_reasons?: string[] }> }>("/api/v1/splink/queue");
+    const cdpoSplink = await cdpo.get<{ items: Array<{ match_reasons?: string[] }> }>("/api/v1/splink/queue");
+    expect((supSplink.items[0].match_reasons ?? []).length).toBeGreaterThan(0);
+    expect((cdpoSplink.items[0].match_reasons ?? []).length).toBeGreaterThan(0);
+
+    // Supply forecast & stock summary single source of truth
+    const fc = await sup.get<Array<{
+      items?: Array<{
+        item_code: string;
+        display_name: string;
+        in_stock: number;
+        min_threshold: number;
+        on_order_qty: number;
+        is_low_stock: boolean;
+      }>;
+      low_stock_items_count?: number;
+    }>>("/api/v1/analytics/supply-forecast");
+    const gdcItems = fc[0].items ?? [];
+    const f75 = gdcItems.find((i) => i.item_code === "F75_F100");
+    const rutf = gdcItems.find((i) => i.item_code === "RUTF");
+    expect(f75?.display_name).toBe("Hospital milk packets (F-75, F-100)");
+    expect(f75?.in_stock).toBe(18);
+    expect(f75?.min_threshold).toBe(10);
+    expect(f75?.is_low_stock).toBe(false);
+    expect(rutf?.on_order_qty).toBe(50);
+    expect(rutf?.is_low_stock).toBe(true);
+    expect(fc[0].low_stock_items_count).toBe(gdcItems.filter((i) => i.is_low_stock).length);
+
+    // Count update syncs across stock/summary and supply-forecast
+    await cdpo.post("/api/v1/stock/count", { item_type: "RUTF", counted_qty: 20 });
+    const fcAfter = await sup.get<typeof fc>("/api/v1/analytics/supply-forecast");
+    const rutfAfter = (fcAfter[0].items ?? []).find((i) => i.item_code === "RUTF");
+    expect(rutfAfter?.in_stock).toBe(20);
+    expect(rutfAfter?.is_low_stock).toBe(false);
+  });
+
+  it("keeps Splink Find again queue synced and persists CDPO AWC assignment and watch action mutations", async () => {
+    const cdpo = new PoshanApiClient({ mode: "mock", baseUrl: "", devRole: "CDPO" });
+    await cdpo.post("/api/v1/demo/reset", {});
+
+    // 1. Initial Splink queue has >= 2 pending pairs with match_reasons and zero-PII record summaries
+    const sup = new PoshanApiClient({ mode: "mock", baseUrl: "", devRole: "SUPERVISOR" });
+    const initialQueue = await cdpo.get<{
+      items: Array<Record<string, unknown> & {
+        review_id: string;
+        view: string;
+        match_reasons?: string[];
+        left_summary?: { awc_id?: string | null; measurement_count?: number; consent_verified?: boolean } | null;
+        right_summary?: { awc_id?: string | null; measurement_count?: number; consent_verified?: boolean } | null;
+      }>;
+    }>("/api/v1/splink/queue?status=PENDING");
+    expect(initialQueue.items.length).toBeGreaterThanOrEqual(2);
+    expect((initialQueue.items[1].match_reasons ?? []).length).toBeGreaterThan(0);
+    expect(initialQueue.items[0].view).toBe("pseudonymised");
+    expect(initialQueue.items[0]).not.toHaveProperty("left_child_name");
+    expect(initialQueue.items[0]).not.toHaveProperty("left_mother_name");
+    expect(initialQueue.items[0].left_summary?.awc_id).toBe("AWC-GDC-001");
+    expect(initialQueue.items[0].left_summary?.measurement_count).toBeGreaterThan(
+      initialQueue.items[0].right_summary?.measurement_count ?? 0,
+    );
+    const supQueue = await sup.get<typeof initialQueue>("/api/v1/splink/queue?status=PENDING");
+    expect(supQueue.items[0].view).toBe("supervisor");
+    expect(supQueue.items[0].left_summary?.consent_verified).toBe(true);
+
+    // Resolve all initial pairs, then run Find again — queued count must match visible queue
+    for (const pair of initialQueue.items) {
+      await cdpo.post(`/api/v1/splink/${encodeURIComponent(pair.review_id)}/resolve`, {
+        decision: "KEPT_SEPARATE",
+        canonical_pseudonym_id: null,
+      });
+    }
+    const runRes = await cdpo.post<{ queued_for_review_count: number }>("/api/v1/splink/run", {
+      include_mother_child: true,
+    });
+    const refreshedQueue = await cdpo.get<{ items: Array<{ review_id: string }> }>(
+      "/api/v1/splink/queue?status=PENDING",
+    );
+    expect(runRes.queued_for_review_count).toBeGreaterThan(0);
+    expect(refreshedQueue.items.length).toBe(runRes.queued_for_review_count);
+
+    // 2. AWC assignment & deactivation mutate state, return fresh refs, and update active_awcs
+    const awcsBefore = await cdpo.get<Array<{ awc_id: string; sector_id: string; phc_id: string | null; is_active: boolean }>>(
+      "/api/v1/cdpo/awcs",
+    );
+    const summaryBefore = await cdpo.get<{ active_awcs: number }>("/api/v1/cdpo/block-summary?month=2026-12");
+    await cdpo.request("/api/v1/cdpo/awcs/AWC-GDC-001", {
+      method: "PATCH",
+      body: JSON.stringify({ sector_id: "GDC-SEC-02", phc_id: "PHC-GDC-02" }),
+    });
+    await cdpo.request("/api/v1/cdpo/awcs/AWC-GDC-001", {
+      method: "PATCH",
+      body: JSON.stringify({ is_active: false }),
+    });
+    const awcsAfter = await cdpo.get<typeof awcsBefore>("/api/v1/cdpo/awcs");
+    const summaryAfter = await cdpo.get<{ active_awcs: number }>("/api/v1/cdpo/block-summary?month=2026-12");
+    expect(awcsAfter).not.toBe(awcsBefore);
+    const updatedAwc = awcsAfter.find((a) => a.awc_id === "AWC-GDC-001");
+    expect(updatedAwc?.sector_id).toBe("GDC-SEC-02");
+    expect(updatedAwc?.phc_id).toBe("PHC-GDC-02");
+    expect(updatedAwc?.is_active).toBe(false);
+    expect(summaryAfter.active_awcs).toBe(summaryBefore.active_awcs - 1);
+
+    // Reactivate back so shared module mock array stays clean
+    await cdpo.request("/api/v1/cdpo/awcs/AWC-GDC-001", {
+      method: "PATCH",
+      body: JSON.stringify({ is_active: true, sector_id: "GDC-SEC-01", phc_id: "PHC-GDC-01" }),
+    });
+
+    // 3. Watch action logs immediately to watch-actions
+    const createdAction = await cdpo.post<{
+      action_id: string;
+      action_type: string;
+      awc_id: string | null;
+      reason: string;
+    }>("/api/v1/cdpo/watch-actions", {
+      action_type: "ROUTE_TO_NRC_MO",
+      awc_id: "AWC-GDC-002",
+      reason: "Nudge supervisor for weight check follow-up",
+    });
+    expect(createdAction.action_type).toBe("ROUTE_TO_NRC_MO");
+    expect(createdAction.awc_id).toBe("AWC-GDC-002");
+    expect(createdAction.reason).toBe("Nudge supervisor for weight check follow-up");
+    const actionsLog = await cdpo.get<Array<{ action_id: string }>>("/api/v1/cdpo/watch-actions");
+    expect(actionsLog.some((a) => a.action_id === createdAction.action_id)).toBe(true);
+  });
+});

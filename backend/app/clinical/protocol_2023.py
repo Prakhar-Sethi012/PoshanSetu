@@ -1,9 +1,39 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.shared.enums import CareLevel, ClinicalFlag
+
+CanonicalOedemaGrade = Literal["NONE", "+", "++", "+++"]
+
+_OEDEMA_GRADE_MAP: dict[str, CanonicalOedemaGrade] = {
+    "NONE": "NONE",
+    "NO": "NONE",
+    "SLIGHT": "+",
+    "MILD": "+",
+    "+": "+",
+    "MODERATE": "++",
+    "++": "++",
+    "SEVERE": "+++",
+    "+++": "+++",
+}
+
+
+def normalize_oedema_grade(value: str | None) -> CanonicalOedemaGrade:
+    """Map clinical 4-level oedema terms (NONE/No, SLIGHT/+, MODERATE/++, SEVERE/+++) to DB codes."""
+    if value is None:
+        return "NONE"
+    norm = value.strip().upper()
+    if not norm:
+        return "NONE"
+    mapped = _OEDEMA_GRADE_MAP.get(norm)
+    if mapped is None:
+        raise ValueError(
+            "oedema_grade must be one of NONE (No), SLIGHT (+), MODERATE (++), or SEVERE (+++)"
+        )
+    return mapped
 
 
 class Protocol2023Assessment(BaseModel):
@@ -15,6 +45,18 @@ class Protocol2023Assessment(BaseModel):
     requires_express_lane: bool = False
 
 
+def get_appetite_test_thresholds(weight_kg: float) -> tuple[float, float]:
+    """Return (offered_feed_g, minimum_required_g) using the 2023 MWCD-MoHFW 75% cutoff."""
+    if weight_kg < 5.0:
+        offered_feed_g = 15.0
+    elif weight_kg < 10.0:
+        offered_feed_g = 30.0
+    else:
+        offered_feed_g = 45.0
+    minimum_required_g = round(offered_feed_g * 0.75, 2)
+    return offered_feed_g, minimum_required_g
+
+
 def evaluate_appetite_test(
     weight_kg: float,
     age_months: float,
@@ -24,18 +66,8 @@ def evaluate_appetite_test(
     if age_months < 6.0:
         return 0.0, False
 
-    if weight_kg < 4.0:
-        min_dose_g = 15.0
-    elif weight_kg < 7.0:
-        min_dose_g = 25.0
-    elif weight_kg < 10.0:
-        min_dose_g = 35.0
-    elif weight_kg < 15.0:
-        min_dose_g = 50.0
-    else:
-        min_dose_g = 75.0
-
-    return min_dose_g, consumed_g >= min_dose_g
+    _, minimum_required_g = get_appetite_test_thresholds(weight_kg)
+    return minimum_required_g, consumed_g >= minimum_required_g
 
 
 def evaluate_child_protocol_2023(
@@ -60,7 +92,7 @@ def evaluate_child_protocol_2023(
         if cleaned and cleaned not in active_danger_signs:
             active_danger_signs.append(cleaned)
 
-    oedema_norm = oedema_grade.strip().upper() if oedema_grade else "NONE"
+    oedema_norm = normalize_oedema_grade(oedema_grade)
     if oedema_norm in {"++", "+++"} and "BILATERAL_OEDEMA_SEVERE" not in active_danger_signs:
         active_danger_signs.append("BILATERAL_OEDEMA_SEVERE")
     if feeding_difficulty_flag and "FEEDING_DIFFICULTY" not in active_danger_signs:

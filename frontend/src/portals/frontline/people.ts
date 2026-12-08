@@ -23,6 +23,7 @@ export function namesOf(item: CaseWorklistItem): { name: string; mother: string 
 }
 
 export function flagTone(flag: string): Tone {
+  if (flag === "SAM_UNCOMPLICATED") return "warn";
   if (/^SAM|URGENT|SEVERE|RELAPSE|FACILITY/.test(flag)) return "danger";
   return flag === "NORMAL" ? "ok" : "warn";
 }
