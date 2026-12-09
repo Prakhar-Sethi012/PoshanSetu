@@ -11,7 +11,9 @@ from app.beneficiary.models import GrievanceTicket
 from app.beneficiary.schemas import GrievanceTicketResponse
 from app.cases.intake import _load_awc_hierarchy_map
 from app.cases.models import CaseEvent, CaseRecord
+from app.cdpo.models import AwcDirectory
 from app.handovers.models import HandoverAnticollusionAlert
+from app.identity.models import Beneficiary
 from app.oversight.models import SupervisionVisit, WorkerTask
 from app.oversight.schemas import (
     CentreWorkerItem,
@@ -29,18 +31,85 @@ from app.shared.clock import get_now
 from app.shared.enums import Role
 
 
-def _awcs_in_principal_scope(principal: Principal) -> set[str] | None:
-    """Return set of AWC IDs in scope for SUPERVISOR/CDPO, or None for DPO/SYSTEM."""
-    if principal.role == Role.DPO:
-        return None
+async def awcs_in_principal_scope(
+    db: AsyncSession, principal: Principal
+) -> set[str] | None:
+    """Return set of AWC IDs in principal's geography across hierarchy CSV + DB tables, or None for global SYSTEM."""
+    if principal.role == Role.AWW:
+        return {principal.awc_id} if principal.awc_id else set()
+
     hierarchy = _load_awc_hierarchy_map()
-    if principal.role == Role.SUPERVISOR and principal.sector_id:
-        return {awc for awc, (sec, _, _) in hierarchy.items() if sec == principal.sector_id}
-    if principal.role == Role.CDPO and principal.block_id:
-        return {awc for awc, (_, blk, _) in hierarchy.items() if blk == principal.block_id}
-    if principal.awc_id:
-        return {principal.awc_id}
-    return None
+    scoped: set[str] = set()
+
+    if principal.role == Role.ASHA:
+        if not principal.village_lgd_code:
+            return {principal.awc_id} if principal.awc_id else set()
+        # Hierarchy CSV lookup isn't keyed by village_lgd_code; query DB tables cleanly
+        await set_system_rls_context(db)
+        rows = (
+            await db.scalars(
+                select(AwcDirectory.awc_id).where(
+                    AwcDirectory.village_lgd_code == principal.village_lgd_code
+                )
+            )
+        ).all()
+        scoped.update(rows)
+        ben_rows = (
+            await db.scalars(
+                select(Beneficiary.awc_id).where(
+                    Beneficiary.village_lgd_code == principal.village_lgd_code
+                )
+            )
+        ).all()
+        scoped.update(r for r in ben_rows if r)
+        await apply_rls_context(db, principal)
+        return scoped
+
+    if principal.role == Role.SUPERVISOR:
+        if not principal.sector_id:
+            return set()
+        scoped.update(awc for awc, (sec, _, _) in hierarchy.items() if sec == principal.sector_id)
+        col_awc = AwcDirectory.sector_id == principal.sector_id
+        col_ben = Beneficiary.sector_id == principal.sector_id
+        col_usr = User.sector_id == principal.sector_id
+    elif principal.role == Role.CDPO:
+        if not principal.block_id:
+            return set()
+        scoped.update(awc for awc, (_, blk, _) in hierarchy.items() if blk == principal.block_id)
+        col_awc = AwcDirectory.block_id == principal.block_id
+        col_ben = Beneficiary.block_id == principal.block_id
+        col_usr = User.block_id == principal.block_id
+    elif principal.role == Role.PHC_MO:
+        if not principal.phc_id:
+            return set()
+        scoped.update(awc for awc, (_, _, phc) in hierarchy.items() if phc == principal.phc_id)
+        col_awc = AwcDirectory.phc_id == principal.phc_id
+        col_ben = None
+        col_usr = User.phc_id == principal.phc_id
+    elif principal.role == Role.DPO:
+        if not principal.district_id:
+            return None
+        # Gadchiroli CSV hierarchy belongs to district GDC
+        if principal.district_id == "GDC":
+            scoped.update(hierarchy.keys())
+        col_awc = AwcDirectory.district_id == principal.district_id
+        col_ben = Beneficiary.district_id == principal.district_id
+        col_usr = User.district_id == principal.district_id
+    else:
+        return set()
+
+    await set_system_rls_context(db)
+    scoped.update(r for r in (await db.scalars(select(AwcDirectory.awc_id).where(col_awc))).all() if r)
+    if col_ben is not None:
+        scoped.update(r for r in (await db.scalars(select(Beneficiary.awc_id).where(col_ben))).all() if r)
+    scoped.update(r for r in (await db.scalars(select(User.awc_id).where(col_usr))).all() if r)
+    await apply_rls_context(db, principal)
+    return scoped
+
+
+def _assert_awc_in_scope(awc_id: str, scoped_awcs: set[str] | None) -> None:
+    if scoped_awcs is not None and awc_id not in scoped_awcs:
+        raise HTTPException(status_code=403, detail="AWC outside your assigned geographic scope")
 
 
 def _to_visit_response(row: SupervisionVisit) -> SupervisionVisitResponse:
@@ -129,13 +198,19 @@ class OversightService:
         awc_id: str | None = None,
         month: str | None = None,
     ) -> list[SupervisionVisitResponse]:
+        scoped_awcs = await awcs_in_principal_scope(db, principal)
         await apply_rls_context(db, principal)
         stmt = select(SupervisionVisit)
         if principal.role == Role.SUPERVISOR and principal.sector_id:
             stmt = stmt.where(SupervisionVisit.sector_id == principal.sector_id)
         elif principal.role == Role.CDPO and principal.block_id:
             stmt = stmt.where(SupervisionVisit.block_id == principal.block_id)
+        elif scoped_awcs is not None:
+            if not scoped_awcs:
+                return []
+            stmt = stmt.where(SupervisionVisit.awc_id.in_(scoped_awcs))
         if awc_id:
+            _assert_awc_in_scope(awc_id, scoped_awcs)
             stmt = stmt.where(SupervisionVisit.awc_id == awc_id)
         rows = (await db.scalars(stmt.order_by(SupervisionVisit.visited_at.desc()))).all()
         if month:
@@ -148,6 +223,8 @@ class OversightService:
         principal: Principal,
         req: SupervisionVisitCreateRequest,
     ) -> SupervisionVisitResponse:
+        scoped_awcs = await awcs_in_principal_scope(db, principal)
+        _assert_awc_in_scope(req.awc_id, scoped_awcs)
         await apply_rls_context(db, principal)
         now = get_now()
         hierarchy = _load_awc_hierarchy_map()
@@ -200,6 +277,9 @@ class OversightService:
         principal: Principal,
         awc_id: str | None = None,
     ) -> list[CentreWorkerItem]:
+        scoped_awcs = await awcs_in_principal_scope(db, principal)
+        if awc_id:
+            _assert_awc_in_scope(awc_id, scoped_awcs)
         await set_system_rls_context(db)
         stmt = select(User).where(
             User.role.in_(["AWW", "ASHA"]),
@@ -211,6 +291,12 @@ class OversightService:
             stmt = stmt.where(User.sector_id == principal.sector_id)
         elif principal.role == Role.CDPO and principal.block_id:
             stmt = stmt.where(User.block_id == principal.block_id)
+        elif principal.role == Role.DPO and principal.district_id:
+            stmt = stmt.where(User.district_id == principal.district_id)
+        elif scoped_awcs is not None:
+            if not scoped_awcs:
+                return []
+            stmt = stmt.where(User.awc_id.in_(scoped_awcs))
         rows = (await db.scalars(stmt.order_by(User.role.asc(), User.user_id.asc()))).all()
         return [
             CentreWorkerItem(
@@ -251,10 +337,13 @@ class OversightService:
                     )
                 )
         else:
-            scoped_awcs = _awcs_in_principal_scope(principal)
+            scoped_awcs = await awcs_in_principal_scope(db, principal)
             if awc_id:
+                _assert_awc_in_scope(awc_id, scoped_awcs)
                 stmt = stmt.where(WorkerTask.awc_id == awc_id)
-            elif scoped_awcs:
+            elif scoped_awcs is not None:
+                if not scoped_awcs:
+                    return []
                 stmt = stmt.where(WorkerTask.awc_id.in_(scoped_awcs))
         if done is not None:
             stmt = stmt.where(WorkerTask.done.is_(done))
@@ -267,6 +356,8 @@ class OversightService:
         principal: Principal,
         req: WorkerTaskCreateRequest,
     ) -> WorkerTaskResponse:
+        scoped_awcs = await awcs_in_principal_scope(db, principal)
+        _assert_awc_in_scope(req.awc_id, scoped_awcs)
         await apply_rls_context(db, principal)
         task = WorkerTask(
             task_id=f"TSK-{uuid4().hex[:12].upper()}",
@@ -322,9 +413,12 @@ class OversightService:
         principal: Principal,
         task_id: str,
     ) -> WorkerTaskResponse:
+        scoped_awcs = await awcs_in_principal_scope(db, principal)
         await apply_rls_context(db, principal)
         task = await db.scalar(select(WorkerTask).where(WorkerTask.task_id == task_id))
         if task is None:
+            raise HTTPException(status_code=404, detail="Worker task not found")
+        if principal.role not in {Role.AWW, Role.ASHA} and scoped_awcs is not None and task.awc_id not in scoped_awcs:
             raise HTTPException(status_code=404, detail="Worker task not found")
         task.done = True
         task.done_by = principal.user_id
@@ -347,12 +441,15 @@ class OversightService:
         status: str | None = None,
         awc_id: str | None = None,
     ) -> list[FraudAlertItem]:
+        scoped_awcs = await awcs_in_principal_scope(db, principal)
         await apply_rls_context(db, principal)
         stmt = select(HandoverAnticollusionAlert)
-        scoped_awcs = _awcs_in_principal_scope(principal)
         if awc_id:
+            _assert_awc_in_scope(awc_id, scoped_awcs)
             stmt = stmt.where(HandoverAnticollusionAlert.awc_id == awc_id)
-        elif scoped_awcs:
+        elif scoped_awcs is not None:
+            if not scoped_awcs:
+                return []
             stmt = stmt.where(HandoverAnticollusionAlert.awc_id.in_(scoped_awcs))
         if status:
             stmt = stmt.where(HandoverAnticollusionAlert.status == status.upper())
@@ -370,13 +467,14 @@ class OversightService:
         alert_id: str,
         req: FraudAlertResolveRequest,
     ) -> FraudAlertItem:
+        scoped_awcs = await awcs_in_principal_scope(db, principal)
         await apply_rls_context(db, principal)
         alert = await db.scalar(
             select(HandoverAnticollusionAlert).where(
                 HandoverAnticollusionAlert.alert_id == alert_id
             )
         )
-        if alert is None:
+        if alert is None or (scoped_awcs is not None and alert.awc_id not in scoped_awcs):
             raise HTTPException(status_code=404, detail="Fraud alert not found")
 
         now = get_now()
@@ -427,10 +525,11 @@ class OversightService:
         status: str | None = None,
         awc_id: str | None = None,
     ) -> list[GrievanceTicketResponse]:
+        scoped_awcs = await awcs_in_principal_scope(db, principal)
         await apply_rls_context(db, principal)
         stmt = select(GrievanceTicket)
-        scoped_awcs = _awcs_in_principal_scope(principal)
         if awc_id:
+            _assert_awc_in_scope(awc_id, scoped_awcs)
             stmt = stmt.where(GrievanceTicket.awc_id == awc_id)
         elif principal.role == Role.SUPERVISOR and principal.sector_id:
             stmt = stmt.where(
@@ -439,7 +538,9 @@ class OversightService:
                     GrievanceTicket.awc_id.in_(scoped_awcs or set()),
                 )
             )
-        elif scoped_awcs:
+        elif scoped_awcs is not None:
+            if not scoped_awcs:
+                return []
             stmt = stmt.where(GrievanceTicket.awc_id.in_(scoped_awcs))
         if status:
             stmt = stmt.where(GrievanceTicket.status == status.upper())
@@ -455,11 +556,12 @@ class OversightService:
         ticket_id: str,
         req: OversightGrievanceUpdateRequest,
     ) -> GrievanceTicketResponse:
+        scoped_awcs = await awcs_in_principal_scope(db, principal)
         await apply_rls_context(db, principal)
         ticket = await db.scalar(
             select(GrievanceTicket).where(GrievanceTicket.ticket_id == ticket_id)
         )
-        if ticket is None:
+        if ticket is None or (scoped_awcs is not None and ticket.awc_id not in scoped_awcs):
             raise HTTPException(status_code=404, detail="Grievance ticket not found")
 
         now = get_now()

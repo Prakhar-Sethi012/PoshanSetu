@@ -356,6 +356,10 @@ export function updateAncAlert(
   vitals?: { hb_g_dl?: number | null; bp_mmhg?: string | null },
 ): void {
   const now = new Date().toISOString();
+  const bpMatch = vitals?.bp_mmhg ? /^(\d{2,3})\/(\d{2,3})$/.exec(vitals.bp_mmhg) : null;
+  const bpHypertensive = bpMatch
+    ? Number(bpMatch[1]) >= 140 || Number(bpMatch[2]) >= 90
+    : undefined;
   state = {
     ...state,
     ancAlerts: state.ancAlerts.map((item) =>
@@ -366,6 +370,11 @@ export function updateAncAlert(
             clearance_note: note || item.clearance_note,
             ...(vitals?.hb_g_dl != null ? { hb_g_dl: vitals.hb_g_dl } : {}),
             ...(vitals?.bp_mmhg ? { bp_mmhg: vitals.bp_mmhg } : {}),
+            ...(clearanceStatus === "CLEARED"
+              ? { hypertension: false }
+              : bpHypertensive !== undefined
+                ? { hypertension: bpHypertensive }
+                : {}),
             updated_at: now,
             actions_taken: [{ action, note, at: now, by: doctorName }, ...item.actions_taken],
           }

@@ -1,18 +1,24 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.cases.intake import _load_awc_hierarchy_map
-from app.cases.models import CaseRecord
 from app.asha.models import AshaVisit
+from app.cases.fsm import TERMINAL_STATUSES
+from app.cases.intake import _load_awc_hierarchy_map, _resolve_role_owner
+from app.cases.models import CaseEvent, CaseRecord
 from app.cdpo.models import AwcDirectory
+from app.clinical.do_now import (
+    DoNowChecklistResponse,
+    get_beneficiary_do_now_checklist,
+    get_case_do_now_checklist,
+)
 from app.clinical.engine import (
     ClinicalEvaluateApiRequest,
     evaluate_clinical_measurement,
@@ -23,13 +29,16 @@ from app.clinical.maternal_newborn import (
     NewbornBirthInput,
     evaluate_maternal_anc,
     evaluate_newborn_birth,
+    validate_maternal_lmp_and_week,
 )
 from app.clinical.models import AncIntervention, MaternalAncVisit, MaternalProfile
 from app.clinical.protocol_2023 import (
     evaluate_appetite_test,
     get_appetite_test_thresholds,
 )
+from app.handovers.qr import sign_referral_slip_qr
 from app.identity.models import Beneficiary
+from app.notifications.dispatcher import LiveNotificationDispatcher
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import (
     ClinicalCarePrincipal,
@@ -44,7 +53,8 @@ from app.shared.auth_stub import (
 from app.shared.clinical_dto import EvaluatedMeasurementDTO
 from app.shared.clock import get_now
 from app.shared.db import get_db
-from app.shared.enums import Role
+from app.shared.enums import CareLevel, CaseStatus, ClinicalFlag, Role, UrgencyTier
+from app.shared.notification_dto import NotificationRequestDTO, SafeTemplateVars
 
 router = APIRouter(tags=["clinical"])
 
@@ -128,13 +138,27 @@ class MaternalVisitRequest(BaseModel):
     mother_pseudonym_id: str = Field(min_length=3, max_length=64)
     awc_id: str | None = Field(default=None, max_length=64)
     visit_date: date | None = None
+    lmp_date: date | None = None
     gestational_week: int | None = Field(default=None, ge=1, le=45)
+    pregnancy_week: int | None = Field(default=None, ge=1, le=45)
     hb_g_dl: float | None = Field(default=None, ge=2.0, le=20.0)
-    weight_kg: float | None = Field(default=None, ge=25.0, le=150.0)
+    weight_kg: float | None = Field(default=None, ge=30.0, le=150.0)
     bp_mmhg: str | None = Field(default=None, max_length=16)
     ifa_compliant: bool | None = None
     danger_signs: list[str] = Field(default_factory=list, max_length=20)
     photo_object_id: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def _validate_lmp_and_week(self) -> "MaternalVisitRequest":
+        if self.gestational_week is None and self.pregnancy_week is not None:
+            self.gestational_week = self.pregnancy_week
+        ref_date = self.visit_date or get_now().date()
+        validate_maternal_lmp_and_week(
+            lmp_date=self.lmp_date,
+            gestational_week=self.gestational_week,
+            visit_date=ref_date,
+        )
+        return self
 
 
 class MaternalVisitResponse(BaseModel):
@@ -203,6 +227,8 @@ class AncInterventionResponse(BaseModel):
     hb_g_dl: float | None = None
     bp_mmhg: str | None = None
     doctor_confirmed: bool | None = None
+    case_id: str | None = None
+    escort_alert_dispatched: bool = False
     updated_at: str
 
 
@@ -326,6 +352,8 @@ async def record_maternal_visit(
     )
     db.add(visit)
 
+    if payload.lmp_date is not None:
+        profile.lmp_date = payload.lmp_date
     if payload.gestational_week is not None:
         profile.gestational_week = payload.gestational_week
     if payload.hb_g_dl is not None:
@@ -397,6 +425,32 @@ async def record_maternal_visit(
     )
 
 
+def _is_critical_or_worsening_anc_vitals(
+    *,
+    hb: float | None,
+    bp_sys: int | None,
+    bp_dia: int | None,
+    baseline_hb: float | None,
+    baseline_sys: int | None,
+    baseline_dia: int | None,
+) -> bool:
+    if hb is not None and hb < 7.0:
+        return True
+    if (bp_sys is not None and bp_sys >= 160) or (bp_dia is not None and bp_dia >= 110):
+        return True
+    if baseline_hb is not None and hb is not None and hb < baseline_hb and hb < 7.0:
+        return True
+    if (
+        baseline_sys is not None
+        and baseline_dia is not None
+        and bp_sys is not None
+        and bp_dia is not None
+    ):
+        if (bp_sys > baseline_sys and bp_sys >= 140) or (bp_dia > baseline_dia and bp_dia >= 90):
+            return True
+    return False
+
+
 @router.post("/anc-interventions", response_model=AncInterventionResponse)
 async def log_anc_intervention(
     payload: AncInterventionRequest,
@@ -411,6 +465,27 @@ async def log_anc_intervention(
     )
     if profile is None:
         raise HTTPException(status_code=404, detail="Maternal profile not found")
+
+    row: AncIntervention | None = None
+    if payload.intervention_id:
+        row = await db.scalar(
+            select(AncIntervention).where(
+                AncIntervention.intervention_id == payload.intervention_id
+            )
+        )
+
+    baseline_hb = (
+        row.hb_g_dl
+        if (row is not None and row.hb_g_dl is not None)
+        else profile.hb_g_dl
+    )
+    baseline_bp_raw = (
+        row.bp_mmhg if (row is not None and row.bp_mmhg) else profile.last_bp_mmhg
+    )
+    try:
+        _, base_sys, base_dia = _parse_bp_pair(baseline_bp_raw, None, None)
+    except HTTPException:
+        base_sys, base_dia = None, None
 
     raw_status = payload.clearance_status
     if raw_status is None:
@@ -429,6 +504,15 @@ async def log_anc_intervention(
         payload.bp_mmhg, payload.bp_systolic, payload.bp_diastolic
     )
 
+    is_critical_vitals = _is_critical_or_worsening_anc_vitals(
+        hb=payload.hb_g_dl,
+        bp_sys=bp_sys,
+        bp_dia=bp_dia,
+        baseline_hb=baseline_hb,
+        baseline_sys=base_sys,
+        baseline_dia=base_dia,
+    )
+
     if target_status == "STABILIZED":
         if not effective_notes:
             raise HTTPException(
@@ -439,6 +523,12 @@ async def log_anc_intervention(
             raise HTTPException(
                 status_code=422,
                 detail="Updated hb_g_dl and bp_mmhg are required to mark ANC case as STABILIZED",
+            )
+        if is_critical_vitals:
+            raise HTTPException(
+                status_code=422,
+                detail="Critical or worsening vitals require immediate FRU Referral; patient cannot be marked STABILIZED.",
+                headers={"X-Error-Code": "ERR_CRITICAL_VITALS_REQUIRE_FRU"},
             )
     elif target_status == "FRU_REFERRAL":
         if not effective_notes:
@@ -461,6 +551,12 @@ async def log_anc_intervention(
             raise HTTPException(
                 status_code=422,
                 detail="clinical_notes is required before clearing a High-Risk ANC mother",
+            )
+        if is_critical_vitals:
+            raise HTTPException(
+                status_code=422,
+                detail="Critical or worsening vitals require immediate FRU Referral; patient cannot be marked CLEARED.",
+                headers={"X-Error-Code": "ERR_CRITICAL_VITALS_REQUIRE_FRU"},
             )
         if payload.doctor_confirmed is not True:
             raise HTTPException(
@@ -501,7 +597,9 @@ async def log_anc_intervention(
 
     now_utc = get_now()
     hierarchy = _load_awc_hierarchy_map()
-    _, _, phc_id = hierarchy.get(profile.awc_id, ("GDC-SEC-01", "GDC-BLK-01", "PHC-GDC-01"))
+    sector_id, block_id, phc_id = hierarchy.get(
+        profile.awc_id, ("GDC-SEC-01", "GDC-BLK-01", "PHC-GDC-01")
+    )
 
     if payload.hb_g_dl is not None:
         profile.hb_g_dl = payload.hb_g_dl
@@ -512,13 +610,6 @@ async def log_anc_intervention(
         profile.hypertension_flag = False
     profile.updated_at = now_utc
 
-    row: AncIntervention | None = None
-    if payload.intervention_id:
-        row = await db.scalar(
-            select(AncIntervention).where(
-                AncIntervention.intervention_id == payload.intervention_id
-            )
-        )
     previous_status = row.clearance_status if row is not None else None
     stored_note = effective_notes or f"ANC {payload.action} logged ({target_status})"
     if referral_reason and referral_reason not in stored_note:
@@ -573,6 +664,130 @@ async def log_anc_intervention(
             "doctor_confirmed": payload.doctor_confirmed,
         },
     )
+
+    escalation_case_id: str | None = None
+    escort_dispatched = False
+    if target_status == "FRU_REFERRAL":
+        await set_system_rls_context(db)
+        ben = await db.scalar(
+            select(Beneficiary).where(Beneficiary.pseudonym_id == profile.mother_pseudonym_id)
+        )
+        eff_sector = ben.sector_id if ben else sector_id
+        eff_block = ben.block_id if ben else block_id
+        eff_phc = principal.phc_id or phc_id
+        asha_id = await _resolve_role_owner(
+            db,
+            Role.ASHA,
+            awc_id=profile.awc_id,
+            village_lgd_code=profile.village_lgd_code,
+            sector_id=eff_sector,
+            block_id=eff_block,
+            phc_id=eff_phc,
+        )
+        terminal_vals = [s.value for s in TERMINAL_STATUSES]
+        anc_case = await db.scalar(
+            select(CaseRecord)
+            .where(
+                CaseRecord.pseudonym_id == profile.mother_pseudonym_id,
+                CaseRecord.status.notin_(terminal_vals),
+            )
+            .order_by(CaseRecord.created_at.desc())
+            .limit(1)
+        )
+        escort_sla = now_utc + timedelta(hours=2)
+        if anc_case is None:
+            new_cid = f"CASE-ANC-{uuid4().hex[:10].upper()}"
+            _, sig8 = sign_referral_slip_qr(new_cid, profile.mother_pseudonym_id)
+            anc_case = CaseRecord(
+                case_id=new_cid,
+                pseudonym_id=profile.mother_pseudonym_id,
+                awc_id=profile.awc_id,
+                village_lgd_code=profile.village_lgd_code,
+                sector_id=eff_sector,
+                block_id=eff_block,
+                phc_id=eff_phc,
+                status=CaseStatus.REFERRED.value,
+                tier1_primary_flag=ClinicalFlag.PW_SEVERE_ANAEMIA.value,
+                care_level=CareLevel.PW_EXPRESS_PHC.value,
+                is_express_lane=True,
+                is_overflow_queue=False,
+                owner_user_id=asha_id,
+                owner_role=Role.ASHA.value,
+                escalation_level=0,
+                acknowledged_at=now_utc,
+                sla_due_at=escort_sla,
+                escort_status="PENDING",
+                referral_qr_sig8=sig8,
+            )
+            db.add(anc_case)
+            await db.flush()
+            prev_case_status: str | None = None
+        else:
+            prev_case_status = anc_case.status
+            anc_case.status = CaseStatus.REFERRED.value
+            anc_case.care_level = CareLevel.PW_EXPRESS_PHC.value
+            anc_case.is_express_lane = True
+            anc_case.owner_role = Role.ASHA.value
+            anc_case.owner_user_id = asha_id
+            anc_case.escalation_level = 0
+            anc_case.acknowledged_at = anc_case.acknowledged_at or now_utc
+            anc_case.sla_due_at = escort_sla
+            anc_case.escort_status = "PENDING"
+
+        db.add(
+            CaseEvent(
+                event_id=f"ce-{uuid4().hex[:12]}",
+                case_id=anc_case.case_id,
+                from_status=prev_case_status,
+                to_status=anc_case.status,
+                actor_id=principal.user_id,
+                notes=f"ANC_CRITICAL_FRU_ESCALATION: {stored_note}",
+                metadata_json={
+                    "event_type": "ANC_CRITICAL_FRU_ESCALATION",
+                    "intervention_id": row.intervention_id,
+                    "referral_reason": referral_reason,
+                    "hb_g_dl": row.hb_g_dl,
+                    "bp_mmhg": row.bp_mmhg,
+                    "asha_user_id": asha_id,
+                },
+            )
+        )
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="ANC_CRITICAL_FRU_ESCALATION",
+            target_id=anc_case.case_id,
+            payload={
+                "mother_pseudonym_id": profile.mother_pseudonym_id,
+                "intervention_id": row.intervention_id,
+                "asha_user_id": asha_id,
+                "hb_g_dl": row.hb_g_dl,
+                "bp_mmhg": row.bp_mmhg,
+                "referral_reason": referral_reason,
+                "sla_due_at": escort_sla.isoformat(),
+            },
+        )
+        dispatcher = LiveNotificationDispatcher()
+        await dispatcher.dispatch(
+            db,
+            NotificationRequestDTO(
+                recipient_user_id=asha_id,
+                beneficiary_pseudonym_id=profile.mother_pseudonym_id,
+                channel_preference="SMS",
+                template_key="PW_SEVERE_ANAEMIA",
+                locale="mr",
+                urgency=UrgencyTier.EXPRESS,
+                template_vars=SafeTemplateVars(
+                    pseudonym_id=profile.mother_pseudonym_id,
+                    urgency_tier="EXPRESS",
+                    sla_deadline=escort_sla.isoformat(),
+                    deep_link=f"/asha/referrals?case={anc_case.case_id}",
+                ),
+            ),
+        )
+        escalation_case_id = anc_case.case_id
+        escort_dispatched = True
+
     await db.commit()
     return AncInterventionResponse(
         intervention_id=row.intervention_id,
@@ -588,6 +803,8 @@ async def log_anc_intervention(
         hb_g_dl=row.hb_g_dl,
         bp_mmhg=row.bp_mmhg,
         doctor_confirmed=payload.doctor_confirmed,
+        case_id=escalation_case_id,
+        escort_alert_dispatched=escort_dispatched,
         updated_at=row.updated_at.isoformat(),
     )
 
@@ -596,7 +813,16 @@ async def log_anc_intervention(
 async def get_maternal_timeline(
     mother_pseudonym_id: str,
     by_child: bool = False,
-    principal: Principal = RequireAnyAuthenticated,
+    principal: Principal = Depends(
+        require_role(
+            Role.AWW,
+            Role.ASHA,
+            Role.SUPERVISOR,
+            Role.PHC_MO,
+            Role.CDPO,
+            Role.BENEFICIARY,
+        )
+    ),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     return await build_maternal_timeline(
@@ -692,3 +918,28 @@ async def maternal_lifecycle_exit(
         "beneficiary_status": beneficiary.status,
         "cancelled_followups": cancelled_followups,
     }
+
+
+@router.get("/cases/{case_id}/do-now-checklist", response_model=DoNowChecklistResponse)
+async def get_case_do_now_checklist_endpoint(
+    case_id: str,
+    principal: Principal = Depends(
+        require_role(Role.AWW, Role.ASHA, Role.SUPERVISOR, Role.PHC_MO, Role.CDPO)
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> DoNowChecklistResponse:
+    return await get_case_do_now_checklist(db, principal, case_id)
+
+
+@router.get(
+    "/beneficiaries/{pseudonym_id}/do-now-checklist",
+    response_model=DoNowChecklistResponse,
+)
+async def get_beneficiary_do_now_checklist_endpoint(
+    pseudonym_id: str,
+    principal: Principal = Depends(
+        require_role(Role.AWW, Role.ASHA, Role.SUPERVISOR, Role.PHC_MO, Role.CDPO)
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> DoNowChecklistResponse:
+    return await get_beneficiary_do_now_checklist(db, principal, pseudonym_id)

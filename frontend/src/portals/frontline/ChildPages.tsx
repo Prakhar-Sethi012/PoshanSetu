@@ -21,6 +21,7 @@ import type {
   MeasurementListResponse,
   QrChildCardSignResponse,
 } from "../../api/types";
+import { GrowthTrajectoryCard } from "../../components/GrowthTrajectoryCard";
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { useSettings } from "../../core/settings/SettingsContext";
 import { downloadQrPdf, QrImage } from "../../core/ui/capture";
@@ -109,7 +110,12 @@ export function ChildProfilePage() {
   const { pid, path } = useChildId();
   const toast = useToast();
   const dateText = useDateText();
+  const { language } = useSettings();
   const { role } = usePrincipal();
+  const shortWeekday = (value: string) => {
+    const date = value.length === 10 ? new Date(`${value}T00:00:00`) : new Date(value);
+    return new Intl.DateTimeFormat(intlLocale(language), { weekday: "short" }).format(date);
+  };
   const [menu, setMenu] = useState(false);
   const { state } = useLocation() as { state: { from?: string } | null };
   const [result, reload] = useLoad(pid, async () => {
@@ -177,6 +183,7 @@ export function ChildProfilePage() {
               months < 24
                 ? t("measure.months", { count: months })
                 : t("daily.age", { years: Math.floor(months / 12) });
+            const childGrowthItems = growth.items.filter((item) => item.pseudonym_id === pid);
             return (
               <>
                 <PersonCard
@@ -208,16 +215,24 @@ export function ChildProfilePage() {
                       to={`/cases/${encodeURIComponent(item.case_id)}`}
                       className="flex min-h-[52px] items-center justify-between gap-2"
                     >
-                      <Tag tone={flagTone(item.tier1_primary_flag)}>
-                        {t(`flag.${item.tier1_primary_flag}`)}
-                      </Tag>
+                      <span className="min-w-0 flex-1">
+                        <Tag tone={flagTone(item.tier1_primary_flag)}>
+                          {t(`flag.${item.tier1_primary_flag}`)}
+                        </Tag>
+                        {item.status === "POST_DISCHARGE_FOLLOWUP" && item.sla_due_at && (
+                          <span className="mt-1 block text-xs text-muted">
+                            {dateText(item.sla_due_at)} · {shortWeekday(item.sla_due_at)}
+                          </span>
+                        )}
+                      </span>
                       <Icon name="right" size={20} />
                     </Link>
                   ))}
                 </section>
                 <section className="card p-4">
                   <h2 className="mb-2 font-bold">{t("person.growth")}</h2>
-                  <GrowthTable items={growth.items.filter((item) => item.pseudonym_id === pid)} />
+                  <GrowthTrajectoryCard items={childGrowthItems} ageMonths={months} />
+                  <GrowthTable items={childGrowthItems} />
                 </section>
                 <ImmunizationPanel pseudonymId={pid} />
                 <Link to={`${base}/consent`} className="card flex min-h-[60px] items-center gap-3 px-4">

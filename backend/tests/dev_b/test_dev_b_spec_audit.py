@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import ast
 import csv
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
@@ -285,7 +285,8 @@ def test_golden_rules_1_2_3_5_static_invariants(tmp_path: Path) -> None:
             if isinstance(node, ast.ImportFrom) and node.module == "app.identity.models"
         ]
         assert all(
-            {alias.name for alias in node.names} <= {"Beneficiary", "MaternalProfile"}
+            {alias.name for alias in node.names}
+            <= {"Beneficiary", "MaternalProfile", "BirthRecord", "MotherChildLink"}
             for node in identity_imports
         ), f"Rule 1 failed in {py_file}"
 
@@ -900,7 +901,20 @@ async def test_module3_quality_guardian_endpoints_and_live_centre_analytics(
         )
         assert r_muac_422.status_code == 422
 
-        # Live DB centre analytics via DPO endpoints
+        # Live DB centre analytics via DPO endpoints (anchor reference date to seeded cohort max measurement date)
+        async with AsyncSessionLocal() as db:
+            await set_system_rls_context(db)
+            latest_meas_date = await db.scalar(
+                text(
+                    "SELECT MAX(measurement_date) FROM clinical_core.measurements "
+                    "WHERE pseudonym_id IN (SELECT pseudonym_id FROM clinical_core.beneficiaries WHERE source_child_ref LIKE 'PT-GDC-%')"
+                )
+            )
+        if latest_meas_date is not None:
+            monkeypatch.setattr(
+                "app.quality.router.get_now",
+                lambda: datetime.combine(latest_meas_date, datetime.min.time(), tzinfo=timezone.utc),
+            )
         dpo_headers = {"X-Dev-Role": "DPO", "X-Dev-Scope-Id": "GDC"}
         r_scores = await client.get("/api/v1/quality/awc-scores", headers=dpo_headers)
         assert r_scores.status_code == 200

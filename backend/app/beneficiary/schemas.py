@@ -1,7 +1,10 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from app.clinical.maternal_newborn import validate_maternal_lmp_and_week
+from app.shared.clock import get_now
 
 
 class HouseholdMemberSummary(BaseModel):
@@ -130,9 +133,27 @@ class FamilyRegistrationCreateRequest(BaseModel):
     dob: date | None = None
     sex: Literal["M", "F"] | None = None
     gestational_week: int | None = Field(default=None, ge=1, le=45)
+    lmp_date: date | None = None
+    anc_weight_kg: float | None = Field(default=None, ge=30.0, le=150.0)
     edd: date | None = None
     delivery_date: date | None = None
     baby_details: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _validate_family_registration_dates(self) -> "FamilyRegistrationCreateRequest":
+        today = get_now().date()
+        if self.lmp_date is not None:
+            validate_maternal_lmp_and_week(
+                lmp_date=self.lmp_date,
+                gestational_week=self.gestational_week,
+                visit_date=today,
+            )
+        if self.category == "LACTATING" and self.delivery_date is not None:
+            if self.delivery_date > today or self.delivery_date < today - timedelta(days=183):
+                raise ValueError(
+                    "delivery_date must be within the last 6 months (not in the future)"
+                )
+        return self
 
 
 class FamilyRegistrationResponse(BaseModel):
@@ -229,3 +250,10 @@ class GrievanceTicketResponse(BaseModel):
     timeline_json: list[dict[str, Any]]
     created_at: datetime
     resolved_at: datetime | None = None
+
+
+class ActiveOtpItem(BaseModel):
+    purpose: str
+    code: str
+    requested_by: str
+    expires_at: datetime

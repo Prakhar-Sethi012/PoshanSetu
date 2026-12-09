@@ -610,6 +610,9 @@ async def test_phase2_asha_maternal_anc_convergence_and_outbox() -> None:
                     "intervention_id": anc_int_id,
                     "action": "CLINICAL_CLEARANCE",
                     "clearance_status": "CLEARED",
+                    "doctor_confirmed": True,
+                    "hb_g_dl": 8.4,
+                    "bp_mmhg": "122/80",
                     "note": "BP controlled and Hb stabilised after IV Iron.",
                 },
             )

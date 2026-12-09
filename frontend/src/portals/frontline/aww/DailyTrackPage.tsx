@@ -117,6 +117,11 @@ function DaySheet({ date, today, onDate }: DaySheetProps) {
 
   const setChildMark = (pid: string, k: TrackKind, mark: Mark) => {
     const val = mark === "yes";
+    const saved = savedRows.find((row) => row.pseudonym_id === pid);
+    const savedYes = Boolean(
+      saved && (k === "attendance" ? saved.attendance : k === "snack" ? saved.morning_snack : saved.hot_cooked_meal),
+    );
+    if (savedYes && !val) return;
     setChildren((prev) =>
       prev.map((c) => {
         if (c.pseudonym_id !== pid) return c;
@@ -222,7 +227,7 @@ function DaySheet({ date, today, onDate }: DaySheetProps) {
         icon={mark === "yes" ? "check" : "close"}
         tone={mark}
         chosen={isChosen}
-        disabled={locked || !verified[child.pseudonym_id] || (savedYes && mark === "no")}
+        disabled={locked || !verified[child.pseudonym_id] || savedYes}
         onDone={() => setChildMark(child.pseudonym_id, kind, mark)}
       />
     );

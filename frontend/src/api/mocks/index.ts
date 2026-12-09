@@ -1,9 +1,12 @@
 import {
+  consumeMockActiveOtp,
   getMockStockState,
   handlePhase3Mock,
   MOCK_LOW_STOCK_THRESHOLDS,
   MOCK_STOCK_DISPLAY_NAMES,
+  resetMockActiveOtps,
   resetMockStock,
+  setMockActiveOtp,
 } from "./phase3Mocks";
 import { handlePhase4Mock } from "./phase4Mocks";
 import {
@@ -2133,7 +2136,7 @@ function buildMockSupplyForecast(): SuppressedSupplyForecastRow[] {
 }
 
 function getLiveMockCases(): CaseNamedListItem[] {
-  return MOCK_CASES.map((item) => {
+  return [...mockAddedCases, ...MOCK_CASES].map((item) => {
     const patch = mockChanges.get(item.case_id);
     if (!patch) return item;
     return {
@@ -2637,6 +2640,7 @@ function revokeMockConsent(consentId: string): ConsentGrantsPayload {
 
 const mockChanges = new Map<string, Partial<CaseNamedResponse>>();
 const mockTimelines = new Map<string, PostDischargeTimelineResponse>();
+let mockAddedCases: CaseNamedListItem[] = [];
 
 function buildPostDischargeTimeline(
   caseId: string,
@@ -2685,7 +2689,7 @@ function buildPostDischargeTimeline(
 function mockCase(caseId: string): CaseNamedResponse {
   return {
     ...MOCK_CASE_DETAIL,
-    ...[...MOCK_CASES, ...SECTOR_SAMPLE.cases].find((item) => item.case_id === caseId),
+    ...[...mockAddedCases, ...MOCK_CASES, ...SECTOR_SAMPLE.cases].find((item) => item.case_id === caseId),
     ...MOCK_NRC_SEED[caseId],
     case_id: caseId,
     ...mockChanges.get(caseId),
@@ -2967,6 +2971,13 @@ export function getMockFixture<T>(
       locale: String(req.locale ?? "mr"),
       notice_version: String(req.notice_version ?? "DPDP-2025-v1"),
     });
+    setMockActiveOtp({
+      purpose: "DPDP_CONSENT",
+      refId: pid,
+      code: "482910",
+      requested_by: "AWC-GDC-001",
+      expires_at: new Date(Date.now() + 900_000).toISOString(),
+    });
     return {
       pseudonym_id: pid,
       expires_in_seconds: 600,
@@ -2976,11 +2987,13 @@ export function getMockFixture<T>(
   }
   if (m === "POST" && normalized === "/api/v1/consent/verify") {
     const pid = String(mockBody(body).pseudonym_id ?? "PS-GDC-104A2B");
+    consumeMockActiveOtp("DPDP_CONSENT", pid);
     return grantMockConsent(pid, "OTP_LINK") as T;
   }
   if (m === "POST" && normalized === "/api/v1/consent/offline-witness") {
     const req = mockBody(body);
     const pid = String(req.pseudonym_id ?? "PS-GDC-104A2B");
+    consumeMockActiveOtp("DPDP_CONSENT", pid);
     savePendingConsent(pid, {
       phc_referral_sharing: Boolean(req.phc_referral_sharing),
       abdm_record_sync: Boolean(req.abdm_record_sync),
@@ -3532,6 +3545,13 @@ export function getMockFixture<T>(
     };
     saveMockGiven([given, ...mockGiven()].slice(0, 30));
     mockHandoverQrState.set(hid, qrPresent);
+    setMockActiveOtp({
+      purpose: "HANDOVER_CONFIRM",
+      refId: hid,
+      code: MOCK_HANDOVER_INITIATE.debug_otp ?? "5910",
+      requested_by: awcId,
+      expires_at: new Date(Date.now() + 900_000).toISOString(),
+    });
     const reissue = noQrReason === "CARD_LOST" || noQrReason === "NOT_ISSUED_YET";
     return {
       ...MOCK_HANDOVER_INITIATE,
@@ -3557,6 +3577,7 @@ export function getMockFixture<T>(
     m === "POST" ? normalized.match(/^\/api\/v1\/handovers\/([^/]+)\/confirm-otp$/) : null;
   if (handoverOtpMatch) {
     const hid = decodeURIComponent(handoverOtpMatch[1]);
+    consumeMockActiveOtp("HANDOVER_CONFIRM", hid);
     const given = ackMockGiven(hid, { method: "MOTHER_OTP", ackBy: null, ackDevice: null });
     if (given) return givenToHandover(given) as T;
     return withMockRecords({
@@ -3584,6 +3605,7 @@ export function getMockFixture<T>(
     }
     const device = typeof req.device_id === "string" ? req.device_id : null;
     const done = hid ? ackMockGiven(hid, { method: "OFFLINE_CANVAS_LOW_ASSURANCE", ackDevice: device }) : null;
+    if (hid) consumeMockActiveOtp("HANDOVER_CONFIRM", hid);
     if (done) return givenToHandover(done) as T;
     return {
       ...MOCK_HANDOVERS[0],
@@ -3602,6 +3624,7 @@ export function getMockFixture<T>(
       throw new MockHttpError(403, "Only an ASHA can co-sign a ration hand-over.");
     }
     const req = mockBody(body);
+    if (typeof req.handover_id === "string") consumeMockActiveOtp("HANDOVER_CONFIRM", req.handover_id);
     const ashaDevice = typeof req.device_id === "string" && req.device_id ? req.device_id : null;
     const target = mockGiven().find((item) => item.id === req.handover_id);
     if (target?.awwDevice && ashaDevice && target.awwDevice === ashaDevice) {
@@ -3803,25 +3826,119 @@ export function getMockFixture<T>(
       (a) => a.anc_id === req.intervention_id || a.pseudonym_id === req.mother_pseudonym_id,
     );
     const action = String(req.action ?? "IV_IRON_SUCROSE") as "IV_IRON_SUCROSE" | "BLOOD_TRANSFUSION" | "FRU_REFERRAL" | "CLINICAL_CLEARANCE";
-    const clearance = String(req.clearance_status ?? "UNDER_STABILIZATION") as "REFERRED" | "UNDER_STABILIZATION" | "STABILIZED" | "FRU_REFERRED" | "CLEARED";
-    const note = String(req.note ?? "");
+    const rawClearance = String(req.clearance_status ?? "UNDER_STABILIZATION");
+    const clearance = (
+      rawClearance === "UNDER_STABILISATION"
+        ? "UNDER_STABILIZATION"
+        : rawClearance === "FRU_REFERRAL"
+          ? "FRU_REFERRED"
+          : rawClearance
+    ) as "REFERRED" | "UNDER_STABILIZATION" | "STABILIZED" | "FRU_REFERRED" | "CLEARED";
+    const note = String(req.clinical_notes ?? req.note ?? "");
     const nowIso = new Date().toISOString();
+    const hb = typeof req.hb_g_dl === "number" ? req.hb_g_dl : null;
+    const bp = /^(\d{2,3})\/(\d{2,3})$/.exec(String(req.bp_mmhg ?? ""));
+    const sys = bp ? Number(bp[1]) : null;
+    const dia = bp ? Number(bp[2]) : null;
+    const baseBp = target?.bp_mmhg ? /^(\d{2,3})\/(\d{2,3})$/.exec(target.bp_mmhg) : null;
+    const baseSys = baseBp ? Number(baseBp[1]) : null;
+    const baseDia = baseBp ? Number(baseBp[2]) : null;
+    const criticalOrWorsening =
+      (hb !== null && hb < 7) ||
+      (sys !== null && sys >= 160) ||
+      (dia !== null && dia >= 110) ||
+      (target && hb !== null && hb < target.hb_g_dl && hb < 7) ||
+      (baseSys !== null &&
+        baseDia !== null &&
+        sys !== null &&
+        dia !== null &&
+        ((sys > baseSys && sys >= 140) || (dia > baseDia && dia >= 90)));
+
+    let escortCaseId: string | null = null;
     if (target) {
-      // Mirrors the backend gates: "Cleared" needs safe updated vitals, notes and the doctor's confirmation.
-      const hb = typeof req.hb_g_dl === "number" ? req.hb_g_dl : null;
-      const bp = /^(\d{2,3})\/(\d{2,3})$/.exec(String(req.bp_mmhg ?? ""));
-      if (clearance === "CLEARED") {
-        const unsafe =
-          hb === null || hb < 7 || !bp || Number(bp[1]) >= 140 || Number(bp[2]) >= 90 || note.trim().length < 5 || req.doctor_confirmed !== true;
-        if (unsafe) throw { status: 422, detail: "Cannot clear: update Hb and BP to safe values, add notes and confirm." };
+      if (clearance === "STABILIZED") {
+        if (hb === null || sys === null || dia === null || note.trim().length < 5) {
+          throw new MockHttpError(422, "Updated Hb, BP and clinical notes are required to mark Stabilized.");
+        }
+        if (criticalOrWorsening) {
+          throw new MockHttpError(
+            422,
+            "ERR_CRITICAL_VITALS_REQUIRE_FRU: Critical or worsening vitals require immediate FRU Referral.",
+          );
+        }
       }
-      if (clearance === "FRU_REFERRED" && (note.trim().length < 5 || String(req.referral_reason ?? "").trim().length < 5)) {
-        throw { status: 422, detail: "FRU referral needs clinical notes and a referral reason." };
+      if (clearance === "CLEARED") {
+        if (criticalOrWorsening) {
+          throw new MockHttpError(
+            422,
+            "ERR_CRITICAL_VITALS_REQUIRE_FRU: Critical or worsening vitals require immediate FRU Referral.",
+          );
+        }
+        const unsafe =
+          hb === null ||
+          hb < 7 ||
+          sys === null ||
+          dia === null ||
+          sys >= 140 ||
+          dia >= 90 ||
+          note.trim().length < 5 ||
+          req.doctor_confirmed !== true;
+        if (unsafe) {
+          throw new MockHttpError(
+            422,
+            "Cannot clear: update Hb and BP to safe values, add notes and confirm.",
+          );
+        }
+      }
+      if (
+        clearance === "FRU_REFERRED" &&
+        (note.trim().length < 5 || String(req.referral_reason ?? "").trim().length < 5)
+      ) {
+        throw new MockHttpError(422, "FRU referral needs clinical notes and a referral reason.");
       }
       updateAncAlert(target.anc_id, action, note, clearance, "demo-mo-01", {
         hb_g_dl: hb,
-        bp_mmhg: bp ? `${bp[1]}/${bp[2]}` : null,
+        bp_mmhg: sys !== null && dia !== null ? `${sys}/${dia}` : null,
       });
+      if (clearance === "FRU_REFERRED") {
+        escortCaseId = `CASE-ANC-${target.anc_id}`;
+        const existingIdx = mockAddedCases.findIndex((c) => c.case_id === escortCaseId);
+        const fruCase: CaseNamedListItem = {
+          view: "named",
+          case_id: escortCaseId,
+          pseudonym_id: target.pseudonym_id,
+          awc_id: target.awc_id,
+          village_lgd_code: "538401",
+          sector_id: "GDC-SEC-01",
+          block_id: "GDC-BLK-01",
+          phc_id: "PHC-GDC-01",
+          status: "REFERRED",
+          tier1_primary_flag: "PW_SEVERE_ANAEMIA",
+          care_level: "PW_EXPRESS_PHC",
+          is_express_lane: true,
+          is_overflow_queue: false,
+          owner_user_id: "ASHA-GDC-0217",
+          owner_role: "ASHA",
+          sla_due_at: new Date(Date.now() + 2 * 3600_000).toISOString(),
+          escalation_level: 0,
+          acknowledged_at: nowIso,
+          created_at: nowIso,
+          child_name: target.mother_name,
+          mother_name: target.mother_name,
+          escort_status: "PENDING",
+        };
+        if (existingIdx >= 0) {
+          mockAddedCases = mockAddedCases.map((c, idx) => (idx === existingIdx ? fruCase : c));
+        } else {
+          mockAddedCases = [fruCase, ...mockAddedCases];
+        }
+        updateEscortTracking({
+          case_id: escortCaseId,
+          status: "PENDING",
+          notes: `Urgent FRU escort: ${String(req.referral_reason ?? note).trim()}`,
+          updated_at: nowIso,
+        });
+      }
     }
     return {
       intervention_id: target?.anc_id ?? String(req.intervention_id ?? `ANCI-${Date.now()}`),
@@ -3832,6 +3949,8 @@ export function getMockFixture<T>(
       clearance_status: clearance,
       doctor_user_id: "demo-mo-01",
       note,
+      case_id: escortCaseId,
+      escort_alert_dispatched: clearance === "FRU_REFERRED",
       updated_at: nowIso,
     } as T;
   }
@@ -4260,12 +4379,14 @@ export function getMockFixture<T>(
   if (m === "POST" && normalized === "/api/v1/demo/reset") {
     mockChanges.clear();
     mockTimelines.clear();
+    mockAddedCases = [];
     mockHandoverOverrides.clear();
     mockHandoverQrState.clear();
     mockHandoverQrState.set("HO-GDC-001", true);
     mockHandoverQrState.set("HO-GDC-002", false);
     mockTriageState = { ...MOCK_BLOCK_TRIAGE_STATE };
     resetMockStock();
+    resetMockActiveOtps();
     try {
       localStorage.removeItem(SPLINK_DONE_KEY);
       localStorage.removeItem(SPLINK_EXTRA_KEY);

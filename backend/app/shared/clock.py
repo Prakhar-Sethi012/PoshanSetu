@@ -76,10 +76,17 @@ def advance_time_offset(delta_seconds: int) -> int:
         return _LOCAL_TIME_OFFSET_SECONDS
 
 
+def reset_redis_cooldown() -> None:
+    """Clear the cached Redis failure cooldown (used after config changes or in tests)."""
+    global _redis_retry_after
+    _redis_retry_after = 0.0
+
+
 def reset_time_offset() -> int:
     """Reset the virtual Time-Warp offset back to 0 seconds."""
     global _LOCAL_TIME_OFFSET_SECONDS
     _LOCAL_TIME_OFFSET_SECONDS = 0
+    reset_redis_cooldown()
     try:
         _REDIS_CLIENT.set(_TIME_WARP_KEY, 0)
     except Exception as exc:

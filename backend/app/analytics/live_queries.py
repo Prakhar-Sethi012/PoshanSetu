@@ -64,6 +64,26 @@ async def _prepare_scope(db: AsyncSession, principal: Principal) -> tuple[str, d
         return "b.merged_into_pseudonym_id IS NULL", params
 
     await apply_rls_context(db, principal)
+    if principal.role == Role.CDPO:
+        if not principal.block_id:
+            return "1 = 0", params
+        params["scope_block_id"] = principal.block_id
+        return "b.merged_into_pseudonym_id IS NULL AND b.block_id = :scope_block_id", params
+    if principal.role == Role.SUPERVISOR:
+        if not principal.sector_id:
+            return "1 = 0", params
+        params["scope_sector_id"] = principal.sector_id
+        return "b.merged_into_pseudonym_id IS NULL AND b.sector_id = :scope_sector_id", params
+    if principal.role == Role.AWW:
+        if not principal.awc_id:
+            return "1 = 0", params
+        params["scope_awc_id"] = principal.awc_id
+        return "b.merged_into_pseudonym_id IS NULL AND b.awc_id = :scope_awc_id", params
+    if principal.role == Role.ASHA:
+        if not principal.village_lgd_code:
+            return "1 = 0", params
+        params["scope_village"] = principal.village_lgd_code
+        return "b.merged_into_pseudonym_id IS NULL AND b.village_lgd_code = :scope_village", params
     return "b.merged_into_pseudonym_id IS NULL", params
 
 

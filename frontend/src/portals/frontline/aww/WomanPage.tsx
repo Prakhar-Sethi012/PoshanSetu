@@ -319,7 +319,11 @@ export default function WomanPage() {
               min={moveMin}
               max={today}
               value={babyDob}
-              error={bad ? t("date", { ns: "errors" }) : null}
+              error={
+                bad
+                  ? "Delivery date must be within the last 6 months (cannot be future or > 6 months ago)"
+                  : null
+              }
               onChange={(event) => {
                 setBabyDob(event.target.value);
                 setBad(false);

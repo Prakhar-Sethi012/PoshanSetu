@@ -5,6 +5,7 @@ import { apiClient } from "../../api/client";
 import { phase3Client } from "../../api/phase3Client";
 import type { HomeVisitResponse } from "../../api/phase3Types";
 import type { CaseDetail, CaseListResponse } from "../../api/types";
+import { DoNowChecklistCard } from "../../components/DoNowChecklistCard";
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { errorKey } from "../../core/errors";
 import { Notice, PersonCard, Tag, TextField } from "../../core/ui/forms";
@@ -200,6 +201,7 @@ export function HomeVisitPage() {
             return (
               <>
                 <PersonCard name={who.name} sub={who.mother ? t("person.mother", { name: who.mother }) : undefined} />
+                <DoNowChecklistCard idOrPseudonym={caseId} subjectName={who.name} />
                 <section className="card flex flex-col gap-3 p-4">
                   <h2 className="font-bold">1. {t("visit.photo_title")}</h2>
                   <p className="text-sm text-muted">{t("visit.photo_sub")}</p>

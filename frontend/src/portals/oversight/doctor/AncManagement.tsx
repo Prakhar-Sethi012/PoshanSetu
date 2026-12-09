@@ -23,6 +23,7 @@ type Stage1Choice =
 
 type AncClearanceType = "UNDER_STABILIZATION" | "STABILIZED" | "FRU_REFERRED" | "CLEARED";
 type Stage2Outcome = Exclude<AncClearanceType, "UNDER_STABILIZATION">;
+type AncClearanceDraft = AncClearanceType | "";
 type NormalizedStage = "REFERRED" | AncClearanceType;
 
 const STAGE1_LABELS: Record<Stage1Choice, string> = {
@@ -38,6 +39,9 @@ const OUTCOME_LABELS: Record<Stage2Outcome, string> = {
   CLEARED: "Cleared",
   FRU_REFERRED: "FRU Referral",
 };
+
+const FRU_ESCALATION_NOTICE =
+  "FRU Referral logged — Urgent zero-PII escort alert sent to ASHA (escalates to Supervisor → CDPO if unescorted)";
 
 function normalizeAncStatus(raw: string): NormalizedStage {
   const upper = (raw || "REFERRED").toUpperCase();
@@ -81,18 +85,57 @@ function hbTone(hb: number): "danger" | "warn" | "ok" {
   return "ok";
 }
 
-function bpTone(bp: { sys: number; dia: number } | null, hypertensionFlag: boolean): "danger" | "warn" | "ok" | "grey" {
+function bpTone(
+  bp: { sys: number; dia: number } | null,
+  hypertensionFlag: boolean,
+): "danger" | "warn" | "ok" | "grey" {
   if (!bp) return hypertensionFlag ? "danger" : "grey";
   if (bp.sys >= 140 || bp.dia >= 90) return "danger";
   if (bp.sys >= 130 || bp.dia >= 85) return "warn";
   return "ok";
 }
 
+/** True when entered reassessment vitals cross into critical or worsening territory requiring FRU Referral. */
+export function isCriticalOrWorseningVitals(
+  hbText: string,
+  bpText: string,
+  baselineHb: number | null,
+  baselineBp: { sys: number; dia: number } | null,
+): boolean {
+  const hb = hbText.trim() === "" ? null : Number(hbText);
+  const bp = readBp(bpText);
+  if (hb !== null && !Number.isNaN(hb)) {
+    if (hb < 7.0) return true;
+    if (baselineHb !== null && hb < baselineHb && hb < 7.0) return true;
+  }
+  if (bp !== null) {
+    if (bp.sys >= 160 || bp.dia >= 110) return true;
+    if (
+      baselineBp !== null &&
+      ((bp.sys > baselineBp.sys && bp.sys >= 140) ||
+        (bp.dia > baselineBp.dia && bp.dia >= 90))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** What is still missing before a status can be saved; empty when it can be saved. */
 export function clearanceProblems(
-  status: AncClearanceType,
-  input: { hb: string; bp: string; notes: string; reason: string; confirmed: boolean },
+  status: AncClearanceDraft,
+  input: {
+    hb: string;
+    bp: string;
+    notes: string;
+    reason: string;
+    confirmed: boolean;
+    criticalVitals?: boolean;
+  },
 ): string[] {
+  if (status === "") {
+    return ["outcome"];
+  }
   const hb = input.hb.trim() === "" ? null : Number(input.hb);
   const bp = readBp(input.bp);
   const notesOk = input.notes.trim().length >= 5;
@@ -102,6 +145,7 @@ export function clearanceProblems(
     return problems;
   }
   if (status === "STABILIZED" || status === "CLEARED") {
+    if (input.criticalVitals) problems.push("critical_fru");
     if (hb === null || Number.isNaN(hb) || hb <= 0 || hb > 20) problems.push("hb");
     if (!bp) problems.push("bp");
     if (!notesOk) problems.push("notes");
@@ -138,7 +182,7 @@ export function AncManagementList() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<"STAGE1" | "STAGE2">("STAGE1");
   const [stage1Choice, setStage1Choice] = useState<Stage1Choice>("IV_IRON_SUCROSE");
-  const [clearance, setClearance] = useState<AncClearanceType>("UNDER_STABILIZATION");
+  const [clearance, setClearance] = useState<AncClearanceDraft>("");
   const [note, setNote] = useState("");
   const [hbNow, setHbNow] = useState("");
   const [bpNow, setBpNow] = useState("");
@@ -146,6 +190,7 @@ export function AncManagementList() {
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  const [fruConfirmBanner, setFruConfirmBanner] = useState<Record<string, boolean>>({});
 
   const resetDraftFields = () => {
     setNote("");
@@ -171,11 +216,29 @@ export function AncManagementList() {
   };
 
   const openStage2Reassess = (row: PhcAncAlertItem) => {
-    const stage = normalizeAncStatus(row.clearance_status);
     setEditingId(row.mother_pseudonym_id);
     setEditorMode("STAGE2");
-    setClearance(stage === "STABILIZED" ? "CLEARED" : "STABILIZED");
+    // Leave outcome unselected until reassessment vitals are evaluated (or auto-select FRU if vitals are critical).
+    setClearance("");
     resetDraftFields();
+  };
+
+  const handleVitalsChange = (row: PhcAncAlertItem, nextHb: string, nextBp: string) => {
+    setHbNow(nextHb);
+    setBpNow(nextBp);
+    setSubmitError("");
+    if (editorMode === "STAGE2") {
+      const critical = isCriticalOrWorseningVitals(
+        nextHb,
+        nextBp,
+        row.hb_g_dl,
+        readBp(row.bp_mmhg ?? ""),
+      );
+      if (critical) {
+        setClearance("FRU_REFERRED");
+        setConfirmed(false);
+      }
+    }
   };
 
   const resolveApiAction = (row: PhcAncAlertItem): AncApiActionType => {
@@ -194,13 +257,15 @@ export function AncManagementList() {
     return "IV_IRON_SUCROSE";
   };
 
-  const saveAction = async (row: PhcAncAlertItem) => {
+  const saveAction = async (row: PhcAncAlertItem, criticalVitals: boolean) => {
+    if (clearance === "") return;
     const problems = clearanceProblems(clearance, {
       hb: hbNow,
       bp: bpNow,
       notes: note,
       reason,
       confirmed,
+      criticalVitals,
     });
     if (problems.length > 0) return;
 
@@ -243,7 +308,13 @@ export function AncManagementList() {
       await apiClient.post<AncInterventionResponse>("/api/v1/clinical/anc-interventions", payload);
       setEditingId(null);
       resetDraftFields();
-      toast(t("doctor.anc_updated"));
+      if (clearance === "FRU_REFERRED") {
+        setFruConfirmBanner((prev) => ({ ...prev, [row.mother_pseudonym_id]: true }));
+        toast(FRU_ESCALATION_NOTICE);
+      } else {
+        setFruConfirmBanner((prev) => ({ ...prev, [row.mother_pseudonym_id]: false }));
+        toast(t("doctor.anc_updated"));
+      }
       reload();
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Could not save ANC update.");
@@ -262,7 +333,8 @@ export function AncManagementList() {
             {alerts.map((row) => {
               const stage = normalizeAncStatus(row.clearance_status);
               const parsedBp = readBp(row.bp_mmhg ?? "");
-              const isHypertensiveBp = parsedBp !== null ? parsedBp.sys >= 140 || parsedBp.dia >= 90 : row.hypertension_flag;
+              const isHypertensiveBp =
+                parsedBp !== null ? parsedBp.sys >= 140 || parsedBp.dia >= 90 : row.hypertension_flag;
               const isStage1 = stage === "REFERRED";
               const isStage2 = stage === "UNDER_STABILIZATION" || stage === "STABILIZED";
               const isEditingThis = editingId === row.mother_pseudonym_id;
@@ -272,17 +344,44 @@ export function AncManagementList() {
                   : ["STABILIZED", "CLEARED", "FRU_REFERRED"];
 
               const showVitalsInputs =
-                clearance === "STABILIZED" ||
-                clearance === "CLEARED" ||
-                clearance === "FRU_REFERRED";
+                isEditingThis &&
+                (editorMode === "STAGE2" ||
+                  clearance === "CLEARED" ||
+                  clearance === "FRU_REFERRED");
               const vitalsOptional = clearance === "FRU_REFERRED";
+              const criticalVitals = isEditingThis
+                ? isCriticalOrWorseningVitals(hbNow, bpNow, row.hb_g_dl, parsedBp)
+                : false;
+
               const problems = clearanceProblems(clearance, {
                 hb: hbNow,
                 bp: bpNow,
                 notes: note,
                 reason,
                 confirmed,
+                criticalVitals,
               });
+
+              const statusBadge =
+                stage === "STABILIZED" ? (
+                  <span className="inline-block whitespace-nowrap rounded-full bg-sky-100 px-2.5 py-0.5 text-sm font-bold text-sky-900">
+                    {t("doctor.anc_status_STABILIZED")}
+                  </span>
+                ) : (
+                  <Tag
+                    tone={
+                      stage === "CLEARED"
+                        ? "ok"
+                        : stage === "FRU_REFERRED" || stage === "REFERRED"
+                          ? "danger"
+                          : "warn"
+                    }
+                  >
+                    <span className="whitespace-nowrap">
+                      {t(`doctor.anc_status_${stage}`, { defaultValue: stage })}
+                    </span>
+                  </Tag>
+                );
 
               return (
                 <article key={row.mother_pseudonym_id} className="card flex flex-col gap-3 p-4">
@@ -293,19 +392,7 @@ export function AncManagementList() {
                         {row.awc_id} · {row.gestational_week ?? "—"} wks
                       </p>
                     </div>
-                    <Tag
-                      tone={
-                        stage === "STABILIZED" || stage === "CLEARED"
-                          ? "ok"
-                          : stage === "FRU_REFERRED" || stage === "REFERRED"
-                            ? "danger"
-                            : "warn"
-                      }
-                    >
-                      <span className="whitespace-nowrap">
-                        {t(`doctor.anc_status_${stage}`, { defaultValue: stage })}
-                      </span>
-                    </Tag>
+                    {statusBadge}
                   </div>
 
                   <div className="flex flex-wrap gap-2">
@@ -325,6 +412,12 @@ export function AncManagementList() {
                       row.hypertension_flag && <Tag tone="danger">{t("asha.hypertension")}</Tag>
                     )}
                   </div>
+
+                  {fruConfirmBanner[row.mother_pseudonym_id] && stage === "FRU_REFERRED" && (
+                    <Notice tone="warn" icon="warning">
+                      {FRU_ESCALATION_NOTICE}
+                    </Notice>
+                  )}
 
                   {isStage1 && (
                     <label className="flex flex-col gap-1.5">
@@ -386,39 +479,19 @@ export function AncManagementList() {
                           <span className="text-sm font-bold text-ink">
                             {STAGE1_LABELS[stage1Choice]}
                           </span>
-                          <Tag tone={clearance === "CLEARED" ? "ok" : clearance === "FRU_REFERRED" ? "danger" : "warn"}>
-                            {t(`doctor.anc_status_${clearance}`)}
+                          <Tag
+                            tone={
+                              clearance === "CLEARED"
+                                ? "ok"
+                                : clearance === "FRU_REFERRED"
+                                  ? "danger"
+                                  : "warn"
+                            }
+                          >
+                            {clearance ? t(`doctor.anc_status_${clearance}`) : ""}
                           </Tag>
                         </div>
-                      ) : (
-                        <div className="flex flex-col gap-1.5">
-                          <span className="text-sm font-semibold">Next Clinical Outcome</span>
-                          <div className="flex flex-wrap gap-2">
-                            {stage2Options.map((opt) => {
-                              const active = clearance === opt;
-                              return (
-                                <button
-                                  key={opt}
-                                  type="button"
-                                  aria-pressed={active}
-                                  className={`min-h-[46px] flex-1 basis-[110px] rounded-xl border-2 px-3 py-2 text-center text-sm font-semibold leading-tight whitespace-normal ${
-                                    active
-                                      ? "border-brand-dark bg-brand-dark text-white"
-                                      : "border-line bg-card text-ink"
-                                  }`}
-                                  onClick={() => {
-                                    setClearance(opt);
-                                    setConfirmed(false);
-                                    setSubmitError("");
-                                  }}
-                                >
-                                  {OUTCOME_LABELS[opt]}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
+                      ) : null}
 
                       {showVitalsInputs && (
                         <div className="grid grid-cols-2 gap-2">
@@ -431,7 +504,7 @@ export function AncManagementList() {
                             inputMode="decimal"
                             placeholder={row.hb_g_dl !== null ? String(row.hb_g_dl) : ""}
                             value={hbNow}
-                            onChange={(e) => setHbNow(e.target.value)}
+                            onChange={(e) => handleVitalsChange(row, e.target.value, bpNow)}
                           />
                           <TextField
                             label={
@@ -441,8 +514,51 @@ export function AncManagementList() {
                             }
                             placeholder={row.bp_mmhg ?? "120/80"}
                             value={bpNow}
-                            onChange={(e) => setBpNow(e.target.value)}
+                            onChange={(e) => handleVitalsChange(row, hbNow, e.target.value)}
                           />
+                        </div>
+                      )}
+
+                      {criticalVitals && (
+                        <div
+                          role="alert"
+                          className="rounded-xl border border-danger bg-[#FEF2F2] p-3 text-sm font-bold text-danger"
+                        >
+                          Critical / worsening vitals detected — patient cannot be marked Stabilized or Cleared. Immediate FRU Referral is required.
+                        </div>
+                      )}
+
+                      {editorMode === "STAGE2" && (
+                        <div className="flex flex-col gap-1.5">
+                          <span className="text-sm font-semibold">Next Clinical Outcome</span>
+                          <div className="flex flex-wrap gap-2">
+                            {stage2Options.map((opt) => {
+                              const active = clearance === opt;
+                              const blockedByCritical =
+                                criticalVitals && (opt === "STABILIZED" || opt === "CLEARED");
+                              return (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  aria-pressed={active}
+                                  disabled={blockedByCritical}
+                                  className={`min-h-[46px] flex-1 basis-[110px] rounded-xl border-2 px-3 py-2 text-center text-sm font-semibold leading-tight whitespace-normal disabled:cursor-not-allowed disabled:opacity-40 ${
+                                    active
+                                      ? "border-brand-dark bg-brand-dark text-white"
+                                      : "border-line bg-card text-ink"
+                                  }`}
+                                  onClick={() => {
+                                    if (blockedByCritical) return;
+                                    setClearance(opt);
+                                    setConfirmed(false);
+                                    setSubmitError("");
+                                  }}
+                                >
+                                  {OUTCOME_LABELS[opt]}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
                       )}
 
@@ -471,13 +587,13 @@ export function AncManagementList() {
                         />
                       )}
 
-                      {clearance === "STABILIZED" && (
+                      {clearance === "STABILIZED" && !criticalVitals && (
                         <Notice tone="warn" icon="heart">
                           {t("doctor.anc_still_monitored")}
                         </Notice>
                       )}
 
-                      {clearance === "CLEARED" && (
+                      {clearance === "CLEARED" && !criticalVitals && (
                         <label className="flex min-h-[44px] items-start gap-3">
                           <input
                             type="checkbox"
@@ -495,7 +611,14 @@ export function AncManagementList() {
                           role="alert"
                         >
                           {problems.map((key) => (
-                            <li key={key}>• {t(`doctor.anc_need_${key}`)}</li>
+                            <li key={key}>
+                              •{" "}
+                              {key === "outcome"
+                                ? "Select Next Clinical Outcome above."
+                                : key === "critical_fru"
+                                  ? "Critical / worsening vitals require Immediate FRU Referral."
+                                  : t(`doctor.anc_need_${key}`)}
+                            </li>
                           ))}
                         </ul>
                       )}
@@ -518,7 +641,7 @@ export function AncManagementList() {
                           type="button"
                           className="btn-primary"
                           disabled={busy || problems.length > 0}
-                          onClick={() => void saveAction(row)}
+                          onClick={() => void saveAction(row, criticalVitals)}
                         >
                           {t("ui.save")}
                         </button>

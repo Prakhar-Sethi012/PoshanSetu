@@ -1,5 +1,6 @@
 import { apiClient } from "./client";
 import type {
+  ActiveOtpItem,
   AdolescentAssessmentCreateRequest,
   AdolescentAssessmentResponse,
   AdolescentRegisterRequest,
@@ -224,6 +225,9 @@ export const phase3Client = {
   },
   getBeneficiaryDashboard() {
     return apiClient.get<BeneficiaryDashboardResponse>("/api/v1/beneficiary/dashboard");
+  },
+  getActiveOtps() {
+    return apiClient.get<ActiveOtpItem[]>("/api/v1/beneficiary/active-otp");
   },
   initiateRegisterRequestOtp(phone: string) {
     return apiClient.post<OtpChallengeResponse>(

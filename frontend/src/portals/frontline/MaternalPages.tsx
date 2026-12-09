@@ -72,18 +72,64 @@ export function PregnantPage() {
   const woman = readWomen(principal).find((item) => item.id === params.get("woman")) ?? null;
   const [lmp, setLmp] = useState("");
   // LMP must fall before this pregnancy began: 4 to 43 weeks before the visit date.
+  const refVisit = visit || today;
   const shiftDays = (key: string, days: number) => {
     const d = new Date(`${key}T00:00:00`);
     d.setDate(d.getDate() + days);
     return toDateKey(d);
   };
-  const lmpMax = shiftDays(visit || today, -28);
-  const lmpMin = shiftDays(visit || today, -301);
-  const lmpBad = lmp !== "" && (lmp > lmpMax || lmp < lmpMin);
+  const lmpMax = shiftDays(refVisit, -28);
+  const lmpMin = shiftDays(refVisit, -301);
+  const lmpRangeBad = lmp !== "" && (lmp > lmpMax || lmp < lmpMin || lmp >= refVisit);
+  const weeksFromLmp =
+    lmp !== ""
+      ? Math.round(
+          (new Date(`${refVisit}T00:00:00`).getTime() - new Date(`${lmp}T00:00:00`).getTime()) /
+            (7 * 86_400_000),
+        )
+      : null;
+  const parsedWeekNow = readNumber(week, 4, 43);
+  const lmpConflict =
+    lmp !== "" &&
+    !lmpRangeBad &&
+    weeksFromLmp !== null &&
+    parsedWeekNow !== null &&
+    !Number.isNaN(parsedWeekNow) &&
+    Math.abs(weeksFromLmp - parsedWeekNow) > 1;
+  const lmpBad = lmpRangeBad || lmpConflict;
   const [lost, setLost] = useState<"yes" | "no" | null>(null);
   const [report, setReport] = useState<Photo | null>(null);
   const [kept, setKept] = useState(false);
-  const fieldError = (field: string) => (bad === field ? t("number", { ns: "errors" }) : null);
+  const fieldError = (field: string) => {
+    if (bad === "weight" && field === "weight") {
+      return "Enter a valid maternal weight (30–150 kg)";
+    }
+    if (bad === "last" && field === "last") {
+      return "Enter a valid maternal weight (30–150 kg)";
+    }
+    return bad === field ? t("number", { ns: "errors" }) : null;
+  };
+
+  const handleWeekChange = (nextWeekStr: string) => {
+    setWeek(nextWeekStr);
+    const w = readNumber(nextWeekStr, 4, 43);
+    if (w !== null && !Number.isNaN(w) && Number.isInteger(w)) {
+      setLmp(shiftDays(refVisit, -w * 7));
+    }
+  };
+
+  const handleLmpChange = (nextLmp: string) => {
+    setLmp(nextLmp);
+    if (nextLmp && nextLmp >= lmpMin && nextLmp <= lmpMax && nextLmp < refVisit) {
+      const weeks = Math.round(
+        (new Date(`${refVisit}T00:00:00`).getTime() - new Date(`${nextLmp}T00:00:00`).getTime()) /
+          (7 * 86_400_000),
+      );
+      if (weeks >= 4 && weeks <= 43) {
+        setWeek(String(weeks));
+      }
+    }
+  };
 
   /** The check result is noted on the woman's row, so the list shows when she was last checked. */
   const keepCheck = () => {
@@ -95,17 +141,18 @@ export function PregnantPage() {
   };
 
   const check = () => {
-    const weeks = readNumber(week, 1, 45);
+    const weeks = readNumber(week, 4, 43);
     const hbValue = readNumber(hb, 2, 20);
-    const kg = readNumber(weight, 20, 200);
-    const lastKg = readNumber(lastWeight, 20, 200);
+    const kg = readNumber(weight, 30, 150);
+    const lastKg = readNumber(lastWeight, 30, 150);
     setAnswer(null);
     if (weeks !== null && !Number.isInteger(weeks)) return setBad("week");
     if (Number.isNaN(hbValue)) return setBad("hb");
     if (Number.isNaN(kg)) return setBad("weight");
     if (Number.isNaN(lastKg)) return setBad("last");
+    if (lmpBad) return setBad("lmp");
     if (weeks === null && hbValue === null && kg === null) return setBad("hb");
-    if (lastVisit && lastVisit > (visit || today)) return setBad("last_visit");
+    if (lastVisit && lastVisit > refVisit) return setBad("last_visit");
     setBad(null);
     void submit.run(async () => {
       setAnswer(
@@ -114,8 +161,9 @@ export function PregnantPage() {
           source_record_id: oneTimeId(),
           awc_id: principal.awc_id ?? "UNKNOWN",
           village_lgd_code: principal.village_lgd_code ?? "UNKNOWN",
-          visit_date: visit || today,
+          visit_date: refVisit,
           gestational_week: weeks,
+          lmp_date: lmp || null,
           hb_g_dl: hbValue,
           anc_weight_kg: kg,
           prior_anc_weight_kg: lastKg,
@@ -151,10 +199,28 @@ export function PregnantPage() {
           />
           <TextField
             label={t("preg.week")}
+            type="number"
+            min={4}
+            max={43}
             inputMode="numeric"
             value={week}
             error={fieldError("week")}
-            onChange={(event) => setWeek(event.target.value)}
+            onChange={(event) => handleWeekChange(event.target.value)}
+          />
+          <TextField
+            label={t("reg.lmp")}
+            type="date"
+            min={lmpMin}
+            max={lmpMax}
+            value={lmp}
+            error={
+              lmpConflict
+                ? "LMP date and pregnancy week must match (within ±1 week)"
+                : lmpRangeBad
+                  ? t("preg.lmp_range")
+                  : null
+            }
+            onChange={(event) => handleLmpChange(event.target.value)}
           />
           <TextField
             label={t("preg.hb")}
@@ -165,6 +231,10 @@ export function PregnantPage() {
           />
           <TextField
             label={t("preg.weight")}
+            type="number"
+            min={30}
+            max={150}
+            step="0.1"
             inputMode="decimal"
             value={weight}
             error={fieldError("weight")}
@@ -172,6 +242,10 @@ export function PregnantPage() {
           />
           <TextField
             label={t("preg.last_weight")}
+            type="number"
+            min={30}
+            max={150}
+            step="0.1"
             inputMode="decimal"
             value={lastWeight}
             error={fieldError("last")}
@@ -203,7 +277,6 @@ export function PregnantPage() {
         {principal.role === "AWW" && (
           <section className="card flex flex-col gap-4 p-4">
             <h2 className="font-bold">{t("reg.periods")}</h2>
-            <TextField label={t("reg.lmp")} type="date" min={lmpMin} max={lmpMax} value={lmp} error={lmpBad ? t("preg.lmp_range") : null} onChange={(event) => setLmp(event.target.value)} />
             <Choices
               label={t("reg.miscarriage")}
               value={lost}

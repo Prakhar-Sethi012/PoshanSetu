@@ -36,6 +36,26 @@ class NewbornBirthInput(BaseModel):
         return self
 
 
+def validate_maternal_lmp_and_week(
+    *,
+    lmp_date: date | None,
+    gestational_week: int | None,
+    visit_date: date,
+) -> None:
+    """Enforce 4–43 week LMP window before visit_date and ±1 week consistency with gestational_week."""
+    if lmp_date is None:
+        return
+    days_elapsed = (visit_date - lmp_date).days
+    if lmp_date >= visit_date or days_elapsed < 28 or days_elapsed > 301:
+        raise ValueError("lmp_date must be between 4 and 43 weeks before visit_date")
+    if gestational_week is not None:
+        expected_weeks = days_elapsed / 7.0
+        if abs(expected_weeks - gestational_week) > 1.0:
+            raise ValueError(
+                "gestational_week / pregnancy_week conflicts with lmp_date (must be within ±1 week)"
+            )
+
+
 class MaternalAncInput(BaseModel):
     mother_pseudonym_id: str = Field(min_length=3, max_length=64, pattern=_ID_PATTERN)
     source_record_id: str = Field(min_length=2, max_length=64, pattern=_ID_PATTERN)
@@ -43,9 +63,10 @@ class MaternalAncInput(BaseModel):
     village_lgd_code: str = Field(min_length=3, max_length=32, pattern=_ID_PATTERN)
     visit_date: date
     gestational_week: int | None = Field(default=None, ge=1, le=45)
+    pregnancy_week: int | None = Field(default=None, ge=1, le=45)
     hb_g_dl: float | None = Field(default=None, ge=1.0, le=25.0)
-    anc_weight_kg: float | None = Field(default=None, ge=20.0, le=200.0)
-    prior_anc_weight_kg: float | None = Field(default=None, ge=20.0, le=200.0)
+    anc_weight_kg: float | None = Field(default=None, ge=30.0, le=150.0)
+    prior_anc_weight_kg: float | None = Field(default=None, ge=30.0, le=150.0)
     prior_visit_date: date | None = None
     lmp_date: date | None = None
     ifa_compliant: bool | None = None
@@ -59,6 +80,17 @@ class MaternalAncInput(BaseModel):
             raise ValueError("lmp_date cannot be in the future")
         if self.prior_visit_date is not None and self.prior_visit_date > today:
             raise ValueError("prior_visit_date cannot be in the future")
+        if self.prior_visit_date is not None and self.prior_visit_date > self.visit_date:
+            raise ValueError("prior_visit_date cannot be after visit_date")
+        effective_week = (
+            self.gestational_week if self.gestational_week is not None else self.pregnancy_week
+        )
+        self.gestational_week = effective_week
+        validate_maternal_lmp_and_week(
+            lmp_date=self.lmp_date,
+            gestational_week=effective_week,
+            visit_date=self.visit_date,
+        )
         return self
 
 

@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 import pandas as pd
-from sqlalchemy import or_, select, text
+from sqlalchemy import and_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from splink import DuckDBAPI, Linker, SettingsCreator, block_on
 import splink.comparison_library as cl
@@ -767,19 +767,24 @@ class SplinkService:
         requested_block_id: str | None = None,
     ) -> tuple[str | None, str | None]:
         if principal.role == Role.CDPO:
+            if not principal.block_id:
+                raise HTTPException(status_code=403, detail="CDPO block scope is required")
             target_block = requested_block_id or principal.block_id
-            if (
-                requested_block_id
-                and principal.block_id
-                and requested_block_id != principal.block_id
-            ):
+            if requested_block_id and requested_block_id != principal.block_id:
                 raise HTTPException(
                     status_code=403,
                     detail="CDPO cannot run or inspect Splink outside assigned block",
                 )
             return target_block, None
         if principal.role == Role.SUPERVISOR:
-            return requested_block_id, principal.sector_id
+            if not principal.sector_id:
+                raise HTTPException(status_code=403, detail="Supervisor sector scope is required")
+            if requested_block_id and principal.block_id and requested_block_id != principal.block_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Supervisor cannot run Splink outside assigned block",
+                )
+            return requested_block_id or principal.block_id, principal.sector_id
         raise HTTPException(status_code=403, detail="Role not permitted for Splink operations")
 
     async def run_linkage(
@@ -818,7 +823,7 @@ class SplinkService:
 
         scoped_pids = list(scoped_bens.keys())
         q_stmt = select(SplinkReviewQueue).where(
-            or_(
+            and_(
                 SplinkReviewQueue.left_pseudonym_id.in_(scoped_pids),
                 SplinkReviewQueue.right_pseudonym_id.in_(scoped_pids),
             )
@@ -909,9 +914,9 @@ class SplinkService:
         if left_ben is None or right_ben is None:
             raise HTTPException(status_code=404, detail="Linked beneficiary records not found")
 
-        if target_block and left_ben.block_id != target_block and right_ben.block_id != target_block:
+        if target_block and (left_ben.block_id != target_block or right_ben.block_id != target_block):
             raise HTTPException(status_code=404, detail="Splink review item outside block scope")
-        if target_sector and left_ben.sector_id != target_sector and right_ben.sector_id != target_sector:
+        if target_sector and (left_ben.sector_id != target_sector or right_ben.sector_id != target_sector):
             raise HTTPException(status_code=404, detail="Splink review item outside sector scope")
 
         if item.status != "PENDING":

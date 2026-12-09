@@ -13,6 +13,7 @@ import type {
   CdpoWatchAction,
   CdpoWatchActionCreate,
   CdpoWatchListItem,
+  DoNowChecklistResponse,
   ImmunizationRecordItem,
   ImmunizationUpsertInput,
   IncentiveApprovalItem,
@@ -787,6 +788,403 @@ export function handlePhase4Mock(
         transitioned_to_0_59m_growth: false,
       },
     } satisfies MaternalTimelineResponse;
+  }
+
+  const doNowCaseMatch =
+    m === "GET" ? path.match(/^\/api\/v1\/clinical\/cases\/([^/]+)\/do-now-checklist$/) : null;
+  const doNowBenMatch =
+    m === "GET"
+      ? path.match(/^\/api\/v1\/clinical\/beneficiaries\/([^/]+)\/do-now-checklist$/)
+      : null;
+  if (doNowCaseMatch || doNowBenMatch) {
+    const rawId = decodeURIComponent((doNowCaseMatch?.[1] ?? doNowBenMatch?.[1] ?? "").trim());
+    const upper = rawId.toUpperCase();
+
+    if (upper.includes("009") || upper.includes("904R1V") || upper.includes("SAM-UNCOMPLICATED") || upper === "SAM") {
+      return {
+        pseudonym_id: doNowBenMatch ? rawId : "PS-GDC-904R1V",
+        case_id: doNowCaseMatch ? rawId : "CASE-GDC-009",
+        condition_summary: "SAM_UNCOMPLICATED · REFERRED",
+        dropout_risk_pct: 64.0,
+        items: [
+          {
+            id: "proto-sam-supervisor-reweigh",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Confirm same-day Supervisor re-weighing",
+            instruction: "Verify weight/height with Supervisor today before routine PHC referral.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "proto-sam-appetite-75",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Run weight-based Appetite Test (75% pass rule)",
+            instruction:
+              "Offer RUTF by weight (15g if <5kg -> pass >=11.25g; 30g if 5–9.9kg -> pass >=22.5g; 45g if >=10kg -> pass >=33.75g) and start AWC SNP.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "ai-transport-escort",
+            layer: "AI_BARRIER",
+            badge_label: "AI Priority Tip",
+            title: "Arrange transport/escort & verify referral slip",
+            instruction:
+              "High PHC distance detected — confirm 108/transport plan and printed referral slip with family.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "ai-buddy-mother",
+            layer: "AI_BARRIER",
+            badge_label: "AI Priority Tip",
+            title: "Pair household with Buddy Mother",
+            instruction:
+              "Prior missed visits detected — assign a nearby Buddy Mother for weekly home check-ins.",
+            priority: "HIGH",
+            completed: false,
+          },
+        ],
+      } satisfies DoNowChecklistResponse;
+    }
+
+    if (upper.includes("001") && !upper.includes("DISCHARGE") && !upper.includes("PW")) {
+      return {
+        pseudonym_id: doNowBenMatch ? rawId : "PS-GDC-104A2B",
+        case_id: doNowCaseMatch ? rawId : "CASE-GDC-001",
+        condition_summary: "SAM_COMPLICATED · DIARRHOEA/VOMITING",
+        dropout_risk_pct: 78.5,
+        items: [
+          {
+            id: "proto-ors-zinc-kit",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Provide ORS-Zinc kit & check dehydration",
+            instruction: "Check sunken eyes, skin pinch, and dry mouth; start ORS immediately.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "proto-ors-post-stool",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Counsel mother on post-stool ORS dosing",
+            instruction: "Explain giving ORS sips after every loose stool and continuing feeding.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "proto-sam-appetite-75",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Verify immediate PHC/NRC doctor escort",
+            instruction: "Escort child to PHC/NRC today for complicated SAM dehydration management.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "ai-transport-escort",
+            layer: "AI_BARRIER",
+            badge_label: "AI Priority Tip",
+            title: "Arrange transport/escort & verify referral slip",
+            instruction:
+              "High PHC distance detected — confirm 108/transport plan and printed referral slip with family.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "ai-printed-offline",
+            layer: "AI_BARRIER",
+            badge_label: "AI Priority Tip",
+            title: "Use printed slip & offline/ASHA co-sign",
+            instruction:
+              "No household phone — issue printed slip and use offline canvas or ASHA co-sign verification.",
+            priority: "MEDIUM",
+            completed: false,
+          },
+        ],
+      } satisfies DoNowChecklistResponse;
+    }
+
+    if (upper.includes("DIARRHOEA") || upper.includes("DIARRHEA")) {
+      return {
+        pseudonym_id: doNowBenMatch ? rawId : "PS-GDC-104A2B",
+        case_id: doNowCaseMatch ? rawId : "CASE-GDC-001",
+        condition_summary: "DIARRHOEA_DANGER_SIGN · REFERRED",
+        dropout_risk_pct: 76.0,
+        items: [
+          {
+            id: "proto-ors-zinc-kit",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Provide ORS-Zinc kit & check dehydration",
+            instruction: "Check sunken eyes, skin pinch, and dry mouth; start ORS immediately.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "proto-ors-post-stool",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Counsel mother on post-stool ORS dosing",
+            instruction: "Explain giving ORS sips after every loose stool and continuing feeding.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "ai-transport-escort",
+            layer: "AI_BARRIER",
+            badge_label: "AI Priority Tip",
+            title: "Arrange transport/escort & verify referral slip",
+            instruction:
+              "High PHC distance detected — confirm 108/transport plan and printed referral slip with family.",
+            priority: "HIGH",
+            completed: false,
+          },
+        ],
+      } satisfies DoNowChecklistResponse;
+    }
+
+    if (
+      upper.includes("008") ||
+      upper.includes("818D4F") ||
+      upper.includes("DISCHARGE") ||
+      upper.includes("309D4E")
+    ) {
+      return {
+        pseudonym_id: doNowBenMatch ? rawId : "PS-GDC-818D4F",
+        case_id: doNowCaseMatch ? rawId : "CASE-GDC-008",
+        condition_summary: "POST_DISCHARGE_FOLLOWUP · 60-DAY WATCH",
+        dropout_risk_pct: 52.0,
+        items: [
+          {
+            id: "proto-post-discharge-weight",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Compare today's weight vs NRC discharge weight",
+            instruction:
+              "Weigh child now; any drop below discharge weight triggers immediate relapse referral.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "proto-post-discharge-rutf",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Verify RUTF continuation & oedema check",
+            instruction:
+              "Confirm prescribed RUTF sachets are consumed and feet have zero pedal oedema.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "ai-migration-qr",
+            layer: "AI_BARRIER",
+            badge_label: "AI Priority Tip",
+            title: "Lock seasonal migration contact & Child QR",
+            instruction:
+              "Monsoon/migration risk — verify next month's destination, phone contact, and Child Nutrition QR card.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "ai-buddy-mother",
+            layer: "AI_BARRIER",
+            badge_label: "AI Priority Tip",
+            title: "Pair household with Buddy Mother",
+            instruction:
+              "Prior missed visits detected — assign a nearby Buddy Mother for weekly home check-ins.",
+            priority: "HIGH",
+            completed: false,
+          },
+        ],
+      } satisfies DoNowChecklistResponse;
+    }
+
+    if (upper.includes("004") || upper.includes("412F9A") || upper.includes("LBW") || upper.includes("INFANT")) {
+      return {
+        pseudonym_id: doNowBenMatch ? rawId : "PS-GDC-412F9A",
+        case_id: doNowCaseMatch ? rawId : "CASE-GDC-004",
+        condition_summary: "DAY1_FACILITY_CARE_LBW · INFANT <6M",
+        dropout_risk_pct: 71.0,
+        items: [
+          {
+            id: "proto-infant-weight-oedema",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Weight & oedema check only (MUAC blocked <6m)",
+            instruction:
+              "Record unclothed weight and check bilateral pedal oedema; do not measure MUAC under 6 months.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "proto-infant-latch-feeds",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Verify breastfeeding latch & 8+ feeds/day",
+            instruction:
+              "Observe positioning/attachment and confirm exclusive breastfeeding without water or top-feeds.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "ai-maternal-watch",
+            layer: "AI_BARRIER",
+            badge_label: "AI Priority Tip",
+            title: "Extra early-growth & breastfeeding watch",
+            instruction:
+              "Mother had severe anaemia in pregnancy — monitor early weight gain and exclusive breastfeeding closely.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "ai-transport-escort",
+            layer: "AI_BARRIER",
+            badge_label: "AI Priority Tip",
+            title: "Arrange transport/escort & verify referral slip",
+            instruction:
+              "High PHC distance detected — confirm 108/transport plan and printed referral slip with family.",
+            priority: "HIGH",
+            completed: false,
+          },
+        ],
+      } satisfies DoNowChecklistResponse;
+    }
+
+    if (
+      upper.includes("PW") ||
+      upper.includes("PREGNANT") ||
+      upper.includes("WOMAN") ||
+      upper.includes("ANC") ||
+      upper.includes("M-")
+    ) {
+      return {
+        pseudonym_id: doNowBenMatch ? rawId : "GDC-PW-DEMO-HR01",
+        case_id: doNowCaseMatch ? rawId : "CASE-GDC-PW-001",
+        condition_summary: "PW_SEVERE_ANAEMIA · HIGH-RISK ANC",
+        dropout_risk_pct: 66.0,
+        items: [
+          {
+            id: "proto-pw-ifa-stock",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Verify IFA tablet stock & daily intake",
+            instruction: "Count remaining IFA tablets and check for side-effects or missed doses.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "proto-pw-anc-hb",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Book next PHC ANC checkup & Hb test",
+            instruction: "Confirm transport and next ANC visit date with ANM/PHC.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "ai-transport-escort",
+            layer: "AI_BARRIER",
+            badge_label: "AI Priority Tip",
+            title: "Arrange transport/escort & verify referral slip",
+            instruction:
+              "High PHC distance detected — confirm 108/transport plan and printed referral slip with family.",
+            priority: "HIGH",
+            completed: false,
+          },
+          {
+            id: "ai-printed-offline",
+            layer: "AI_BARRIER",
+            badge_label: "AI Priority Tip",
+            title: "Use printed slip & offline/ASHA co-sign",
+            instruction:
+              "No household phone — issue printed slip and use offline canvas or ASHA co-sign verification.",
+            priority: "MEDIUM",
+            completed: false,
+          },
+        ],
+      } satisfies DoNowChecklistResponse;
+    }
+
+    if (
+      upper.includes("005") ||
+      upper.includes("006") ||
+      upper.includes("007") ||
+      upper.includes("515A1C") ||
+      upper.includes("616B2D") ||
+      upper.includes("717C3E") ||
+      upper.includes("MAM") ||
+      upper.includes("FALTER")
+    ) {
+      return {
+        pseudonym_id: doNowBenMatch ? rawId : "PS-GDC-515A1C",
+        case_id: doNowCaseMatch ? rawId : "CASE-GDC-005",
+        condition_summary: "MAM · FALTERING_WEIGHT_2M",
+        dropout_risk_pct: 41.0,
+        items: [
+          {
+            id: "proto-mam-diet-recall",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "7-day dietary recall (meals + oil/protein)",
+            instruction: "Check daily meal frequency and addition of oil, dal, eggs, or local protein.",
+            priority: "MEDIUM",
+            completed: false,
+          },
+          {
+            id: "proto-mam-reweigh-7d",
+            layer: "PROTOCOL",
+            badge_label: "Govt Protocol",
+            title: "Lock 7-day centre re-weighing date",
+            instruction:
+              "Schedule and record next weight check at the Anganwadi centre within 7 days.",
+            priority: "MEDIUM",
+            completed: false,
+          },
+          {
+            id: "ai-buddy-mother",
+            layer: "AI_BARRIER",
+            badge_label: "AI Priority Tip",
+            title: "Pair household with Buddy Mother",
+            instruction:
+              "Prior missed visits detected — assign a nearby Buddy Mother for weekly home check-ins.",
+            priority: "HIGH",
+            completed: false,
+          },
+        ],
+      } satisfies DoNowChecklistResponse;
+    }
+
+    return {
+      pseudonym_id: doNowBenMatch ? rawId : "PS-GDC-208C1F",
+      case_id: doNowCaseMatch ? rawId : rawId || "CASE-GDC-002",
+      condition_summary: "ROUTINE_GROWTH_WATCH · IN_FOLLOWUP",
+      dropout_risk_pct: 22.0,
+      items: [
+        {
+          id: "proto-routine-growth",
+          layer: "PROTOCOL",
+          badge_label: "Govt Protocol",
+          title: "Routine growth & dietary diversity check",
+          instruction: "Verify monthly weight/height entry and age-appropriate home feeding.",
+          priority: "MEDIUM",
+          completed: false,
+        },
+        {
+          id: "ai-printed-offline",
+          layer: "AI_BARRIER",
+          badge_label: "AI Priority Tip",
+          title: "Use printed slip & offline/ASHA co-sign",
+          instruction:
+            "No household phone — issue printed slip and use offline canvas or ASHA co-sign verification.",
+          priority: "MEDIUM",
+          completed: false,
+        },
+      ],
+    } satisfies DoNowChecklistResponse;
   }
 
   return undefined;

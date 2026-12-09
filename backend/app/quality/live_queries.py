@@ -88,6 +88,36 @@ async def query_live_awc_quality_scores(
 
     # Also check pre-computed clinical_core.awc_quality_scores scoped to principal
     scoped_map = _scoped_lgd_awcs(principal)
+    if principal.role == Role.DPO and principal.district_id and principal.district_id != "GDC":
+        scoped_map = {}
+    dir_filter = ""
+    dir_params: dict[str, Any] = {}
+    if principal.role == Role.AWW and principal.awc_id:
+        dir_filter = "WHERE d.awc_id = :dir_scope"
+        dir_params["dir_scope"] = principal.awc_id
+    elif principal.role == Role.ASHA and principal.village_lgd_code:
+        dir_filter = "WHERE d.village_lgd_code = :dir_scope"
+        dir_params["dir_scope"] = principal.village_lgd_code
+    elif principal.role == Role.SUPERVISOR and principal.sector_id:
+        dir_filter = "WHERE d.sector_id = :dir_scope"
+        dir_params["dir_scope"] = principal.sector_id
+    elif principal.role == Role.CDPO and principal.block_id:
+        dir_filter = "WHERE d.block_id = :dir_scope"
+        dir_params["dir_scope"] = principal.block_id
+    elif principal.role == Role.PHC_MO and principal.phc_id:
+        dir_filter = "WHERE d.phc_id = :dir_scope"
+        dir_params["dir_scope"] = principal.phc_id
+    elif principal.role == Role.DPO and principal.district_id:
+        dir_filter = "WHERE d.district_id = :dir_scope"
+        dir_params["dir_scope"] = principal.district_id
+    dir_rows = (
+        await db.execute(
+            text(f"SELECT d.awc_id, d.sector_id FROM clinical_core.awc_directory d {dir_filter}"),
+            dir_params,
+        )
+    ).mappings().all()
+    for drow in dir_rows:
+        scoped_map[str(drow["awc_id"])] = str(drow["sector_id"])
     score_rows = (
         await db.execute(
             text(

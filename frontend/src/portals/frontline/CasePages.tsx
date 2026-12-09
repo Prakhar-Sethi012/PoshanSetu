@@ -36,7 +36,10 @@ function useCase() {
 /** The day of the week for a date, in the chosen language (e.g. "Sun"). */
 export function useWeekday() {
   const { language } = useSettings();
-  return (value: string | Date) => new Intl.DateTimeFormat(intlLocale(language), { weekday: "long" }).format(new Date(value));
+  return (value: string | Date) => {
+    const parsed = typeof value === "string" && value.length === 10 ? new Date(`${value}T00:00:00`) : new Date(value);
+    return new Intl.DateTimeFormat(intlLocale(language), { weekday: "short" }).format(parsed);
+  };
 }
 
 export function whoIs(item: CaseDetail) {
@@ -117,6 +120,10 @@ export function CasePage() {
                 {timeline && (
                   <section className="card flex flex-col gap-1 p-4">
                     <h2 className="font-bold">{t("case.checks")}</h2>
+                    <p className="mb-1 rounded-xl bg-brand-soft px-3 py-2 text-sm font-bold text-brand-dark">
+                      {t("case.today", { date: dateText(new Date().toISOString()), day: weekday(new Date()) })} · Day{" "}
+                      {nextTask?.day_offset ?? 15} of 60
+                    </p>
                     {timeline.tasks.map((task) => (
                       <div key={task.task_id} className="flex min-h-[56px] items-center gap-3">
                         <span
@@ -468,7 +475,7 @@ export function VisitPage() {
                   sub={who.mother ? t("person.mother", { name: who.mother }) : undefined}
                 />
                 <p className="rounded-xl bg-brand-soft px-4 py-2 font-bold text-brand-dark">
-                  {t("case.today", { date: dateText(now), day: weekday(now) })}
+                  {t("case.today", { date: dateText(now), day: weekday(now) })} · Day {day} of 60
                 </p>
                 {done ? (
                   <>

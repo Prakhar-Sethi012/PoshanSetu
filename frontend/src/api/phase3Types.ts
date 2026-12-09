@@ -463,3 +463,10 @@ export interface CentreScorecardItem {
     sam_count: number;
   }>;
 }
+
+export interface ActiveOtpItem {
+  purpose: string;
+  code: string;
+  requested_by: string;
+  expires_at: string;
+}

@@ -6,7 +6,6 @@ import beneficiaryArt from "../../assets/art/role-beneficiary.jpg";
 import ashaArt from "../../assets/art/role-asha.svg";
 import doctorArt from "../../assets/art/role-doctor.svg";
 import { Icon, type IconName } from "../../core/ui/Icon";
-import { isDemo } from "./DemoPage";
 import { Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 
 /** Each role has its own soft colour: teal, rose, blue, peach and lavender. */
@@ -16,14 +15,13 @@ interface RoleCard {
   label?: string;
   art?: string;
   icon?: IconName;
-  demoId?: string;
   tint?: string;
 }
 
 const CARDS: RoleCard[] = [
   { to: "/login/worker", art: workerArt, key: "roles.worker", tint: "role-teal" },
-  { to: "/login/asha", art: ashaArt, key: "roles.ASHA", demoId: "demo-asha-01", tint: "role-rose" },
-  { to: "/login/doctor", art: doctorArt, key: "roles.doctor", demoId: "demo-mo-01", tint: "role-blue" },
+  { to: "/login/asha", art: ashaArt, key: "roles.ASHA", tint: "role-rose" },
+  { to: "/login/doctor", art: doctorArt, key: "roles.doctor", tint: "role-blue" },
   { to: "/login/supervisor", art: supervisorArt, key: "roles.SUPERVISOR", label: "Sector Supervisor", tint: "role-peach" },
   { to: "/login/cdpo", art: supervisorArt, key: "roles.CDPO", label: "Block Officer (CDPO)", tint: "role-peach" },
   { to: "/login/dpo", art: supervisorArt, key: "roles.DPO", label: "District Officer (DPO)", tint: "role-peach" },
@@ -32,7 +30,6 @@ const CARDS: RoleCard[] = [
 
 export default function LandingPage() {
   const { t } = useTranslation("common");
-  const demo = isDemo();
   return (
     <Screen entry>
       <Header title={t("app_name")} action={<LanguageSelect />} />
@@ -56,12 +53,6 @@ export default function LandingPage() {
             <Icon name="right" size={28} />
           </Link>
         ))}
-        {demo && (
-          <Link to="/demo" className="btn-outline">
-            <Icon name="play" />
-            {t("demo.title")}
-          </Link>
-        )}
       </Main>
     </Screen>
   );

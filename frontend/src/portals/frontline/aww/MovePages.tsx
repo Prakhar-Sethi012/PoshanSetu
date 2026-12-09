@@ -7,6 +7,7 @@ import type {
   WomanAdolescentRecord,
 } from "../../../api/phase3Types";
 import { useStitch, useWords } from "../../../core/ui/stitch";
+import { shiftDay, toDateKey } from "./dates";
 
 export function MigrationPage() {
   const [params] = useSearchParams();
@@ -376,7 +377,9 @@ export function MoveToLactatingPage() {
   const { navigate, toast } = useStitch();
   const [women, setWomen] = useState<WomanAdolescentRecord[]>([]);
   const [selectedPid, setSelectedPid] = useState("");
-  const [deliveryDate, setDeliveryDate] = useState(new Date().toISOString().slice(0, 10));
+  const today = toDateKey(new Date());
+  const minDate = shiftDay(today, -183);
+  const [deliveryDate, setDeliveryDate] = useState(today);
   const [babyName, setBabyName] = useState("");
   const [babySex, setBabySex] = useState<"M" | "F">("F");
   const [outcomeNotes, setOutcomeNotes] = useState("");
@@ -392,11 +395,10 @@ export function MoveToLactatingPage() {
       .catch(() => setWomen([]));
   }, []);
 
-  const today = new Date().toISOString().slice(0, 10);
-  const minDate = new Date(Date.now() - 183 * 86_400_000).toISOString().slice(0, 10);
+  const deliveryInvalid = !deliveryDate || deliveryDate > today || deliveryDate < minDate;
 
   const handleSubmit = async () => {
-    if (!deliveryDate || deliveryDate > today || deliveryDate < minDate) {
+    if (deliveryInvalid) {
       toast(x("Delivery date must be within the last 6 months"));
       return;
     }
@@ -467,6 +469,11 @@ export function MoveToLactatingPage() {
               value={deliveryDate}
               onChange={(e) => setDeliveryDate(e.target.value)}
             />
+            {deliveryInvalid && (
+              <span role="alert" className="mt-1 block text-xs font-medium text-[#B91C1C]">
+                {x("Delivery date must be within the last 6 months (cannot be future or > 6 months ago)")}
+              </span>
+            )}
           </label>
           <label className="font-bold text-ink">
             Baby Name (optional)
@@ -503,7 +510,7 @@ export function MoveToLactatingPage() {
           </label>
           <button
             type="button"
-            disabled={busy || !selectedPid}
+            disabled={busy || !selectedPid || deliveryInvalid}
             className="w-full min-h-[48px] rounded-lg bg-[#0B7F8A] text-white font-bold disabled:opacity-50"
             onClick={() => void handleSubmit()}
           >

@@ -135,6 +135,8 @@ async def run_sla_watchdog(
     for case in std_breaches:
         if case.case_id in handled_case_ids:
             continue
+        if case.owner_role == Role.ASHA.value and case.escort_status == "ACCOMPANIED":
+            continue
         if case.owner_role in {Role.AWW.value, Role.ASHA.value} and case.escalation_level == 0:
             next_level = 1
             next_role = Role.SUPERVISOR

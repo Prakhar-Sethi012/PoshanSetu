@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 from uuid import uuid4
 
@@ -102,7 +102,18 @@ async def move_to_lactating(
     if ben is None:
         raise HTTPException(status_code=404, detail="Beneficiary not found")
 
-    delivery_dt = req.delivery_date or get_now().date()
+    today = get_now().date()
+    delivery_dt = req.delivery_date or today
+    if delivery_dt > today:
+        raise HTTPException(
+            status_code=422,
+            detail="delivery_date cannot be in the future",
+        )
+    if delivery_dt < today - timedelta(days=183):
+        raise HTTPException(
+            status_code=422,
+            detail="delivery_date cannot be older than 6 months (183 days)",
+        )
     ben.beneficiary_type = "LACTATING"
     ben.lactating_since = delivery_dt
 
@@ -154,14 +165,14 @@ async def move_to_lactating(
             select(BeneficiaryPii).where(BeneficiaryPii.pseudonym_id == pseudonym_id)
         )
         mother_name_enc = (
-            mother_pii.child_name_enc if mother_pii else encrypt_pii("Mother")
+            mother_pii.child_name_enc if mother_pii else encrypt_pii("Mother").encode("utf-8")
         )
         db.add(
             BeneficiaryPii(
                 pseudonym_id=baby_pid,
-                child_name_enc=encrypt_pii(req.baby_name),
+                child_name_enc=encrypt_pii(req.baby_name).encode("utf-8"),
                 mother_name_enc=mother_name_enc,
-                dob_enc=encrypt_pii(delivery_dt.isoformat()),
+                dob_enc=encrypt_pii(delivery_dt.isoformat()).encode("utf-8"),
                 village_lgd_code=ben.village_lgd_code,
                 dob_year=delivery_dt.year,
             )

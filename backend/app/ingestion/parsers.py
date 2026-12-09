@@ -4,6 +4,7 @@ import csv
 from datetime import date, datetime, time, timezone
 from functools import lru_cache
 import io
+import math
 from typing import Any, Literal
 from uuid import UUID
 
@@ -245,24 +246,15 @@ def parse_register_dicts(
             if weight_raw is None or str(weight_raw).strip() == "":
                 raise ValueError("Missing mandatory weight_kg")
             weight_kg = float(weight_raw)
-            if weight_kg <= 0 or weight_kg > 60.0:
-                raise ValueError(f"Impossible weight_kg: {weight_kg}")
+            if not math.isfinite(weight_kg):
+                raise ValueError(f"Non-finite weight_kg: {weight_kg}")
 
             dob = _parse_date(norm.get("dob"), "dob")
             m_date = _parse_date(norm.get("measurement_date"), "measurement_date")
-            if dob > m_date:
-                raise ValueError("dob cannot be after measurement_date")
-
             sex_val = str(norm.get("sex") or "").strip().upper()
-            if sex_val not in {"M", "F"}:
-                raise ValueError(f"Invalid sex: {sex_val!r}")
 
             height_cm = _parse_optional_float(norm.get("height_cm"))
-            if height_cm is not None and (height_cm < 30.0 or height_cm > 150.0):
-                raise ValueError(f"Impossible height_cm: {height_cm}")
             muac_cm = _parse_optional_float(norm.get("muac_cm"))
-            if muac_cm is not None and (muac_cm < 5.0 or muac_cm > 30.0):
-                raise ValueError(f"Impossible muac_cm: {muac_cm}")
 
             abha_raw_val = norm.get("abha_raw")
             abha_clean = str(abha_raw_val).strip() if abha_raw_val is not None else ""
