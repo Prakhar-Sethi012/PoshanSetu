@@ -1,23 +1,75 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { apiClient } from "../../../api/client";
 import { phase3Client } from "../../../api/phase3Client";
 import type {
   CategoryChangeItem,
   TenureRecordItem,
   WomanAdolescentRecord,
 } from "../../../api/phase3Types";
+import type { CaseListResponse } from "../../../api/types";
+import { usePrincipal } from "../../../core/auth/AuthContext";
 import { useStitch, useWords } from "../../../core/ui/stitch";
+import { namesOf } from "../people";
 import { shiftDay, toDateKey } from "./dates";
+import { readWomen, writeWomen } from "./women";
 
 export function MigrationPage() {
   const [params] = useSearchParams();
   return params.get("tab") === "out" ? <MigratedOut /> : <MigrateIn />;
 }
 
+interface IncomingProfile {
+  id: string;
+  name: string;
+  initial: string;
+  fromAwc: string;
+  categoryLabel: string;
+  status: "Migrated Successfully" | "In Progress";
+  dateLabel: string;
+  notes: string;
+}
+
+const INITIAL_INCOMING: IncomingProfile[] = [
+  {
+    id: "IN-1",
+    name: "Sunita Ramesh Madavi",
+    initial: "S",
+    fromAwc: "AWC-GDC-004",
+    categoryLabel: "Pregnant Woman",
+    status: "Migrated Successfully",
+    dateLabel: "19 Nov 2026",
+    notes: "Transferred with 2nd trimester ANC history and IFA ledger.",
+  },
+  {
+    id: "IN-2",
+    name: "Kavita Mohan Gawande",
+    initial: "K",
+    fromAwc: "AWC-GDC-009",
+    categoryLabel: "Lactating Mother",
+    status: "In Progress",
+    dateLabel: "24 Nov 2026",
+    notes: "Awaiting final THR handover confirmation from source AWC.",
+  },
+  {
+    id: "IN-3",
+    name: "Aarti Suresh Kumre",
+    initial: "A",
+    fromAwc: "AWC-GDC-002",
+    categoryLabel: "Child (6M–3Y)",
+    status: "Migrated Successfully",
+    dateLabel: "14 Nov 2026",
+    notes: "Growth history (6 visits) & UIP immunizations synced cleanly.",
+  },
+];
+
 function MigrateIn() {
   const x = useWords();
   const { navigate, toast } = useStitch();
   const [id, setId] = useState("");
+  const [category, setCategory] = useState<"CHILD" | "ADOLESCENT" | "PREGNANT" | "LACTATING">("CHILD");
+  const [incoming, setIncoming] = useState<IncomingProfile[]>(INITIAL_INCOMING);
+  const [expandedInId, setExpandedInId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const handleMigrateIn = async () => {
@@ -27,8 +79,30 @@ function MigrateIn() {
     }
     setBusy(true);
     try {
-      const res = await phase3Client.migrateBeneficiary(id.trim(), { direction: "IN" });
-      toast(`Migrated In: ${res.pseudonym_id} (${res.awc_id})`);
+      const res = await phase3Client.migrateBeneficiary(id.trim(), {
+        direction: "IN",
+        destination_notes: `Category: ${category}`,
+      });
+      const catNames: Record<string, string> = {
+        CHILD: "Child (0–6Y)",
+        ADOLESCENT: "Adolescent Girl (11–18Y)",
+        PREGNANT: "Pregnant Woman",
+        LACTATING: "Lactating Mother",
+      };
+      setIncoming((prev) => [
+        {
+          id: `IN-${Date.now()}`,
+          name: res.pseudonym_id,
+          initial: res.pseudonym_id[0] ?? "B",
+          fromAwc: res.awc_id,
+          categoryLabel: catNames[category] ?? category,
+          status: "Migrated Successfully",
+          dateLabel: toDateKey(new Date()),
+          notes: `Requested via OTP verification (${category}).`,
+        },
+        ...prev,
+      ]);
+      toast(`Migrated In (${catNames[category]}): ${res.pseudonym_id} (${res.awc_id})`);
       setId("");
     } catch {
       toast("Could not migrate beneficiary in. Check ID and try again.");
@@ -66,6 +140,22 @@ function MigrateIn() {
           <div className="flex flex-col gap-4">
             <div className="bg-surface-container-lowest rounded-xl p-4 shadow-sm flex flex-col gap-4" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }}>
               <div className="flex flex-col gap-2">
+                <label htmlFor="migrate-in-category" className="font-outfit text-a-label-lg text-ink">
+                  Beneficiary Category
+                </label>
+                <select
+                  id="migrate-in-category"
+                  className="w-full min-h-[48px] rounded-lg bg-surface-container-low px-3 font-outfit text-a-body-md text-ink border border-line"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as "CHILD" | "ADOLESCENT" | "PREGNANT" | "LACTATING")}
+                >
+                  <option value="CHILD">Children (0–6 years)</option>
+                  <option value="ADOLESCENT">Adolescent Girls (11–18 years)</option>
+                  <option value="PREGNANT">Pregnant Women</option>
+                  <option value="LACTATING">Lactating Mothers</option>
+                </select>
+              </div>
+              <div className="flex flex-col gap-2">
                 <label htmlFor="beneficiary-id-input" className="font-outfit text-a-label-lg text-ink">
                   {x("ID Number or Registered Mobile *")}
                 </label>
@@ -89,64 +179,56 @@ function MigrateIn() {
                 {x("Incoming migrated profiles")}
               </h2>
               <span className="font-outfit text-a-label-md text-primary bg-primary-fixed/40 px-2 py-1 rounded-full">
-                {x("3 profiles")}
+                {incoming.length} profiles
               </span>
             </div>
             <div className="flex flex-col gap-2">
-              <div className="bg-surface-container-lowest rounded-xl p-4 shadow-sm flex items-center justify-between gap-2" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }}>
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-10 h-10 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center shrink-0 font-outfit text-a-headline-sm">
-                    S
+              {incoming.map((prof) => {
+                const isExpanded = expandedInId === prof.id;
+                return (
+                  <div
+                    key={prof.id}
+                    className="bg-surface-container-lowest rounded-xl p-4 shadow-sm flex flex-col gap-2"
+                    style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-10 h-10 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center shrink-0 font-outfit text-a-headline-sm">
+                          {prof.initial}
+                        </div>
+                        <div className="flex flex-col min-w-0">
+                          <span className="font-outfit text-a-body-lg-medium text-ink truncate">
+                            {prof.name}
+                          </span>
+                          <span className="font-outfit text-a-body-md text-muted truncate">
+                            {prof.categoryLabel} · From {prof.fromAwc}
+                          </span>
+                        </div>
+                      </div>
+                      <span className={`shrink-0 rounded-full px-2 py-1 font-outfit text-a-label-sm ${prof.status === "Migrated Successfully" ? "bg-secondary-container text-on-secondary-container" : "bg-tertiary-fixed text-on-tertiary-fixed-variant"}`}>
+                        {prof.status}
+                      </span>
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        className="rounded-lg border border-line bg-surface-container-low px-2.5 py-1 text-xs font-bold text-ink"
+                        onClick={() => setExpandedInId(isExpanded ? null : prof.id)}
+                      >
+                        {isExpanded ? "Hide Details" : "View Details"}
+                      </button>
+                    </div>
+                    {isExpanded && (
+                      <div className="rounded-lg border border-line bg-surface-container-low p-3 text-xs text-ink">
+                        <p><span className="font-semibold text-muted">Category:</span> {prof.categoryLabel}</p>
+                        <p><span className="font-semibold text-muted">Origin AWC:</span> {prof.fromAwc}</p>
+                        <p><span className="font-semibold text-muted">Received:</span> {prof.dateLabel}</p>
+                        <p><span className="font-semibold text-muted">Record Status:</span> {prof.notes}</p>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex flex-col min-w-0">
-                    <span className="font-outfit text-a-body-lg-medium text-ink truncate">
-                      {x("Sunita Ramesh Madavi")}
-                    </span>
-                    <span className="font-outfit text-a-body-md text-muted truncate">
-                      {x("From: AWC-GDC-004")}
-                    </span>
-                  </div>
-                </div>
-                <span className="shrink-0 rounded-full bg-secondary-container text-on-secondary-container px-2 py-1 font-outfit text-a-label-sm">
-                  {x("Migrated Successfully")}
-                </span>
-              </div>
-              <div className="bg-surface-container-lowest rounded-xl p-4 shadow-sm flex items-center justify-between gap-2" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }}>
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-10 h-10 rounded-full bg-primary-fixed text-on-primary-fixed-variant flex items-center justify-center shrink-0 font-outfit text-a-headline-sm">
-                    K
-                  </div>
-                  <div className="flex flex-col min-w-0">
-                    <span className="font-outfit text-a-body-lg-medium text-ink truncate">
-                      {x("Kavita Mohan Gawande")}
-                    </span>
-                    <span className="font-outfit text-a-body-md text-muted truncate">
-                      {x("From: AWC-GDC-009")}
-                    </span>
-                  </div>
-                </div>
-                <span className="shrink-0 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant px-2 py-1 font-outfit text-a-label-sm">
-                  {x("In Progress")}
-                </span>
-              </div>
-              <div className="bg-surface-container-lowest rounded-xl p-4 shadow-sm flex items-center justify-between gap-2" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }}>
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-10 h-10 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center shrink-0 font-outfit text-a-headline-sm">
-                    A
-                  </div>
-                  <div className="flex flex-col min-w-0">
-                    <span className="font-outfit text-a-body-lg-medium text-ink truncate">
-                      {x("Aarti Suresh Kumre")}
-                    </span>
-                    <span className="font-outfit text-a-body-md text-muted truncate">
-                      {x("From: AWC-GDC-002")}
-                    </span>
-                  </div>
-                </div>
-                <span className="shrink-0 rounded-full bg-secondary-container text-on-secondary-container px-2 py-1 font-outfit text-a-label-sm">
-                  {x("Migrated Successfully")}
-                </span>
-              </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -183,27 +265,148 @@ function MigrateIn() {
   );
 }
 
+interface ActiveBeneficiaryOption {
+  id: string;
+  name: string;
+  categoryLabel: string;
+}
+
+interface MigratedOutRecord {
+  id: string;
+  name: string;
+  initial: string;
+  categoryLabel: string;
+  dateLabel: string;
+  reasonLabel: string;
+  destination: string;
+}
+
+const INITIAL_OUT_LOG: MigratedOutRecord[] = [
+  {
+    id: "OUT-1",
+    name: "Rohan Tukaram Patil",
+    initial: "R",
+    categoryLabel: "Child 6M–3Y",
+    dateLabel: "18 Nov 2026",
+    reasonLabel: "Temporary Relocation",
+    destination: "AWC-GDC-008 · Mulchera",
+  },
+  {
+    id: "OUT-2",
+    name: "Meena Rajesh Alam",
+    initial: "M",
+    categoryLabel: "Pregnant Woman",
+    dateLabel: "12 Nov 2026",
+    reasonLabel: "Permanent Move",
+    destination: "AWC-GDC-011 · Etapalli",
+  },
+];
+
 function MigratedOut() {
   const x = useWords();
   const { navigate, toast } = useStitch();
+  const principal = usePrincipal();
+  const today = toDateKey(new Date());
+  const [options, setOptions] = useState<ActiveBeneficiaryOption[]>([]);
   const [who, setWho] = useState("");
   const [reason, setReason] = useState(0);
+  const [destination, setDestination] = useState("");
+  const [migrationDate, setMigrationDate] = useState(today);
+  const [outLog, setOutLog] = useState<MigratedOutRecord[]>(INITIAL_OUT_LOG);
+  const [expandedOutId, setExpandedOutId] = useState<string | null>(null);
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      apiClient.get<CaseListResponse>("/api/v1/cases?limit=200").catch(() => ({ items: [], total: 0 })),
+      phase3Client.listWomen().catch(() => [] as WomanAdolescentRecord[]),
+    ]).then(([casesResp, womenList]) => {
+      if (!active) return;
+      const seen = new Map<string, ActiveBeneficiaryOption>();
+      for (const c of casesResp.items) {
+        if (!c.pseudonym_id || seen.has(c.pseudonym_id)) continue;
+        seen.set(c.pseudonym_id, {
+          id: c.pseudonym_id,
+          name: namesOf(c).name,
+          categoryLabel: "Child",
+        });
+      }
+      const catNames: Record<string, string> = {
+        PREGNANT: "Pregnant Woman",
+        LACTATING: "Lactating Mother",
+        ADOLESCENT: "Adolescent Girl",
+      };
+      for (const w of womenList) {
+        if (!w.pseudonym_id || seen.has(w.pseudonym_id)) continue;
+        seen.set(w.pseudonym_id, {
+          id: w.pseudonym_id,
+          name: w.full_name,
+          categoryLabel: catNames[w.category] ?? w.category,
+        });
+      }
+      if (principal) {
+        for (const lw of readWomen(principal)) {
+          if (!lw.id || seen.has(lw.id)) continue;
+          seen.set(lw.id, {
+            id: lw.id,
+            name: lw.name,
+            categoryLabel: catNames[lw.category.toUpperCase()] ?? lw.category,
+          });
+        }
+      }
+      setOptions([...seen.values()]);
+    });
+    return () => {
+      active = false;
+    };
+  }, [principal]);
 
   const handleMigrateOut = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!who.trim()) {
-      toast("Enter beneficiary pseudonym ID");
+      setFormError("Please select an active beneficiary from the list.");
       return;
     }
+    if (!destination.trim() || destination.trim().length < 2) {
+      setFormError("Please enter the destination AWC or village name.");
+      return;
+    }
+    if (!migrationDate || migrationDate > today) {
+      setFormError("Migration date cannot be in the future.");
+      return;
+    }
+    setFormError("");
+    setSaving(true);
+    const chosen = options.find((opt) => opt.id === who);
+    const reasonLabel = reason === 0 ? "Temporary Relocation" : "Permanent Move";
     try {
       const res = await phase3Client.migrateBeneficiary(who.trim(), {
         direction: "OUT",
-        destination_notes: `Reason index ${reason}`,
+        target_awc_id: destination.trim(),
+        destination_notes: `${reasonLabel} on ${migrationDate} to ${destination.trim()}`,
       });
-      toast(`Marked Migrated Out: ${res.pseudonym_id}`);
+      const displayName = chosen?.name ?? res.pseudonym_id;
+      setOutLog((prev) => [
+        {
+          id: `OUT-${Date.now()}`,
+          name: displayName,
+          initial: displayName[0] ?? "B",
+          categoryLabel: chosen?.categoryLabel ?? "Beneficiary",
+          dateLabel: migrationDate,
+          reasonLabel,
+          destination: destination.trim(),
+        },
+        ...prev,
+      ]);
+      toast(`Marked Migrated Out: ${displayName}`);
       setWho("");
+      setDestination("");
     } catch {
       toast("Could not mark beneficiary migrated out");
+    } finally {
+      setSaving(false);
     }
   };
   return (
@@ -245,7 +448,7 @@ function MigratedOut() {
               {x("Migrated-out beneficiaries are removed from daily THR/HCM targets while preserving historical growth records.")}
             </p>
           </div>
-          <form className="flex flex-col gap-4 p-4 rounded-xl bg-surface-container-lowest text-ink shadow-sm" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }} onSubmit={(e) => void handleMigrateOut(e)}>
+          <form className="flex flex-col gap-4 p-4 rounded-xl bg-surface-container-lowest text-ink shadow-sm" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }} noValidate onSubmit={(e) => void handleMigrateOut(e)}>
             <div className="flex flex-col gap-1">
               <label htmlFor="beneficiary-input" className="font-outfit text-a-label-lg text-ink">
                 {x("Select active beneficiary")}{" "}
@@ -253,11 +456,22 @@ function MigratedOut() {
                   *
                 </span>
               </label>
-              <div className="relative flex items-center">
-                <span className="material-symbols-outlined text-[20px] text-muted absolute left-3 pointer-events-none" aria-hidden="true">search</span>
-                <input id="beneficiary-input" className="w-full min-h-[48px] pl-10 pr-10 rounded-lg bg-surface-container-low text-ink placeholder:text-muted font-outfit text-a-body-md focus:outline-none focus:bg-surface-container transition-colors" autoComplete="off" placeholder={x("Search or select beneficiary...")} type="text" required value={who} onChange={(event) => setWho(event.target.value)} />
-                <span className="material-symbols-outlined text-[20px] text-muted absolute right-3 pointer-events-none" aria-hidden="true">expand_more</span>
-              </div>
+              <select
+                id="beneficiary-input"
+                className="w-full min-h-[48px] px-3 rounded-lg bg-surface-container-low text-ink font-outfit text-a-body-md border border-line focus:outline-none focus:bg-surface-container transition-colors"
+                value={who}
+                onChange={(event) => {
+                  setWho(event.target.value);
+                  setFormError("");
+                }}
+              >
+                <option value="">Select active beneficiary (Child / Girl / Mother)…</option>
+                {options.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.name} — {opt.categoryLabel} ({opt.id})
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="flex flex-col gap-1">
               <span className="font-outfit text-a-label-lg text-ink">
@@ -267,24 +481,48 @@ function MigratedOut() {
                 </span>
               </span>
               <div className="grid grid-cols-2 gap-2" aria-label={x("Migration reason")}>
-                <button type="button" className={reason === 0 ? "min-h-[48px] px-2 rounded-lg bg-[#0B7F8A] text-on-primary font-outfit text-a-label-md flex items-center justify-center text-center shadow-sm transition-all active:scale-[0.98]" : "min-h-[48px] px-2 rounded-lg bg-surface-container-low text-muted font-outfit text-a-label-md flex items-center justify-center text-center transition-all active:scale-[0.98]"} aria-checked="true" aria-pressed={reason === 0} onClick={() => setReason(0)}>
+                <button type="button" className={reason === 0 ? "min-h-[48px] px-2 rounded-lg bg-[#0B7F8A] text-on-primary font-outfit text-a-label-md flex items-center justify-center text-center shadow-sm transition-all active:scale-[0.98]" : "min-h-[48px] px-2 rounded-lg bg-surface-container-low text-muted font-outfit text-a-label-md flex items-center justify-center text-center transition-all active:scale-[0.98]"} aria-pressed={reason === 0} onClick={() => setReason(0)}>
                   {x("Temporary Relocation")}
                 </button>
-                <button type="button" className={reason === 1 ? "min-h-[48px] px-2 rounded-lg bg-[#0B7F8A] text-on-primary font-outfit text-a-label-md flex items-center justify-center text-center shadow-sm transition-all active:scale-[0.98]" : "min-h-[48px] px-2 rounded-lg bg-surface-container-low text-muted font-outfit text-a-label-md flex items-center justify-center text-center transition-all active:scale-[0.98]"} aria-checked="false" aria-pressed={reason === 1} onClick={() => setReason(1)}>
+                <button type="button" className={reason === 1 ? "min-h-[48px] px-2 rounded-lg bg-[#0B7F8A] text-on-primary font-outfit text-a-label-md flex items-center justify-center text-center shadow-sm transition-all active:scale-[0.98]" : "min-h-[48px] px-2 rounded-lg bg-surface-container-low text-muted font-outfit text-a-label-md flex items-center justify-center text-center transition-all active:scale-[0.98]"} aria-pressed={reason === 1} onClick={() => setReason(1)}>
                   {x("Permanent Move")}
                 </button>
               </div>
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="destination-input" className="font-outfit text-a-label-lg text-ink">
-                {x("Destination AWC / Village")}{" "}
-                <span className="font-outfit text-a-body-md text-muted">
-                  {x("(optional)")}
-                </span>
+                Destination AWC / Village <span className="text-tertiary">*</span>
               </label>
-              <input id="destination-input" className="w-full min-h-[48px] px-4 rounded-lg bg-surface-container-low text-ink placeholder:text-muted font-outfit text-a-body-md focus:outline-none focus:bg-surface-container transition-colors" placeholder={x("e.g. AWC-GDC-007 or village name")} type="text" />
+              <input
+                id="destination-input"
+                className="w-full min-h-[48px] px-4 rounded-lg bg-surface-container-low text-ink placeholder:text-muted font-outfit text-a-body-md focus:outline-none focus:bg-surface-container transition-colors"
+                placeholder="e.g. AWC-GDC-007 or village name"
+                type="text"
+                value={destination}
+                onChange={(event) => {
+                  setDestination(event.target.value);
+                  setFormError("");
+                }}
+              />
             </div>
-            <button type="submit" className="w-full min-h-[52px] mt-1 rounded-lg bg-primary text-on-primary font-outfit text-a-label-lg flex items-center justify-center gap-2 shadow-sm hover:bg-primary-container transition-all active:scale-[0.98]" style={{ backgroundColor: "rgb(11, 127, 138)", color: "rgb(255, 255, 255)", borderRadius: "8px" }}>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="migration-date-input" className="font-outfit text-a-label-lg text-ink">
+                Migration Date <span className="text-tertiary">*</span>
+              </label>
+              <input
+                id="migration-date-input"
+                className="w-full min-h-[48px] px-4 rounded-lg bg-surface-container-low text-ink font-outfit text-a-body-md focus:outline-none focus:bg-surface-container transition-colors"
+                type="date"
+                max={today}
+                value={migrationDate}
+                onChange={(event) => {
+                  setMigrationDate(event.target.value);
+                  setFormError("");
+                }}
+              />
+            </div>
+            {formError && <p role="alert" className="text-sm font-semibold text-danger">{formError}</p>}
+            <button type="submit" disabled={saving} className="w-full min-h-[52px] mt-1 rounded-lg bg-primary text-on-primary font-outfit text-a-label-lg flex items-center justify-center gap-2 shadow-sm hover:bg-primary-container transition-all active:scale-[0.98] disabled:opacity-50" style={{ backgroundColor: "rgb(11, 127, 138)", color: "rgb(255, 255, 255)", borderRadius: "8px" }}>
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">how_to_reg</span>
               <span>
                 {x("Mark as Migrated Out")}
@@ -296,46 +534,56 @@ function MigratedOut() {
               {x("Migrated out log")}
             </h2>
             <span className="px-2.5 py-1 rounded-full bg-surface-container text-muted font-outfit text-a-label-sm">
-              {x("2 Records")}
+              {outLog.length} Records
             </span>
           </div>
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2 p-4 rounded-xl bg-surface-container-lowest text-ink shadow-sm" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }}>
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-outfit text-a-headline-sm flex items-center justify-center shrink-0">
-                  R
+            {outLog.map((rec) => {
+              const isExpanded = expandedOutId === rec.id;
+              return (
+                <div
+                  key={rec.id}
+                  className="flex flex-col gap-2 p-4 rounded-xl bg-surface-container-lowest text-ink shadow-sm"
+                  style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-10 h-10 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-outfit text-a-headline-sm flex items-center justify-center shrink-0">
+                        {rec.initial}
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-outfit text-a-body-lg-medium text-ink truncate">
+                          {rec.name}
+                        </span>
+                        <span className="font-outfit text-a-body-md text-muted truncate">
+                          {rec.categoryLabel} • {rec.dateLabel}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-error-container text-on-error-container font-outfit text-a-label-sm shrink-0">
+                      {x("Migrated Out")}
+                    </span>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      className="rounded-lg border border-line bg-surface-container-low px-2.5 py-1 text-xs font-bold text-ink"
+                      onClick={() => setExpandedOutId(isExpanded ? null : rec.id)}
+                    >
+                      {isExpanded ? "Hide Details" : "View Details"}
+                    </button>
+                  </div>
+                  {isExpanded && (
+                    <div className="rounded-lg border border-line bg-surface-container-low p-3 text-xs text-ink">
+                      <p><span className="font-semibold text-muted">Category:</span> {rec.categoryLabel}</p>
+                      <p><span className="font-semibold text-muted">Reason:</span> {rec.reasonLabel}</p>
+                      <p><span className="font-semibold text-muted">Destination:</span> {rec.destination}</p>
+                      <p><span className="font-semibold text-muted">Migration Date:</span> {rec.dateLabel}</p>
+                    </div>
+                  )}
                 </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="font-outfit text-a-body-lg-medium text-ink truncate">
-                    {x("Rohan Tukaram Patil")}
-                  </span>
-                  <span className="font-outfit text-a-body-md text-muted truncate">
-                    {x("Child 6M–3Y • 18 Nov 2024")}
-                  </span>
-                </div>
-              </div>
-              <span className="px-2.5 py-1 rounded-full bg-error-container text-on-error-container font-outfit text-a-label-sm shrink-0">
-                {x("Migrated Out")}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2 p-4 rounded-xl bg-surface-container-lowest text-ink shadow-sm" style={{ backgroundColor: "rgb(255, 255, 255)", border: "1px solid rgb(229, 231, 235)", borderRadius: "8px", boxShadow: "none" }}>
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-secondary-container text-on-secondary-container font-outfit text-a-headline-sm flex items-center justify-center shrink-0">
-                  M
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="font-outfit text-a-body-lg-medium text-ink truncate">
-                    {x("Meena Rajesh Alam")}
-                  </span>
-                  <span className="font-outfit text-a-body-md text-muted truncate">
-                    {x("Pregnant Woman • 12 Nov 2024")}
-                  </span>
-                </div>
-              </div>
-              <span className="px-2.5 py-1 rounded-full bg-error-container text-on-error-container font-outfit text-a-label-sm shrink-0">
-                {x("Migrated Out")}
-              </span>
-            </div>
+              );
+            })}
           </div>
         </div>
       </main>
@@ -375,6 +623,9 @@ function MigratedOut() {
 export function MoveToLactatingPage() {
   const x = useWords();
   const { navigate, toast } = useStitch();
+  const principal = usePrincipal();
+  const [params] = useSearchParams();
+  const wantedWoman = params.get("woman");
   const [women, setWomen] = useState<WomanAdolescentRecord[]>([]);
   const [selectedPid, setSelectedPid] = useState("");
   const today = toDateKey(new Date());
@@ -388,12 +639,34 @@ export function MoveToLactatingPage() {
   useEffect(() => {
     void phase3Client
       .listWomen("PREGNANT")
-      .then((list) => {
-        setWomen(list);
-        if (list.length > 0) setSelectedPid(list[0].pseudonym_id);
-      })
-      .catch(() => setWomen([]));
-  }, []);
+      .catch(() => [] as WomanAdolescentRecord[])
+      .then((remoteList) => {
+        const merged = new Map<string, WomanAdolescentRecord>();
+        for (const w of remoteList) merged.set(w.pseudonym_id, w);
+        if (principal) {
+          for (const lw of readWomen(principal)) {
+            if (lw.category !== "pregnant" || merged.has(lw.id)) continue;
+            merged.set(lw.id, {
+              pseudonym_id: lw.id,
+              category: "PREGNANT",
+              full_name: lw.name,
+              dob: lw.dob,
+              awc_id: principal.awc_id ?? "",
+              village_lgd_code: principal.village_lgd_code ?? "",
+              status: "ACTIVE",
+              school_going_flag: lw.school !== "no",
+            });
+          }
+        }
+        const combined = [...merged.values()];
+        setWomen(combined);
+        if (wantedWoman && combined.some((w) => w.pseudonym_id === wantedWoman)) {
+          setSelectedPid(wantedWoman);
+        } else if (combined.length > 0) {
+          setSelectedPid(combined[0].pseudonym_id);
+        }
+      });
+  }, [principal, wantedWoman]);
 
   const deliveryInvalid = !deliveryDate || deliveryDate > today || deliveryDate < minDate;
 
@@ -414,6 +687,14 @@ export function MoveToLactatingPage() {
         baby_sex: babyName.trim() ? babySex : undefined,
         outcome_notes: outcomeNotes.trim() || undefined,
       });
+      if (principal) {
+        writeWomen(
+          principal,
+          readWomen(principal).map((item) =>
+            item.id === selectedPid ? { ...item, category: "lactating" as const, babyDob: deliveryDate } : item,
+          ),
+        );
+      }
       toast(`Moved to Lactating: ${res.mother_pseudonym_id}`);
       setWomen((prev) => prev.filter((w) => w.pseudonym_id !== selectedPid));
       setBabyName("");
@@ -554,6 +835,9 @@ export function CategoryChangesPage() {
         </div>
       </header>
       <main className="flex flex-col flex-1 px-4 py-4 gap-3">
+        <div className="rounded-xl bg-[#E6F7F8] border border-[#0B7F8A]/20 p-3 text-sm text-ink">
+          Shows beneficiaries approaching an age milestone (for example, turning 6 months or 3 years) so their nutrition scheme transitions smoothly on time.
+        </div>
         {loading ? (
           <p className="text-muted">Loading...</p>
         ) : items.length === 0 ? (
@@ -566,10 +850,11 @@ export function CategoryChangesPage() {
               <div>
                 <p className="font-bold">{it.pseudonym_id}</p>
                 <p className="text-sm text-muted">
-                  {it.current_band} → {it.upcoming_band} ({it.age_months}m)
+                  Age {it.age_months} months · Moving from {it.current_band === "6m-3y" ? "Take-Home Ration (6m–3y)" : it.current_band} to{" "}
+                  {it.upcoming_band === "3-6y" ? "Preschool & Hot Meals (3–6y)" : it.upcoming_band}
                 </p>
               </div>
-              <span className="rounded-full bg-[#E6F7F8] text-[#0B7F8A] px-3 py-1 text-sm font-bold">
+              <span className="shrink-0 rounded-full bg-[#E6F7F8] text-[#0B7F8A] px-3 py-1 text-sm font-bold">
                 {it.days_to_transition >= 0 ? `In ${it.days_to_transition}d` : `${Math.abs(it.days_to_transition)}d ago`}
               </span>
             </div>
@@ -612,6 +897,9 @@ export function TenurePage() {
         </div>
       </header>
       <main className="flex flex-col flex-1 px-4 py-4 gap-3">
+        <div className="rounded-xl bg-[#E6F7F8] border border-[#0B7F8A]/20 p-3 text-sm text-ink">
+          Lists closed records for children who turned 6 years old (exited ICDS) or beneficiaries who migrated out, while keeping past growth records safe.
+        </div>
         {loading ? (
           <p className="text-muted">Loading...</p>
         ) : items.length === 0 ? (

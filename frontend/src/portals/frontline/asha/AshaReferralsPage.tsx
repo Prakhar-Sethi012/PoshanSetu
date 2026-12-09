@@ -11,8 +11,11 @@ import type {
   CaseListResponse,
   CaseReferralQrResponse,
   ConsentHistoryResponse,
+  CrossPortalConvergenceResponse,
   MeasurementListResponse,
 } from "../../../api/types";
+import { usePrincipal } from "../../../core/auth/AuthContext";
+import { readJson, scopedKey, writeJson } from "../../../core/storage";
 import { Choices, Notice, Tag, TextField } from "../../../core/ui/forms";
 import { Icon } from "../../../core/ui/Icon";
 import { Empty, FieldError, Header, LanguageSelect, Main, Screen, SectionTitle } from "../../../core/ui/layout";
@@ -29,7 +32,8 @@ const BARRIERS: EscortBarrierReason[] = [
 ];
 
 export default function AshaReferralsPage() {
-  const { t } = useTranslation("common");
+  const { t } = useTranslation(["common", "errors"]);
+  const principal = usePrincipal();
   const portal = usePortalState();
   const toast = useToast();
   const submit = useSubmit();
@@ -38,6 +42,23 @@ export default function AshaReferralsPage() {
   const [barrier, setBarrier] = useState<EscortBarrierReason>("TRANSPORT_UNAVAILABLE");
   const [delayNote, setDelayNote] = useState("");
   const [expandedCaseId, setExpandedCaseId] = useState<string | null>(null);
+
+  type DropAction = "visit" | "away" | "relink";
+  const dropKey = scopedKey(principal, "dropoff_actions");
+  const [dropDone, setDropDone] = useState<Record<string, DropAction>>(() => readJson(dropKey, {}));
+  const markDrop = (pid: string, action: DropAction) => {
+    const next = { ...dropDone, [pid]: action };
+    if (!writeJson(dropKey, next)) return toast(t("storage", { ns: "errors" }));
+    setDropDone(next);
+    toast(t(`asha.dropoff_${action}_done`));
+  };
+
+  const [dropoffsRes] = useLoad("asha-referrals-dropoffs", () =>
+    apiClient
+      .get<CrossPortalConvergenceResponse>("/api/v1/analytics/cross-portal-dropoffs")
+      .catch(() => null),
+  );
+  const convergence = dropoffsRes.state === "ok" ? dropoffsRes.data : null;
 
   const [result, reload] = useLoad("asha-referrals", async () => {
     const casesRes = await apiClient.get<CaseListResponse>("/api/v1/cases?limit=200");
@@ -327,6 +348,37 @@ export default function AshaReferralsPage() {
             });
           }}
         </LoadView>
+
+        {convergence && convergence.alerts.length > 0 && (
+          <>
+            <SectionTitle icon="warning">{t("asha.cross_portal_gaps")}</SectionTitle>
+            {convergence.alerts.map((alert) => (
+              <article key={alert.pseudonym_id} className="card flex flex-col gap-1.5 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold">{alert.pseudonym_id}</span>
+                  <Tag tone="danger">{alert.days_since_rch_event}d overdue</Tag>
+                </div>
+                <p className="text-sm text-muted">{alert.assigned_frontline_workflow}</p>
+                {dropDone[alert.pseudonym_id] ? (
+                  <Tag tone="ok">{t(`asha.dropoff_${dropDone[alert.pseudonym_id]}_done`)}</Tag>
+                ) : (
+                  <div className="mt-1 grid gap-2">
+                    {(["visit", "away", "relink"] as const).map((action) => (
+                      <button
+                        key={action}
+                        type="button"
+                        className="btn-outline min-h-[44px] text-sm"
+                        onClick={() => markDrop(alert.pseudonym_id, action)}
+                      >
+                        {t(`asha.dropoff_${action}`)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </article>
+            ))}
+          </>
+        )}
       </Main>
     </Screen>
   );

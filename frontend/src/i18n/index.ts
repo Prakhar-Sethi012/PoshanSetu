@@ -37,9 +37,23 @@ export const resources = {
   },
 } as const;
 
+function readInitialLanguage(): string {
+  try {
+    const raw = typeof window !== "undefined" ? window.localStorage.getItem("ps:settings") : null;
+    if (!raw) return "mr";
+    const parsed = JSON.parse(raw) as { language?: unknown };
+    if (typeof parsed.language === "string" && parsed.language in resources) {
+      return parsed.language;
+    }
+  } catch {
+    // Ignore storage read errors in restricted contexts or SSR/tests.
+  }
+  return "mr";
+}
+
 void i18n.use(initReactI18next).init({
   resources,
-  lng: "mr",
+  lng: readInitialLanguage(),
   fallbackLng: "en",
   ns: ["common", "clinical", "consent", "errors"],
   defaultNS: "common",

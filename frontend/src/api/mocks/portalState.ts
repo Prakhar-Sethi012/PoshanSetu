@@ -11,6 +11,9 @@
  */
 
 import { useSyncExternalStore } from "react";
+import { readJson, writeJson } from "../../core/storage";
+
+const VHSND_STORAGE_KEY = "ps:shared:vhsnd-mobilized";
 
 export type EscortStatus = "PENDING" | "ACCOMPANIED" | "DELAYED";
 
@@ -160,7 +163,8 @@ export interface PortalSessionState {
 }
 
 function createInitialState(): PortalSessionState {
-  return {
+  const savedMobilized = readJson<Record<string, boolean>>(VHSND_STORAGE_KEY, {});
+  const initial: PortalSessionState = {
     escorts: {
       "CASE-GDC-001": {
         case_id: "CASE-GDC-001",
@@ -295,6 +299,12 @@ function createInitialState(): PortalSessionState {
     ],
     awwFlags: [],
     muacScreenings: [],
+  };
+  return {
+    ...initial,
+    vhsndDue: initial.vhsndDue.map((row) =>
+      row.id in savedMobilized ? { ...row, mobilized: Boolean(savedMobilized[row.id]) } : row,
+    ),
   };
 }
 
@@ -431,14 +441,25 @@ export function completeAshaVisit(
   notify();
 }
 
-export function toggleVhsndMobilized(id: string): void {
+export function toggleVhsndMobilized(id: string, explicitValue?: boolean): void {
+  const nextDue = state.vhsndDue.map((row) =>
+    row.id === id
+      ? { ...row, mobilized: explicitValue !== undefined ? explicitValue : !row.mobilized }
+      : row,
+  );
+  const stored = readJson<Record<string, boolean>>(VHSND_STORAGE_KEY, {});
+  const target = nextDue.find((row) => row.id === id);
+  const nextValue = explicitValue !== undefined ? explicitValue : target ? target.mobilized : !stored[id];
+  writeJson(VHSND_STORAGE_KEY, { ...stored, [id]: nextValue });
   state = {
     ...state,
-    vhsndDue: state.vhsndDue.map((row) =>
-      row.id === id ? { ...row, mobilized: !row.mobilized } : row,
-    ),
+    vhsndDue: nextDue,
   };
   notify();
+}
+
+export function getStoredVhsndMobilizedMap(): Record<string, boolean> {
+  return readJson<Record<string, boolean>>(VHSND_STORAGE_KEY, {});
 }
 
 export function addAwwNewCaseFlag(item: Omit<AwwNewCaseFlag, "flag_id" | "created_at">): AwwNewCaseFlag {

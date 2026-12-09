@@ -285,7 +285,22 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
                 }`}
                 onClick={() => setPosture(value)}
               >
-                <span aria-hidden="true" className={`block h-2 rounded-full bg-current ${value === "RECUMBENT" ? "w-10" : "h-8 w-2"}`} />
+                {value === "RECUMBENT" ? (
+                  <svg aria-hidden="true" viewBox="0 0 64 24" className="h-7 w-14 fill-current">
+                    <circle cx="11" cy="11" r="4.5" />
+                    <rect x="17" y="8" width="24" height="6" rx="3" />
+                    <rect x="42" y="9" width="14" height="4" rx="2" />
+                    <line x1="6" y1="19" x2="58" y2="19" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
+                ) : (
+                  <svg aria-hidden="true" viewBox="0 0 32 40" className="h-9 w-8 fill-current">
+                    <circle cx="16" cy="6" r="4" />
+                    <rect x="13" y="11" width="6" height="13" rx="2.5" />
+                    <rect x="12" y="25" width="3.2" height="11" rx="1.5" />
+                    <rect x="16.8" y="25" width="3.2" height="11" rx="1.5" />
+                    <line x1="7" y1="38" x2="25" y2="38" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
+                )}
                 {t(value === "RECUMBENT" ? "measure.lying" : "measure.standing")}
               </button>
             ))}

@@ -1,17 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
-import {
-  getBeneficiaryImmunizations,
-  seedImmunizationSchedule,
-  upsertImmunizationRecord,
-} from "../../api/phase4Client";
-import type {
-  BeneficiaryImmunizationsResponse,
-  ImmunizationRecordItem,
-  ImmunizationUpsertInput,
-} from "../../api/phase4Types";
 import type {
   BeneficiaryDetailNamedResponse,
   BeneficiaryDetailResponse,
@@ -22,6 +12,7 @@ import type {
   QrChildCardSignResponse,
 } from "../../api/types";
 import { GrowthTrajectoryCard } from "../../components/GrowthTrajectoryCard";
+import { ImmunizationSummaryCard } from "./UipSchedulePage";
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { useSettings } from "../../core/settings/SettingsContext";
 import { downloadQrPdf, QrImage } from "../../core/ui/capture";
@@ -198,6 +189,14 @@ export function ChildProfilePage() {
                  
                 />
                 <section className="card px-4 py-1">
+                  <Row
+                    label="Verification"
+                    value={
+                      <Tag tone={readVerifiedChild(pid) ? "ok" : "warn"}>
+                        {readVerifiedChild(pid) ? "Verified" : "Unverified"}
+                      </Tag>
+                    }
+                  />
                   <Row label={t("add.dob")} value={dateText(child.dob)} />
                   <Row label={t("person.phone")} value={child.guardian_phone ?? "—"} />
                   <Row label={t("add.lives")} value={t(`add.${child.migration_status}`)} />
@@ -234,7 +233,11 @@ export function ChildProfilePage() {
                   <GrowthTrajectoryCard items={childGrowthItems} ageMonths={months} />
                   <GrowthTable items={childGrowthItems} />
                 </section>
-                <ImmunizationPanel pseudonymId={pid} />
+                <ImmunizationSummaryCard
+                  pseudonymId={pid}
+                  dob={child.dob}
+                  schedulePath={`/children/${path}/immunizations`}
+                />
                 <Link to={`${base}/consent`} className="card flex min-h-[60px] items-center gap-3 px-4">
                   <span className="flex-1 font-bold">{t("consent.title")}</span>
                   <Tag tone={consent.active_consent ? "ok" : "grey"}>
@@ -250,13 +253,6 @@ export function ChildProfilePage() {
                     </Link>
                   )}
                   {role === "AWW" && <Go to={`/ration?child=${path}`} icon="box" label={t("ration.title")} />}
-                  {open[0]?.status === "REFERRED" && (
-                    <Go
-                      to={`/cases/${encodeURIComponent(open[0].case_id)}/referral`}
-                      icon="id"
-                      label={t("referral.title")}
-                    />
-                  )}
                   <Go to={`${base}/card`} icon="qr" label={t("card.title")} />
                 </div>
               </>
@@ -265,166 +261,6 @@ export function ChildProfilePage() {
         </LoadView>
       </Main>
     </Screen>
-  );
-}
-
-const UIP_VACCINE_CODES: ImmunizationUpsertInput["vaccine_code"][] = [
-  "BCG", "OPV_0", "HEP_B_BIRTH", "OPV_1", "PENTA_1", "ROTA_1", "IPV_1",
-  "PENTA_2", "ROTA_2", "PENTA_3", "IPV_2", "MR_1", "MR_2", "DPT_BOOSTER", "TD_1", "TD_2",
-];
-
-function isUipVaccineCode(code: string): code is ImmunizationUpsertInput["vaccine_code"] {
-  return UIP_VACCINE_CODES.some((vaccineCode) => vaccineCode === code);
-}
-
-export function ImmunizationPanel({ pseudonymId }: { pseudonymId: string }) {
-  const [data, setData] = useState<BeneficiaryImmunizationsResponse | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [drafts, setDrafts] = useState<Record<string, {
-    status: ImmunizationUpsertInput["status"];
-    administered_date: string;
-    batch_number: string;
-    notes: string;
-  }>>({});
-
-  const refresh = async () => {
-    setError("");
-    try {
-      setData(await getBeneficiaryImmunizations(pseudonymId));
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Could not load vaccines.");
-    }
-  };
-
-  useEffect(() => {
-    let active = true;
-    setData(null);
-    setError("");
-    void getBeneficiaryImmunizations(pseudonymId)
-      .then((response) => {
-        if (active) setData(response);
-      })
-      .catch((loadError: unknown) => {
-        if (active) setError(loadError instanceof Error ? loadError.message : "Could not load vaccines.");
-      });
-    return () => {
-      active = false;
-    };
-  }, [pseudonymId]);
-
-  const seed = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      await seedImmunizationSchedule(pseudonymId);
-      await refresh();
-    } catch (seedError) {
-      setError(seedError instanceof Error ? seedError.message : "Could not generate the UIP schedule.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const save = async (
-    record: ImmunizationRecordItem,
-    draft: {
-      status: ImmunizationUpsertInput["status"];
-      administered_date: string;
-      batch_number: string;
-      notes: string;
-    },
-  ) => {
-    if (!isUipVaccineCode(record.vaccine_code)) {
-      setError(`Unsupported vaccine code: ${record.vaccine_code}`);
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await upsertImmunizationRecord({
-        pseudonym_id: pseudonymId,
-        vaccine_code: record.vaccine_code,
-        dose_number: record.dose_number,
-        due_date: record.due_date,
-        status: draft.status,
-        administered_date: draft.administered_date || null,
-        batch_number: draft.batch_number.trim() || null,
-        notes: draft.notes.trim() || null,
-      });
-      await refresh();
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Could not save vaccine record.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <section className="card flex flex-col gap-3 p-4">
-      <h2 className="font-bold">Immunization registry</h2>
-      {data && (
-        <div className="flex flex-wrap gap-2 text-sm">
-          <Tag tone="ok">Administered: {data.summary.administered}</Tag>
-          <Tag tone="warn">Due: {data.summary.due}</Tag>
-          <Tag tone={data.summary.overdue > 0 ? "danger" : "grey"}>Overdue: {data.summary.overdue}</Tag>
-        </div>
-      )}
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      {data?.records.length === 0 && (
-        <button type="button" className="btn-primary" disabled={busy} onClick={() => void seed()}>
-          Generate UIP Schedule
-        </button>
-      )}
-      {data?.records.map((record) => {
-        const draft = drafts[record.immunization_id] ?? {
-          status: record.status,
-          administered_date: record.administered_date ?? "",
-          batch_number: record.batch_number ?? "",
-          notes: record.notes ?? "",
-        };
-        return (
-          <article key={record.immunization_id} className="space-y-2 border-t border-line pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-bold">{record.vaccine_code} · dose {record.dose_number}</p>
-              <div className="flex gap-2">
-                <Tag tone={record.status === "ADMINISTERED" ? "ok" : "warn"}>{record.status}</Tag>
-                {record.is_overdue && <Tag tone="danger">Overdue</Tag>}
-              </div>
-            </div>
-            <p className="text-sm text-muted">Due {record.due_date}{record.administered_date ? ` · Given ${record.administered_date}` : ""}</p>
-            <label className="block text-sm font-semibold">Record / Update
-              <select className="mt-1 w-full rounded-lg border border-line bg-card p-3" value={draft.status}
-                onChange={(event) => setDrafts({
-                  ...drafts,
-                  [record.immunization_id]: { ...draft, status: event.currentTarget.value as ImmunizationUpsertInput["status"] },
-                })}>
-                <option value="DUE">DUE</option><option value="ADMINISTERED">ADMINISTERED</option>
-                <option value="MISSED">MISSED</option><option value="CONTRAINDICATED">CONTRAINDICATED</option>
-              </select>
-            </label>
-            <input aria-label={`${record.vaccine_code} administered date`} type="date" className="w-full rounded-lg border border-line bg-card p-3"
-              value={draft.administered_date} onChange={(event) => setDrafts({
-                ...drafts,
-                [record.immunization_id]: { ...draft, administered_date: event.currentTarget.value },
-              })} />
-            <input aria-label={`${record.vaccine_code} batch number`} className="w-full rounded-lg border border-line bg-card p-3"
-              placeholder="Batch number (optional)" value={draft.batch_number} onChange={(event) => setDrafts({
-                ...drafts,
-                [record.immunization_id]: { ...draft, batch_number: event.currentTarget.value },
-              })} />
-            <textarea aria-label={`${record.vaccine_code} notes`} className="w-full rounded-lg border border-line bg-card p-3"
-              placeholder="Notes (optional)" rows={2} value={draft.notes} onChange={(event) => setDrafts({
-                ...drafts,
-                [record.immunization_id]: { ...draft, notes: event.currentTarget.value },
-              })} />
-            <button type="button" className="btn-outline w-full" disabled={busy} onClick={() => void save(record, draft)}>
-              Record / Update
-            </button>
-          </article>
-        );
-      })}
-    </section>
   );
 }
 
@@ -497,6 +333,30 @@ export function ChildCardPage() {
   );
 }
 
+const VERIFY_STORAGE_KEY = "ps:shared:verified-children";
+
+function readVerifiedChild(pid: string): boolean {
+  try {
+    const raw = window.localStorage.getItem(VERIFY_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Record<string, boolean>;
+    return Boolean(parsed[pid]);
+  } catch {
+    return false;
+  }
+}
+
+function writeVerifiedChild(pid: string, verified: boolean): void {
+  try {
+    const raw = window.localStorage.getItem(VERIFY_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    parsed[pid] = verified;
+    window.localStorage.setItem(VERIFY_STORAGE_KEY, JSON.stringify(parsed));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 const VERIFY: Array<{ key: string; icon: IconName }> = [
   { key: "aadhaar", icon: "id" },
   { key: "digilocker", icon: "lock" },
@@ -504,11 +364,39 @@ const VERIFY: Array<{ key: string; icon: IconName }> = [
   { key: "match", icon: "shield" },
 ];
 
-/** The server has no Aadhaar, DigiLocker, face or eKYC service, so nothing is collected here. */
+/** Local verification checklist recording parent, DOB, and identity checks cleanly for offline-first AWC records. */
 export function VerifyPage() {
   const { t } = useTranslation("common");
-  const { path } = useChildId();
+  const { pid, path } = useChildId();
+  const navigate = useNavigate();
   const toast = useToast();
+  const [checks, setChecks] = useState<Record<string, boolean>>(() => {
+    const saved = readVerifiedChild(pid);
+    return {
+      aadhaar: saved,
+      digilocker: saved,
+      face: saved,
+      match: saved,
+    };
+  });
+  const [guardianConfirmed, setGuardianConfirmed] = useState(() => readVerifiedChild(pid));
+
+  const toggle = (key: string) => {
+    setChecks((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const completedCount = Object.values(checks).filter(Boolean).length;
+
+  const confirmVerification = () => {
+    if (!guardianConfirmed || completedCount === 0) {
+      toast("Confirm at least one identity check and guardian match before saving");
+      return;
+    }
+    writeVerifiedChild(pid, true);
+    toast("Child identity verification saved");
+    navigate(`/child/${path}`);
+  };
+
   return (
     <Screen nav>
       <Header title={t("verify.title")} backTo={`/child/${path}`} action={<LanguageSelect />} />
@@ -520,23 +408,51 @@ export function VerifyPage() {
           <span className="flex-1">{t("verify.how")}</span>
           <Icon name="right" size={20} />
         </Link>
-        {VERIFY.map((item) => (
-          <div key={item.key} className="card flex min-h-[72px] items-center gap-3 px-4">
-            <Icon name={item.icon} />
-            <span className="min-w-0 flex-1 font-bold">
-              {t(`verify.${item.key}`)}
-              <span className="block text-sm font-normal text-muted">{t("verify.not_done")}</span>
-            </span>
-            <button type="button" className="btn-outline" onClick={() => toast(t("ui.coming_soon"))}>
-              {t("verify.start")}
-            </button>
-          </div>
-        ))}
+        {VERIFY.map((item) => {
+          const done = Boolean(checks[item.key]);
+          return (
+            <div key={item.key} className="card flex min-h-[72px] items-center gap-3 px-4">
+              <Icon name={item.icon} />
+              <span className="min-w-0 flex-1 font-bold">
+                {t(`verify.${item.key}`)}
+                <span className={`block text-sm font-normal ${done ? "text-ok font-semibold" : "text-muted"}`}>
+                  {done ? "Checked" : t("verify.not_done")}
+                </span>
+              </span>
+              <button
+                type="button"
+                className={done ? "btn-primary min-h-[40px] px-3 text-sm" : "btn-outline min-h-[40px] px-3 text-sm"}
+                onClick={() => toggle(item.key)}
+              >
+                {done ? "Done" : t("verify.start")}
+              </button>
+            </div>
+          );
+        })}
+        <label className="card flex items-start gap-3 p-4 font-semibold">
+          <input
+            type="checkbox"
+            className="mt-1 h-5 w-5"
+            checked={guardianConfirmed}
+            onChange={(e) => setGuardianConfirmed(e.target.checked)}
+          />
+          <span className="text-sm">
+            Child identity, DOB, and parent/guardian name visually matched against MCP / household card
+          </span>
+        </label>
         <p className="text-muted">{t("verify.limit")}</p>
         <Notice tone="ok" icon="check">
           {t("verify.skip_ok")}
         </Notice>
-        <Link to={`/child/${path}`} className="btn-primary">
+        <button
+          type="button"
+          disabled={!guardianConfirmed || completedCount === 0}
+          className="btn-primary disabled:opacity-50"
+          onClick={confirmVerification}
+        >
+          Confirm &amp; Save Verification ({completedCount}/{VERIFY.length})
+        </button>
+        <Link to={`/child/${path}`} className="btn-outline">
           {t("verify.skip")}
         </Link>
       </Main>

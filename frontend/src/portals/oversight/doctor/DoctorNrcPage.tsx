@@ -19,6 +19,7 @@ import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { useDateText } from "../../frontline/ChildPages";
 import { namesOf } from "../../frontline/people";
+import { isDpdpRestricted } from "./verified";
 
 /** High-risk ANC mothers stay only in the inbox's High-Risk ANC tab, never among the children here. */
 type NrcTab = "nrc" | "cmam" | "watch";
@@ -179,9 +180,12 @@ export default function DoctorNrcPage() {
                   <SectionTitle icon="heart">{t("doctor.card_nrc")}</SectionTitle>
                   {admitted.length === 0 && <Empty>{t("work.none")}</Empty>}
                   {admitted.map((item) => {
-                    const { name, mother } = namesOf(item);
                     const triage = portal.triages[item.case_id];
                     const detail = detailById.get(item.case_id);
+                    const restricted = isDpdpRestricted(item) || (detail ? isDpdpRestricted(detail) : false);
+                    const { name, mother } = restricted
+                      ? { name: item.pseudonym_id, mother: null }
+                      : namesOf(item);
                     const admitKg =
                       detail && "admission_weight_kg" in detail
                         ? detail.admission_weight_kg
@@ -200,7 +204,10 @@ export default function DoctorNrcPage() {
                               {admitKg ? ` · ${admitKg} kg` : ""}
                             </p>
                           </div>
-                          <Tag tone="warn">{t("status.IN_NRC_CARE")}</Tag>
+                          <div className="flex flex-col items-end gap-1">
+                            <Tag tone="warn">{t("status.IN_NRC_CARE")}</Tag>
+                            {restricted && <Tag tone="grey">DPDP Restricted</Tag>}
+                          </div>
                         </div>
                         <Link
                           to={`/doctor/discharge/${encodeURIComponent(item.case_id)}`}
@@ -221,7 +228,10 @@ export default function DoctorNrcPage() {
                   <SectionTitle icon="list">{t("doctor.tab_cmam")}</SectionTitle>
                   {cmamCases.length === 0 && <Empty>{t("work.none")}</Empty>}
                   {cmamCases.map((item) => {
-                    const { name, mother } = namesOf(item);
+                    const restricted = isDpdpRestricted(item);
+                    const { name, mother } = restricted
+                      ? { name: item.pseudonym_id, mother: null }
+                      : namesOf(item);
                     const triage = portal.triages[item.case_id];
                     const growth = cmamGrowth.get(item.case_id) ?? [];
                     const weights = growth.filter((m) => m.weight_kg !== null).slice(0, 3).reverse();
@@ -240,11 +250,15 @@ export default function DoctorNrcPage() {
                               <p className="text-sm text-muted">{t("person.mother", { name: mother })}</p>
                             )}
                             <p className="text-xs text-muted">
-                              {triage?.cmam_dosage ?? t("doctor.tab_cmam")}
+                              {item.pseudonym_id}
+                              {triage?.cmam_dosage ? ` · ${triage.cmam_dosage}` : ` · ${t("doctor.tab_cmam")}`}
                               {triage?.followup_date ? ` · ${t("doctor.next_visit")}: ${dateText(triage.followup_date)}` : ""}
                             </p>
                           </div>
-                          <Tag tone="grey">{t("status.IN_FOLLOWUP")}</Tag>
+                          <div className="flex flex-col items-end gap-1">
+                            <Tag tone="grey">{t("status.IN_FOLLOWUP")}</Tag>
+                            {restricted && <Tag tone="grey">DPDP Restricted</Tag>}
+                          </div>
                         </div>
                         <dl className="grid grid-cols-3 gap-2 text-center">
                           <div className="rounded-xl bg-canvas p-2">
@@ -368,7 +382,10 @@ export default function DoctorNrcPage() {
                   <SectionTitle icon="calendar">{t("doctor.card_watch")}</SectionTitle>
                   {timelines.length === 0 && <Empty>{t("work.none")}</Empty>}
                   {timelines.map(({ caseItem, timeline }) => {
-                    const { name, mother } = namesOf(caseItem);
+                    const restricted = isDpdpRestricted(caseItem);
+                    const { name, mother } = restricted
+                      ? { name: caseItem.pseudonym_id, mother: null }
+                      : namesOf(caseItem);
                     const careNote = portal.counterReferrals[caseItem.case_id];
                     // Which day of the 60-day watch the child is on, counted from discharge (Day 15 visit minus 15 days).
                     const first = timeline?.tasks[0];
@@ -384,6 +401,7 @@ export default function DoctorNrcPage() {
                             )}
                           </div>
                           <span className="flex shrink-0 flex-col items-end gap-1">
+                            {restricted && <Tag tone="grey">DPDP Restricted</Tag>}
                             {watchDay !== null && (
                               <span className="rounded-full bg-brand-dark px-3 py-1 text-sm font-bold text-white">
                                 {t("doctor.watch_day", { day: watchDay })}

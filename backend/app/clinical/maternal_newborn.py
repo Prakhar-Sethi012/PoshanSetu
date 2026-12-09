@@ -64,7 +64,7 @@ class MaternalAncInput(BaseModel):
     visit_date: date
     gestational_week: int | None = Field(default=None, ge=1, le=45)
     pregnancy_week: int | None = Field(default=None, ge=1, le=45)
-    hb_g_dl: float | None = Field(default=None, ge=1.0, le=25.0)
+    hb_g_dl: float | None = Field(default=None, ge=2.0, le=25.0)
     anc_weight_kg: float | None = Field(default=None, ge=30.0, le=150.0)
     prior_anc_weight_kg: float | None = Field(default=None, ge=30.0, le=150.0)
     prior_visit_date: date | None = None
@@ -91,6 +91,11 @@ class MaternalAncInput(BaseModel):
             gestational_week=effective_week,
             visit_date=self.visit_date,
         )
+        if self.anc_weight_kg is not None and self.prior_anc_weight_kg is not None:
+            if abs(self.anc_weight_kg - self.prior_anc_weight_kg) > 20.0:
+                raise ValueError(
+                    "Implausible maternal weight change (>20 kg difference between visits) — re-check scale reading"
+                )
         return self
 
 

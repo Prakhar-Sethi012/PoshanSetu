@@ -8,7 +8,7 @@ import type { CaseDetail, CaseListResponse } from "../../api/types";
 import { DoNowChecklistCard } from "../../components/DoNowChecklistCard";
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { errorKey } from "../../core/errors";
-import { Notice, PersonCard, Tag, TextField } from "../../core/ui/forms";
+import { CheckRow, Notice, PersonCard, Tag, TextField } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
 import { Header, LanguageSelect, Main, Screen, SectionTitle, Empty } from "../../core/ui/layout";
 import { HoldButton, PhotoProof, type Photo } from "../../core/ui/proof";
@@ -117,6 +117,14 @@ export function HomeVisitsPage() {
   );
 }
 
+const VISIT_SYMPTOMS = [
+  "Fever / hypothermia",
+  "Fast breathing / chest indrawing",
+  "Poor feeding / refusal to breastfeed",
+  "Diarrhoea / vomiting",
+  "Visible swelling / lethargy",
+];
+
 /** One home visit. The photo taken at the home proves the visit; the phone's location is added when it allows. */
 export function HomeVisitPage() {
   const { t } = useTranslation(["common", "errors"]);
@@ -127,6 +135,9 @@ export function HomeVisitPage() {
   const [checks, setChecks] = useState<string[]>([]);
   // One photo at the home is enough; the weight is typed, never filled in.
   const [weight, setWeight] = useState("");
+  const [issueStatus, setIssueStatus] = useState<"none" | "issue" | null>(null);
+  const [noIssueConfirmed, setNoIssueConfirmed] = useState(false);
+  const [selectedSymptoms, setSelectedSymptoms] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const [needPhoto, setNeedPhoto] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -164,6 +175,17 @@ export function HomeVisitPage() {
       }
       const checklistJson = Object.fromEntries(CHECKS.map((c) => [c, checks.includes(c)]));
       const coords = place && typeof place === "object" ? place : null;
+      const issueSummary =
+        issueStatus === "issue"
+          ? [
+              selectedSymptoms.length > 0 ? `Symptoms: ${selectedSymptoms.join(", ")}` : "",
+              notes.trim(),
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : issueStatus === "none"
+            ? "No issues confirmed"
+            : null;
       await phase3Client.saveHomeVisit({
         pseudonym_id: pseudonymId,
         case_id: caseId,
@@ -171,7 +193,7 @@ export function HomeVisitPage() {
         photo_media_id: photoMediaId,
         gps_lat: coords?.lat ?? null,
         gps_lon: coords?.lng ?? null,
-        notes: notes.trim() || null,
+        notes: issueSummary,
       });
       setSaved(true);
     } catch (error) {
@@ -286,15 +308,118 @@ export function HomeVisitPage() {
                         })}
                       </div>
                     </fieldset>
-                    <TextField label={t("close.notes")} maxLength={500} value={notes} onChange={(event) => setNotes(event.target.value)} />
+                    <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-3">
+                      <p className="font-semibold">Health Check Outcome</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          aria-pressed={issueStatus === "none"}
+                          className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 px-2 font-semibold ${
+                            issueStatus === "none"
+                              ? "border-transparent bg-green-700 text-white"
+                              : "border-line bg-card"
+                          }`}
+                          onClick={() => {
+                            setIssueStatus("none");
+                            setNoIssueConfirmed(false);
+                            setSelectedSymptoms([]);
+                            setNotes("");
+                          }}
+                        >
+                          <Icon name="check" size={18} />
+                          No issues
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={issueStatus === "issue"}
+                          className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 px-2 font-semibold ${
+                            issueStatus === "issue"
+                              ? "border-transparent bg-red-700 text-white"
+                              : "border-line bg-card"
+                          }`}
+                          onClick={() => {
+                            setIssueStatus("issue");
+                            setNoIssueConfirmed(false);
+                          }}
+                        >
+                          <Icon name="warning" size={18} />
+                          Issues found
+                        </button>
+                      </div>
+                      {issueStatus === "none" && (
+                        noIssueConfirmed ? (
+                          <p className="flex items-center gap-2 text-sm font-semibold text-ok">
+                            <Icon name="check" size={18} />
+                            No issues — confirmed.
+                          </p>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={() => setNoIssueConfirmed(true)}
+                          >
+                            <Icon name="check" size={18} />
+                            Confirm No Issues
+                          </button>
+                        )
+                      )}
+                      {issueStatus === "issue" && (
+                        <div className="flex flex-col gap-2">
+                          <div className="flex flex-col gap-1.5">
+                            {VISIT_SYMPTOMS.map((symptom) => (
+                              <CheckRow
+                                key={symptom}
+                                label={symptom}
+                                checked={selectedSymptoms.includes(symptom)}
+                                onChange={(checked) =>
+                                  setSelectedSymptoms((prev) =>
+                                    checked
+                                      ? [...prev, symptom]
+                                      : prev.filter((item) => item !== symptom),
+                                  )
+                                }
+                              />
+                            ))}
+                          </div>
+                          <label className="flex flex-col gap-1 text-sm font-semibold">
+                            <span>
+                              Issues description <span className="text-danger">*</span>
+                            </span>
+                            <textarea
+                              required
+                              className="field min-h-[80px] py-2"
+                              maxLength={500}
+                              placeholder="Describe the issues found during the home visit..."
+                              value={notes}
+                              onChange={(event) => setNotes(event.target.value)}
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
                   </fieldset>
                 </section>
                 <HoldButton
                   label={t("case.save_visit")}
                   icon="check"
-                  disabled={!photo || checks.length < CHECKS.length}
+                  disabled={
+                    !photo ||
+                    checks.length < CHECKS.length ||
+                    (issueStatus === "none" && !noIssueConfirmed) ||
+                    (issueStatus === "issue" && notes.trim().length === 0)
+                  }
                   onDone={() => void save(item.pseudonym_id)}
                 />
+                {photo && issueStatus === "issue" && notes.trim().length === 0 && (
+                  <p className="text-center text-sm font-semibold text-danger">
+                    Enter an issues description before saving.
+                  </p>
+                )}
+                {photo && issueStatus === "none" && !noIssueConfirmed && (
+                  <p className="text-center text-sm text-muted">
+                    Tap Confirm No Issues before saving.
+                  </p>
+                )}
                 {photo && checks.length < CHECKS.length && (
                   <p className="text-center text-sm text-muted">{t("visit.tick_all")}</p>
                 )}

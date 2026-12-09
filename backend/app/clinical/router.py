@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+import re
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -92,33 +93,35 @@ def _parse_bp_pair(
                 status_code=422,
                 detail="Both bp_systolic and bp_diastolic must be provided together",
             )
+        if not (60 <= bp_systolic <= 260 and 30 <= bp_diastolic <= 160) or bp_systolic <= bp_diastolic:
+            raise HTTPException(
+                status_code=422,
+                detail="BP values must satisfy 60 <= systolic <= 260, 30 <= diastolic <= 160, and systolic > diastolic",
+            )
         return f"{bp_systolic}/{bp_diastolic}", bp_systolic, bp_diastolic
     if not bp_mmhg or not bp_mmhg.strip():
         return None, None, None
     cleaned = bp_mmhg.strip()
-    if "/" not in cleaned:
+    bp_match = re.fullmatch(r"(\d{2,3})\s*/\s*(\d{2,3})", cleaned)
+    if not bp_match:
         raise HTTPException(
             status_code=422,
             detail="bp_mmhg must be formatted as systolic/diastolic (e.g. 120/80)",
         )
-    try:
-        sys_str, dia_str = cleaned.split("/", 1)
-        sys_val = int(sys_str.strip())
-        dia_val = int(dia_str.strip())
-    except ValueError as exc:
+    sys_val = int(bp_match.group(1))
+    dia_val = int(bp_match.group(2))
+    if not (60 <= sys_val <= 260 and 30 <= dia_val <= 160) or sys_val <= dia_val:
         raise HTTPException(
             status_code=422,
-            detail="bp_mmhg must contain numeric systolic/diastolic values",
-        ) from exc
-    if not (50 <= sys_val <= 300 and 30 <= dia_val <= 200):
-        raise HTTPException(status_code=422, detail="bp_mmhg values out of clinical range")
+            detail="bp_mmhg values must satisfy 60 <= systolic <= 260, 30 <= diastolic <= 160, and systolic > diastolic",
+        )
     return f"{sys_val}/{dia_val}", sys_val, dia_val
 
 
 class AppetiteTestRequest(BaseModel):
     weight_kg: float = Field(ge=0.3, le=60.0)
     age_months: float | None = Field(default=None, ge=0.0, le=72.0)
-    consumed_g: float = Field(ge=0.0, le=500.0)
+    consumed_g: float = Field(ge=0.0, le=92.0)
     passed: bool | None = None
     appetite_passed: bool | None = None
     pseudonym_id: str | None = Field(default=None, max_length=64)
@@ -141,7 +144,7 @@ class MaternalVisitRequest(BaseModel):
     lmp_date: date | None = None
     gestational_week: int | None = Field(default=None, ge=1, le=45)
     pregnancy_week: int | None = Field(default=None, ge=1, le=45)
-    hb_g_dl: float | None = Field(default=None, ge=2.0, le=20.0)
+    hb_g_dl: float | None = Field(default=None, ge=2.0, le=25.0)
     weight_kg: float | None = Field(default=None, ge=30.0, le=150.0)
     bp_mmhg: str | None = Field(default=None, max_length=16)
     ifa_compliant: bool | None = None
@@ -158,6 +161,16 @@ class MaternalVisitRequest(BaseModel):
             gestational_week=self.gestational_week,
             visit_date=ref_date,
         )
+        if self.bp_mmhg is not None and self.bp_mmhg.strip():
+            match = re.fullmatch(r"(\d{2,3})\s*/\s*(\d{2,3})", self.bp_mmhg.strip())
+            if not match:
+                raise ValueError("bp_mmhg must follow systolic/diastolic format (e.g. 120/80)")
+            sys_v, dia_v = int(match.group(1)), int(match.group(2))
+            if not (60 <= sys_v <= 260 and 30 <= dia_v <= 160) or sys_v <= dia_v:
+                raise ValueError(
+                    "bp_mmhg must satisfy 60 <= systolic <= 260, 30 <= diastolic <= 160, and systolic > diastolic"
+                )
+            self.bp_mmhg = f"{sys_v}/{dia_v}"
         return self
 
 
@@ -205,10 +218,10 @@ class AncInterventionRequest(BaseModel):
     clinical_notes: str | None = Field(default=None, max_length=1500)
     referral_reason: str | None = Field(default=None, max_length=500)
     gestational_week: int | None = Field(default=None, ge=1, le=45)
-    hb_g_dl: float | None = Field(default=None, ge=2.0, le=20.0)
+    hb_g_dl: float | None = Field(default=None, ge=2.0, le=25.0)
     bp_mmhg: str | None = Field(default=None, max_length=16)
-    bp_systolic: int | None = Field(default=None, ge=50, le=300)
-    bp_diastolic: int | None = Field(default=None, ge=30, le=200)
+    bp_systolic: int | None = Field(default=None, ge=60, le=260)
+    bp_diastolic: int | None = Field(default=None, ge=30, le=160)
     doctor_confirmed: bool | None = None
     unresolved_critical_flags: list[str] | None = None
 

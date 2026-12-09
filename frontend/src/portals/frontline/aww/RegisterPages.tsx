@@ -143,34 +143,12 @@ function WomanForm({ category }: { category: WomanCategory }) {
 
   const handlePregnancyWeekChange = (value: string) => {
     setPregnancyWeek(value);
-    const trimmed = value.trim();
-    if (!trimmed) {
-      setMaternalErrors(validateMaternalFields(ancWeight, value, lmpDate));
-      return;
-    }
-    const wk = Number(trimmed);
-    if (Number.isInteger(wk) && wk >= 4 && wk <= 43) {
-      const syncedLmp = shiftDay(today, -wk * 7);
-      setLmpDate(syncedLmp);
-      setMaternalErrors(validateMaternalFields(ancWeight, value, syncedLmp));
-    } else {
-      setMaternalErrors(validateMaternalFields(ancWeight, value, lmpDate));
-    }
+    setMaternalErrors(validateMaternalFields(ancWeight, value, lmpDate));
   };
 
   const handleLmpDateChange = (value: string) => {
     setLmpDate(value);
-    if (value && value >= lmpMin && value <= lmpMax) {
-      const diffWeeks = Math.round(
-        (new Date(`${today}T00:00:00Z`).getTime() - new Date(`${value}T00:00:00Z`).getTime()) /
-          (7 * 86_400_000),
-      );
-      const nextWeek = diffWeeks >= 4 && diffWeeks <= 43 ? String(diffWeeks) : pregnancyWeek;
-      setPregnancyWeek(nextWeek);
-      setMaternalErrors(validateMaternalFields(ancWeight, nextWeek, value));
-    } else {
-      setMaternalErrors(validateMaternalFields(ancWeight, pregnancyWeek, value));
-    }
+    setMaternalErrors(validateMaternalFields(ancWeight, pregnancyWeek, value));
   };
 
   const save = async () => {
