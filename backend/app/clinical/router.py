@@ -14,6 +14,11 @@ from app.cases.fsm import TERMINAL_STATUSES
 from app.cases.intake import _load_awc_hierarchy_map, _resolve_role_owner
 from app.cases.models import CaseEvent, CaseRecord
 from app.cdpo.models import AwcDirectory
+from app.clinical.do_now import (
+    DoNowChecklistResponse,
+    get_beneficiary_do_now_checklist,
+    get_case_do_now_checklist,
+)
 from app.clinical.engine import (
     ClinicalEvaluateApiRequest,
     evaluate_clinical_measurement,
@@ -913,3 +918,28 @@ async def maternal_lifecycle_exit(
         "beneficiary_status": beneficiary.status,
         "cancelled_followups": cancelled_followups,
     }
+
+
+@router.get("/cases/{case_id}/do-now-checklist", response_model=DoNowChecklistResponse)
+async def get_case_do_now_checklist_endpoint(
+    case_id: str,
+    principal: Principal = Depends(
+        require_role(Role.AWW, Role.ASHA, Role.SUPERVISOR, Role.PHC_MO, Role.CDPO)
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> DoNowChecklistResponse:
+    return await get_case_do_now_checklist(db, principal, case_id)
+
+
+@router.get(
+    "/beneficiaries/{pseudonym_id}/do-now-checklist",
+    response_model=DoNowChecklistResponse,
+)
+async def get_beneficiary_do_now_checklist_endpoint(
+    pseudonym_id: str,
+    principal: Principal = Depends(
+        require_role(Role.AWW, Role.ASHA, Role.SUPERVISOR, Role.PHC_MO, Role.CDPO)
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> DoNowChecklistResponse:
+    return await get_beneficiary_do_now_checklist(db, principal, pseudonym_id)

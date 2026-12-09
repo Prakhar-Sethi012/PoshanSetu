@@ -7,12 +7,15 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.models import OtpChallenge
 from app.auth.otp_store import (
     AuthOtpStore,
     hash_auth_otp,
+    is_staging_master_otp_match,
+    send_otp_sms,
     verify_auth_otp_hash,
 )
 from app.auth.security import create_access_token, hash_mpin, verify_mpin
@@ -26,6 +29,7 @@ from app.beneficiary.models import (
     HouseholdMember,
 )
 from app.beneficiary.schemas import (
+    ActiveOtpItem,
     BeneficiaryAuthResponse,
     BeneficiaryDashboardResponse,
     BeneficiaryDpdpEraseRequest,
@@ -238,7 +242,9 @@ class BeneficiaryService:
             "ben_reg",
             phone10,
             {"otp_hash": hash_auth_otp("ben_reg", phone10, otp)},
+            target_phone=phone10,
         )
+        await send_otp_sms(phone10, otp, "BENEFICIARY_REGISTER")
         return OtpChallengeResponse(
             debug_otp=otp if _should_show_debug_otp() else None
         )
@@ -247,12 +253,16 @@ class BeneficiaryService:
         self, db: AsyncSession, req: BeneficiaryRegisterAccountRequest
     ) -> BeneficiaryAuthResponse:
         phone10 = _normalize_phone(req.phone)
-        pending = await self._otp_store.get_pending_otp("ben_reg", phone10)
-        if not pending or not verify_auth_otp_hash(
-            "ben_reg", phone10, req.otp, str(pending.get("otp_hash", ""))
+        master_ok = is_staging_master_otp_match(req.otp)
+        pending = await self._otp_store.get_pending_otp("ben_reg", phone10, db=db)
+        if not master_ok and (
+            not pending
+            or not verify_auth_otp_hash(
+                "ben_reg", phone10, req.otp, str(pending.get("otp_hash", ""))
+            )
         ):
             raise HTTPException(status_code=401, detail="Invalid or expired OTP")
-        await self._otp_store.delete_pending_otp("ben_reg", phone10)
+        await self._otp_store.delete_pending_otp("ben_reg", phone10, db=db)
 
         phone_hmac = _hmac_phone(phone10)
         await set_system_rls_context(db)
@@ -403,8 +413,12 @@ class BeneficiaryService:
         await self._otp_store.assert_and_mark_cooldown("ben_mob", key)
         otp = f"{secrets.randbelow(900000) + 100000}"
         await self._otp_store.set_pending_otp(
-            "ben_mob", key, {"otp_hash": hash_auth_otp("ben_mob", key, otp)}
+            "ben_mob",
+            key,
+            {"otp_hash": hash_auth_otp("ben_mob", key, otp)},
+            target_phone=phone10,
         )
+        await send_otp_sms(phone10, otp, "BENEFICIARY_MOBILE_CHANGE")
         return OtpChallengeResponse(
             debug_otp=otp if _should_show_debug_otp() else None
         )
@@ -414,12 +428,12 @@ class BeneficiaryService:
     ) -> BeneficiaryProfileResponse:
         phone10 = _normalize_phone(req.new_phone)
         key = f"{principal.user_id}:{phone10}"
-        pending = await self._otp_store.get_pending_otp("ben_mob", key)
+        pending = await self._otp_store.get_pending_otp("ben_mob", key, db=db)
         if not pending or not verify_auth_otp_hash(
             "ben_mob", key, req.otp, str(pending.get("otp_hash", ""))
         ):
             raise HTTPException(status_code=401, detail="Invalid or expired OTP")
-        await self._otp_store.delete_pending_otp("ben_mob", key)
+        await self._otp_store.delete_pending_otp("ben_mob", key, db=db)
 
         await set_system_rls_context(db)
         account = await db.scalar(
@@ -1069,3 +1083,53 @@ class BeneficiaryService:
         await db.commit()
         await db.refresh(ticket)
         return _to_ticket_response(ticket)
+
+    async def get_active_otps(
+        self, db: AsyncSession, principal: Principal
+    ) -> list[ActiveOtpItem]:
+        await set_system_rls_context(db)
+        account = await db.scalar(
+            select(BeneficiaryAuthAccount).where(
+                BeneficiaryAuthAccount.account_id == principal.user_id
+            )
+        )
+        member_pids = list(
+            (
+                await db.scalars(
+                    select(HouseholdMember.pseudonym_id).where(
+                        HouseholdMember.account_id == principal.user_id
+                    )
+                )
+            ).all()
+        )
+        scope_clauses = []
+        if member_pids:
+            scope_clauses.append(OtpChallenge.beneficiary_id.in_(member_pids))
+        if account is not None and account.phone_hmac:
+            scope_clauses.append(OtpChallenge.target_phone == account.phone_hmac)
+        if not scope_clauses:
+            return []
+
+        now = get_now()
+        rows = (
+            await db.scalars(
+                select(OtpChallenge)
+                .where(
+                    OtpChallenge.consumed_at.is_(None),
+                    OtpChallenge.expires_at > now,
+                    OtpChallenge.code.is_not(None),
+                    OtpChallenge.purpose.in_(("DPDP_CONSENT", "HANDOVER_CONFIRM")),
+                    or_(*scope_clauses),
+                )
+                .order_by(OtpChallenge.created_at.desc())
+            )
+        ).all()
+        return [
+            ActiveOtpItem(
+                purpose=row.purpose,
+                code=str(row.code),
+                requested_by=row.requested_by_awc or "Anganwadi Centre",
+                expires_at=row.expires_at,
+            )
+            for row in rows
+        ]

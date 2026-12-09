@@ -14,6 +14,7 @@ import type {
   CdpoWatchAction,
   CdpoWatchActionCreate,
   CdpoWatchListItem,
+  DoNowChecklistResponse,
   DueImmunizationItem,
   ImmunizationRecordItem,
   ImmunizationUpsertInput,
@@ -239,4 +240,15 @@ export function getMaternalTimeline(
       by_child: byChild ? true : undefined,
     })}`,
   );
+}
+
+export function getDoNowChecklist(
+  idOrPseudonym: string,
+  byBeneficiary = false,
+): Promise<DoNowChecklistResponse> {
+  const encoded = encodeURIComponent(idOrPseudonym);
+  const endpoint = byBeneficiary
+    ? `/api/v1/clinical/beneficiaries/${encoded}/do-now-checklist`
+    : `/api/v1/clinical/cases/${encoded}/do-now-checklist`;
+  return apiClient.get<DoNowChecklistResponse>(endpoint);
 }

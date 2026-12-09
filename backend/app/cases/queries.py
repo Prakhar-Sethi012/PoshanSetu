@@ -408,9 +408,9 @@ class CaseQueryService:
         mo_id = await _resolve_role_owner(
             db,
             Role.PHC_MO,
-            awc_id=cases[0].awc_id if cases else "AWC-GDC-001",
-            village_lgd_code=cases[0].village_lgd_code if cases else "538401",
-            sector_id=cases[0].sector_id if cases else "GDC-SEC-01",
+            awc_id=principal.awc_id or (cases[0].awc_id if cases else "AWC-GDC-001"),
+            village_lgd_code=principal.village_lgd_code or (cases[0].village_lgd_code if cases else "538401"),
+            sector_id=principal.sector_id or (cases[0].sector_id if cases else "GDC-SEC-01"),
             block_id=principal.block_id or (cases[0].block_id if cases else "GDC-BLK-01"),
             phc_id=principal.phc_id or (cases[0].phc_id if cases else None) or "PHC-GDC-01",
         )

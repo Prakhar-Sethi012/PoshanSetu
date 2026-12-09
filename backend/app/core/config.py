@@ -54,6 +54,10 @@ _TRACKED_ENV_KEYS = frozenset(
         "DIGEST_FLUSH_INTERVAL_MINUTES",
         "RATE_LIMIT_FAIL_CLOSED",
         "MEDIA_STORAGE_DIR",
+        "TWILIO_ACCOUNT_SID",
+        "TWILIO_AUTH_TOKEN",
+        "TWILIO_FROM_NUMBER",
+        "STAGING_MASTER_OTP",
     }
 )
 
@@ -105,6 +109,10 @@ class Settings(BaseSettings):
     digest_flush_interval_minutes: int = Field(default=240, ge=1, le=1440)
     rate_limit_fail_closed: bool = True
     media_storage_dir: str = str(Path(__file__).resolve().parents[2] / "data" / "media_store")
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_from_number: str = ""
+    staging_master_otp: str = ""
 
     @field_validator("env", mode="before")
     @classmethod

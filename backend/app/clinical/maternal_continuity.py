@@ -31,7 +31,7 @@ async def get_maternal_risk_carry_forward(
     link = await db.scalar(
         select(MotherChildLink)
         .where(MotherChildLink.child_pseudonym_id == child_pseudonym_id)
-        .order_by(MotherChildLink.linked_at.desc())
+        .order_by(MotherChildLink.created_at.desc())
         .limit(1)
     )
     if link is None:
@@ -119,7 +119,7 @@ async def build_maternal_timeline(
         link = await db.scalar(
             select(MotherChildLink)
             .where(MotherChildLink.child_pseudonym_id == target_pseudonym_id)
-            .order_by(MotherChildLink.linked_at.desc())
+            .order_by(MotherChildLink.created_at.desc())
             .limit(1)
         )
         if link is None:
@@ -247,7 +247,7 @@ async def build_maternal_timeline(
     child_link = await db.scalar(
         select(MotherChildLink)
         .where(MotherChildLink.mother_pseudonym_id == mother_id)
-        .order_by(MotherChildLink.linked_at.desc())
+        .order_by(MotherChildLink.created_at.desc())
         .limit(1)
     )
     child_id = (

@@ -409,3 +409,23 @@ export interface MaternalTimelineResponse {
     transitioned_to_0_59m_growth: boolean;
   };
 }
+
+export type DoNowLayer = "PROTOCOL" | "AI_BARRIER";
+
+export interface DoNowChecklistItem {
+  id: string;
+  layer: DoNowLayer;
+  badge_label: string;
+  title: string;
+  instruction: string;
+  priority: "HIGH" | "MEDIUM";
+  completed: boolean;
+}
+
+export interface DoNowChecklistResponse {
+  pseudonym_id: string;
+  case_id: string | null;
+  condition_summary: string;
+  dropout_risk_pct: number | null;
+  items: DoNowChecklistItem[];
+}

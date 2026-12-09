@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
+import { apiClient, ApiError } from "../../api/client";
 import { Icon } from "../../core/ui/Icon";
 import {
   FieldError,
@@ -17,7 +18,6 @@ const STEPS = ["reset.step_mobile", "reset.step_otp", "reset.step_password"];
 
 const newOtp = () => String(Math.floor(100000 + Math.random() * 900000));
 
-/** Demo only: the backend has no password-reset endpoint, so nothing is sent or changed. */
 export default function ResetPasswordPage() {
   const { t } = useTranslation(["common", "errors"]);
   const { persona = "worker" } = useParams();
@@ -30,8 +30,10 @@ export default function ResetPasswordPage() {
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
   const [seconds, setSeconds] = useState(0);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const loginPath = persona === "family" ? "/family/login" : `/login/${persona}`;
+  const useLiveAuthReset = apiClient.getMode() === "live" && persona !== "family";
 
   useEffect(() => {
     if (seconds <= 0) return;
@@ -39,27 +41,55 @@ export default function ResetPasswordPage() {
     return () => window.clearTimeout(timer);
   }, [seconds]);
 
-  const sendOtp = () => {
+  const sendOtp = async (): Promise<boolean> => {
+    if (useLiveAuthReset) {
+      setBusy(true);
+      try {
+        await apiClient.post("/api/v1/auth/forgot-mpin/initiate", {
+          phone_or_login: normalizeLoginId(phone),
+        });
+      } catch (err) {
+        setError(err instanceof ApiError && err.status === 429 ? "unknown" : "phone");
+        setBusy(false);
+        return false;
+      }
+      setBusy(false);
+    }
     setSentOtp(newOtp());
     setOtp("");
     setError(null);
     setSeconds(RESEND_SECONDS);
+    return true;
   };
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
     if (step === 0) {
       if (!isPhone(phone)) return setError("phone");
-      sendOtp();
-      setStep(1);
+      if (await sendOtp()) setStep(1);
     } else if (step === 1) {
-      // No SMS leaves this prototype, so any 6 digits are accepted once an OTP was "sent".
       if (!sentOtp || !/^\d{6}$/.test(otp)) return setError("otp");
       setStep(2);
     } else {
       if (!isMpin(password)) return setError("mpin");
       if (password !== again) return setError("mismatch");
+      if (useLiveAuthReset) {
+        setBusy(true);
+        try {
+          await apiClient.post("/api/v1/auth/reset-mpin", {
+            phone_or_login: normalizeLoginId(phone),
+            otp,
+            new_mpin: password,
+          });
+        } catch {
+          setBusy(false);
+          setError("otp");
+          setStep(1);
+          return;
+        }
+        setBusy(false);
+      }
       toast(t("reset.done"));
       navigate(loginPath, { replace: true });
     }
@@ -130,7 +160,7 @@ export default function ResetPasswordPage() {
             </button>
           </div>
         )}
-        <form onSubmit={submit} noValidate className="card flex flex-col gap-4 p-5">
+        <form onSubmit={(e) => void submit(e)} noValidate className="card flex flex-col gap-4 p-5">
           {step === 0 && (
             <div>
               <label htmlFor="reset-phone" className="mb-2 block font-semibold">
@@ -154,7 +184,7 @@ export default function ResetPasswordPage() {
                   {t("reset.resend_in", { time: `00:${String(seconds).padStart(2, "0")}` })}
                 </p>
               ) : (
-                <button type="button" className="btn-outline" onClick={sendOtp}>
+                <button type="button" className="btn-outline" disabled={busy} onClick={() => void sendOtp()}>
                   {t("reset.resend")}
                 </button>
               )}
@@ -167,7 +197,7 @@ export default function ResetPasswordPage() {
             </>
           )}
           <FieldError id="reset-error">{error && t(error, { ns: "errors" })}</FieldError>
-          <button type="submit" className="btn-primary">
+          <button type="submit" className="btn-primary" disabled={busy}>
             {t(["reset.send_otp", "reset.verify", "reset.save"][step])}
           </button>
         </form>

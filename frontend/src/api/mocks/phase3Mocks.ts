@@ -1,4 +1,5 @@
 import type {
+  ActiveOtpItem,
   AwwRegistrationRequestItem,
   BeneficiaryAuthResponse,
   BeneficiaryDashboardResponse,
@@ -22,6 +23,33 @@ import type {
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const nowIso = () => new Date().toISOString();
+
+interface MockActiveOtpEntry extends ActiveOtpItem {
+  refId: string;
+}
+
+let mockActiveOtps: MockActiveOtpEntry[] = [];
+
+export function setMockActiveOtp(entry: MockActiveOtpEntry): void {
+  mockActiveOtps = [
+    entry,
+    ...mockActiveOtps.filter(
+      (item) => !(item.purpose === entry.purpose && item.refId === entry.refId),
+    ),
+  ];
+}
+
+export function consumeMockActiveOtp(purpose: string, refId?: string): void {
+  mockActiveOtps = mockActiveOtps.filter((item) => {
+    if (item.purpose !== purpose) return true;
+    if (refId && item.refId !== refId) return true;
+    return false;
+  });
+}
+
+export function resetMockActiveOtps(): void {
+  mockActiveOtps = [];
+}
 
 let mockCentreStatus: CentreStatusResponse | null = {
   status_id: "AST-MOCK-01",
@@ -597,6 +625,18 @@ export function handlePhase3Mock(
     if (b.preferred_locale) mockLocale = String(b.preferred_locale);
     if (b.sms_prefs) mockSmsPrefs = { ...mockSmsPrefs, ...(b.sms_prefs as Record<string, boolean>) };
     return handlePhase3Mock("GET", "/api/v1/beneficiary/me");
+  }
+  if (m === "GET" && normalized === "/api/v1/beneficiary/active-otp") {
+    const nowMs = Date.now();
+    mockActiveOtps = mockActiveOtps.filter(
+      (item) => new Date(item.expires_at).getTime() > nowMs,
+    );
+    return mockActiveOtps.map(({ purpose, code, requested_by, expires_at }) => ({
+      purpose,
+      code,
+      requested_by,
+      expires_at,
+    }));
   }
   if (m === "GET" && normalized === "/api/v1/beneficiary/dashboard") {
     return {

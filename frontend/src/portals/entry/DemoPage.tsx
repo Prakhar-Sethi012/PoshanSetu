@@ -18,7 +18,7 @@ const USERS: Array<{ role: Role | null; key: string; demoId?: string }> = [
 
 /** Never available in a real deployment. */
 export function isDemo(): boolean {
-  return apiClient.getMode() === "mock" || import.meta.env.VITE_ENV === "demo";
+  return apiClient.getMode() === "mock" && !import.meta.env.PROD;
 }
 
 export default function DemoPage() {

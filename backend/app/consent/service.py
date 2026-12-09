@@ -7,6 +7,8 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.otp_store import send_otp_sms
+from app.cdpo.models import AwcDirectory
 from app.consent.otp_store import (
     MAX_OTP_ATTEMPTS,
     OTP_TTL_SECONDS,
@@ -136,6 +138,14 @@ class ConsentService:
         otp = f"{secrets.randbelow(1_000_000):06d}"
         otp_hash = hash_consent_otp(req.pseudonym_id, otp)
 
+        awc_row = await db.scalar(
+            select(AwcDirectory).where(AwcDirectory.awc_id == beneficiary.awc_id)
+        )
+        requested_by_awc = (
+            f"{awc_row.awc_name} ({beneficiary.awc_id})"
+            if awc_row is not None and awc_row.awc_name
+            else beneficiary.awc_id
+        )
         await self._otp_store.set_pending_otp(
             req.pseudonym_id,
             {
@@ -148,7 +158,13 @@ class ConsentService:
                 "verified_phone_token": phone_token,
             },
             ttl_seconds=OTP_TTL_SECONDS,
+            db=db,
+            beneficiary_id=req.pseudonym_id,
+            target_phone=phone,
+            code=otp,
+            requested_by_awc=requested_by_awc,
         )
+        await send_otp_sms(phone, otp, "DPDP_CONSENT")
 
         notif_id = await self._notifier.dispatch(
             db,
@@ -195,12 +211,12 @@ class ConsentService:
         if beneficiary is None:
             raise HTTPException(status_code=404, detail="Beneficiary not found")
 
-        pending = await self._otp_store.get_pending_otp(req.pseudonym_id)
+        pending = await self._otp_store.get_pending_otp(req.pseudonym_id, db=db)
         if pending is None:
             raise HTTPException(status_code=400, detail="OTP expired or not initiated")
 
         if not verify_consent_otp_hash(req.pseudonym_id, req.otp, str(pending["otp_hash"])):
-            attempts = await self._otp_store.record_failed_attempt(req.pseudonym_id)
+            attempts = await self._otp_store.record_failed_attempt(req.pseudonym_id, db=db)
             if attempts >= MAX_OTP_ATTEMPTS:
                 raise HTTPException(
                     status_code=429,
@@ -209,7 +225,7 @@ class ConsentService:
                 )
             raise HTTPException(status_code=400, detail="Invalid OTP")
 
-        await self._otp_store.delete_pending_otp(req.pseudonym_id)
+        await self._otp_store.delete_pending_otp(req.pseudonym_id, db=db)
 
         now = get_now()
         await db.execute(

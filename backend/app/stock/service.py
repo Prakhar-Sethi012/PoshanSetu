@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.oversight.service import awcs_in_principal_scope
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import Principal, apply_rls_context
 from app.shared.clock import get_now
@@ -39,17 +40,25 @@ STOCK_ITEM_DISPLAY_NAMES: dict[str, str] = {
 }
 
 
-def _resolve_stock_scope(
-    principal: Principal, awc_id: str | None = None
+async def _resolve_stock_scope(
+    db: AsyncSession, principal: Principal, awc_id: str | None = None
 ) -> tuple[str, str]:
     if principal.role == Role.AWW:
-        target_awc = (awc_id or principal.awc_id or "AWC-GDC-001").strip()
+        if not principal.awc_id and not awc_id:
+            raise HTTPException(status_code=403, detail="AWC scope is required")
+        target_awc = (awc_id or principal.awc_id or "").strip()
         if principal.awc_id and target_awc != principal.awc_id:
             raise HTTPException(status_code=403, detail="Cross-AWC stock access denied")
         return "AWC", target_awc
     if awc_id:
-        return "AWC", awc_id.strip()
-    return "BLOCK", (principal.block_id or "GDC-BLK-01").strip()
+        cleaned_awc = awc_id.strip()
+        scoped_awcs = await awcs_in_principal_scope(db, principal)
+        if scoped_awcs is not None and cleaned_awc not in scoped_awcs:
+            raise HTTPException(status_code=403, detail="Requested AWC is outside your scope")
+        return "AWC", cleaned_awc
+    if principal.block_id:
+        return "BLOCK", principal.block_id.strip()
+    raise HTTPException(status_code=403, detail="Block or AWC scope is required")
 
 
 def _to_entry_response(row: StockLedgerEntry) -> StockLedgerEntryResponse:
@@ -115,8 +124,8 @@ class StockService:
         principal: Principal,
         awc_id: str | None = None,
     ) -> StockSummaryResponse:
+        scope_type, scope_id = await _resolve_stock_scope(db, principal, awc_id)
         await apply_rls_context(db, principal)
-        scope_type, scope_id = _resolve_stock_scope(principal, awc_id)
 
         balances: dict[str, int] = {}
         low_alerts: list[LowStockAlert] = []
@@ -178,8 +187,8 @@ class StockService:
         principal: Principal,
         req: StockIntakeRequest,
     ) -> StockLedgerEntryResponse:
+        scope_type, scope_id = await _resolve_stock_scope(db, principal, req.awc_id)
         await apply_rls_context(db, principal)
-        scope_type, scope_id = _resolve_stock_scope(principal, req.awc_id)
         prior = await _get_latest_balance(db, scope_type, scope_id, req.item_type.value)
         new_balance = prior + req.quantity
 
@@ -220,8 +229,8 @@ class StockService:
         principal: Principal,
         req: StockCountRequest,
     ) -> StockCountResponse:
+        scope_type, scope_id = await _resolve_stock_scope(db, principal, req.awc_id)
         await apply_rls_context(db, principal)
-        scope_type, scope_id = _resolve_stock_scope(principal, req.awc_id)
         prior = await _get_latest_balance(db, scope_type, scope_id, req.item_type.value)
         discrepancy = req.counted_qty - prior
 
@@ -272,8 +281,8 @@ class StockService:
         principal: Principal,
         req: StockOrderCreateRequest,
     ) -> StockOrderResponse:
+        scope_type, scope_id = await _resolve_stock_scope(db, principal, req.awc_id)
         await apply_rls_context(db, principal)
-        scope_type, scope_id = _resolve_stock_scope(principal, req.awc_id)
         order = StockOrder(
             order_id=f"ORD-{uuid4().hex[:12].upper()}",
             scope_type=scope_type,
@@ -310,12 +319,17 @@ class StockService:
         order_id: str,
         req: StockOrderReceiveRequest,
     ) -> StockOrderResponse:
+        scoped_awcs = await awcs_in_principal_scope(db, principal)
         await apply_rls_context(db, principal)
         order = await db.scalar(
             select(StockOrder).where(StockOrder.order_id == order_id)
         )
         if order is None:
             raise HTTPException(status_code=404, detail="Stock order not found")
+        if order.scope_type == "AWC" and scoped_awcs is not None and order.scope_id not in scoped_awcs:
+            raise HTTPException(status_code=403, detail="Stock order outside your scope")
+        if order.scope_type == "BLOCK" and principal.block_id and order.scope_id != principal.block_id:
+            raise HTTPException(status_code=403, detail="Stock order outside your block scope")
 
         now = get_now()
         order.received_qty = order.received_qty + req.received_qty

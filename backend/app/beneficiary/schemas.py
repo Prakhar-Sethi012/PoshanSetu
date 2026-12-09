@@ -250,3 +250,10 @@ class GrievanceTicketResponse(BaseModel):
     timeline_json: list[dict[str, Any]]
     created_at: datetime
     resolved_at: datetime | None = None
+
+
+class ActiveOtpItem(BaseModel):
+    purpose: str
+    code: str
+    requested_by: str
+    expires_at: datetime

@@ -1,9 +1,12 @@
 import {
+  consumeMockActiveOtp,
   getMockStockState,
   handlePhase3Mock,
   MOCK_LOW_STOCK_THRESHOLDS,
   MOCK_STOCK_DISPLAY_NAMES,
+  resetMockActiveOtps,
   resetMockStock,
+  setMockActiveOtp,
 } from "./phase3Mocks";
 import { handlePhase4Mock } from "./phase4Mocks";
 import {
@@ -2968,6 +2971,13 @@ export function getMockFixture<T>(
       locale: String(req.locale ?? "mr"),
       notice_version: String(req.notice_version ?? "DPDP-2025-v1"),
     });
+    setMockActiveOtp({
+      purpose: "DPDP_CONSENT",
+      refId: pid,
+      code: "482910",
+      requested_by: "AWC-GDC-001",
+      expires_at: new Date(Date.now() + 900_000).toISOString(),
+    });
     return {
       pseudonym_id: pid,
       expires_in_seconds: 600,
@@ -2977,11 +2987,13 @@ export function getMockFixture<T>(
   }
   if (m === "POST" && normalized === "/api/v1/consent/verify") {
     const pid = String(mockBody(body).pseudonym_id ?? "PS-GDC-104A2B");
+    consumeMockActiveOtp("DPDP_CONSENT", pid);
     return grantMockConsent(pid, "OTP_LINK") as T;
   }
   if (m === "POST" && normalized === "/api/v1/consent/offline-witness") {
     const req = mockBody(body);
     const pid = String(req.pseudonym_id ?? "PS-GDC-104A2B");
+    consumeMockActiveOtp("DPDP_CONSENT", pid);
     savePendingConsent(pid, {
       phc_referral_sharing: Boolean(req.phc_referral_sharing),
       abdm_record_sync: Boolean(req.abdm_record_sync),
@@ -3533,6 +3545,13 @@ export function getMockFixture<T>(
     };
     saveMockGiven([given, ...mockGiven()].slice(0, 30));
     mockHandoverQrState.set(hid, qrPresent);
+    setMockActiveOtp({
+      purpose: "HANDOVER_CONFIRM",
+      refId: hid,
+      code: MOCK_HANDOVER_INITIATE.debug_otp ?? "5910",
+      requested_by: awcId,
+      expires_at: new Date(Date.now() + 900_000).toISOString(),
+    });
     const reissue = noQrReason === "CARD_LOST" || noQrReason === "NOT_ISSUED_YET";
     return {
       ...MOCK_HANDOVER_INITIATE,
@@ -3558,6 +3577,7 @@ export function getMockFixture<T>(
     m === "POST" ? normalized.match(/^\/api\/v1\/handovers\/([^/]+)\/confirm-otp$/) : null;
   if (handoverOtpMatch) {
     const hid = decodeURIComponent(handoverOtpMatch[1]);
+    consumeMockActiveOtp("HANDOVER_CONFIRM", hid);
     const given = ackMockGiven(hid, { method: "MOTHER_OTP", ackBy: null, ackDevice: null });
     if (given) return givenToHandover(given) as T;
     return withMockRecords({
@@ -3585,6 +3605,7 @@ export function getMockFixture<T>(
     }
     const device = typeof req.device_id === "string" ? req.device_id : null;
     const done = hid ? ackMockGiven(hid, { method: "OFFLINE_CANVAS_LOW_ASSURANCE", ackDevice: device }) : null;
+    if (hid) consumeMockActiveOtp("HANDOVER_CONFIRM", hid);
     if (done) return givenToHandover(done) as T;
     return {
       ...MOCK_HANDOVERS[0],
@@ -3603,6 +3624,7 @@ export function getMockFixture<T>(
       throw new MockHttpError(403, "Only an ASHA can co-sign a ration hand-over.");
     }
     const req = mockBody(body);
+    if (typeof req.handover_id === "string") consumeMockActiveOtp("HANDOVER_CONFIRM", req.handover_id);
     const ashaDevice = typeof req.device_id === "string" && req.device_id ? req.device_id : null;
     const target = mockGiven().find((item) => item.id === req.handover_id);
     if (target?.awwDevice && ashaDevice && target.awwDevice === ashaDevice) {
@@ -4364,6 +4386,7 @@ export function getMockFixture<T>(
     mockHandoverQrState.set("HO-GDC-002", false);
     mockTriageState = { ...MOCK_BLOCK_TRIAGE_STATE };
     resetMockStock();
+    resetMockActiveOtps();
     try {
       localStorage.removeItem(SPLINK_DONE_KEY);
       localStorage.removeItem(SPLINK_EXTRA_KEY);

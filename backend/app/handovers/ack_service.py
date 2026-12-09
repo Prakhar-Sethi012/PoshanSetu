@@ -46,11 +46,11 @@ class HandoverAckService:
             raise HTTPException(status_code=404, detail="Handover event not found")
         assert_pending_handover(event)
 
-        otp_record = await self._otp_store.get_otp(handover_id)
+        otp_record = await self._otp_store.get_otp(handover_id, db=db)
         if otp_record is None:
             raise HTTPException(status_code=400, detail="Handover OTP missing or expired")
         if not verify_handover_otp_hash(handover_id, req.otp, otp_record["otp_hash"]):
-            attempts = await self._otp_store.record_failed_attempt(handover_id)
+            attempts = await self._otp_store.record_failed_attempt(handover_id, db=db)
             if attempts >= MAX_HANDOVER_OTP_ATTEMPTS:
                 raise HTTPException(
                     status_code=429,
@@ -67,7 +67,7 @@ class HandoverAckService:
         event.verified_at = now
         event.verified_by_user_id = principal.user_id
 
-        await self._otp_store.delete_otp(handover_id)
+        await self._otp_store.delete_otp(handover_id, db=db)
         await log_audit_event(
             db,
             actor_id=principal.user_id,
@@ -144,7 +144,7 @@ class HandoverAckService:
 
         event.verified_at = now
         event.verified_by_user_id = f"beneficiary:{event.pseudonym_id}"
-        await self._otp_store.delete_otp(event.handover_id)
+        await self._otp_store.delete_otp(event.handover_id, db=db)
 
         await log_audit_event(
             db,

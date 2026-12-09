@@ -8,7 +8,10 @@ from fastapi import HTTPException
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.otp_store import send_otp_sms
+from app.cdpo.models import AwcDirectory
 from app.core.config import get_settings
+from app.identity.crypto import decrypt_pii
 from app.handovers.models import (
     ChildQrCard,
     HandoverAnticollusionAlert,
@@ -332,10 +335,31 @@ class HandoverLedgerService:
         otp_code = f"{secrets.randbelow(10000):04d}"
         ack_token = secrets.token_urlsafe(24)
 
+        await set_system_rls_context(db)
+        contact_for_otp = await db.scalar(
+            select(GuardianContact).where(GuardianContact.pseudonym_id == ben.pseudonym_id)
+        )
+        phone_for_otp = decrypt_pii(contact_for_otp.phone_enc) if contact_for_otp is not None else None
+        awc_row = await db.scalar(
+            select(AwcDirectory).where(AwcDirectory.awc_id == ben.awc_id)
+        )
+        requested_by_awc = (
+            f"{awc_row.awc_name} ({ben.awc_id})"
+            if awc_row is not None and awc_row.awc_name
+            else ben.awc_id
+        )
+        await apply_rls_context(db, principal)
+
         await self._otp_store.set_otp(
             handover_id,
             hash_handover_otp(handover_id, otp_code),
+            db=db,
+            beneficiary_id=ben.pseudonym_id,
+            target_phone=phone_for_otp,
+            code=otp_code,
+            requested_by_awc=requested_by_awc,
         )
+        await send_otp_sms(phone_for_otp, otp_code, "HANDOVER_CONFIRM")
 
         captured_at = req.captured_at_device_utc or now
         stock_lot = (req.batch_id or "").strip() or _DEFAULT_STOCK_LOT
@@ -721,7 +745,7 @@ class HandoverLedgerService:
             )
             if device_id or req.device_id:
                 event.aww_device_id = (device_id or req.device_id or "").strip() or event.aww_device_id
-            await self._otp_store.delete_otp(event.handover_id)
+            await self._otp_store.delete_otp(event.handover_id, db=db)
         else:
             supplied_qr = (req.child_qr_payload or "").strip()
             if not supplied_qr:
@@ -935,7 +959,7 @@ class HandoverLedgerService:
         event.assurance_level = "MEDIUM_ASHA_CORROBORATION"
         event.child_qr_present = req.child_qr_present
         event.no_qr_reason = req.no_qr_reason
-        await self._otp_store.delete_otp(event.handover_id)
+        await self._otp_store.delete_otp(event.handover_id, db=db)
 
         await log_audit_event(
             db,

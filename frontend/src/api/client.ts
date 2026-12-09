@@ -101,14 +101,20 @@ export class ApiError extends Error {
 const isDemoFrontendEnv = (): boolean => import.meta.env.VITE_ENV === "demo";
 
 export const API_MODE: ApiMode =
-  import.meta.env.VITE_USE_MOCKS === "true" || import.meta.env.VITE_API_MODE !== "live"
+  import.meta.env.VITE_USE_MOCKS === "true"
     ? "mock"
-    : "live";
+    : import.meta.env.VITE_USE_MOCKS === "false" ||
+        import.meta.env.VITE_API_MODE === "live" ||
+        import.meta.env.PROD
+      ? "live"
+      : "mock";
 
 const DEFAULT_CONFIG: ApiClientConfig = {
   mode: API_MODE,
   // In dev an empty base URL goes through the Vite /api proxy, so the refresh cookie is same-origin.
-  baseUrl: import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? "" : "http://localhost:8000"),
+  baseUrl: (
+    import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? "" : "http://localhost:8000")
+  ).replace(/\/+$/, ""),
   // Stub role headers are mock-only: in live mode a signed-out user must never be treated as an AWW.
   devRole: API_MODE === "mock" ? "AWW" : undefined,
   locale: "mr",
@@ -187,6 +193,10 @@ export class PoshanApiClient {
 
   public updateConfig(overrides: Partial<ApiClientConfig>): void {
     this.config = { ...this.config, ...overrides };
+  }
+
+  public getAccessToken(): string | undefined {
+    return this.config.jwtToken;
   }
 
   public setAccessToken(jwtToken?: string): void {

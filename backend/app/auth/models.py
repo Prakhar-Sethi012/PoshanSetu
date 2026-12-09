@@ -1,7 +1,8 @@
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, text
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.shared.db import Base
 
@@ -87,4 +88,33 @@ class SyncProcessedEvent(Base):
     last_error_code: Mapped[str | None] = mapped_column(String, nullable=True)
     retryable: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
+    )
+
+
+class OtpChallenge(Base):
+    __tablename__ = "otp_challenges"
+    __table_args__ = {"schema": "clinical_core"}
+
+    challenge_id: Mapped[str] = mapped_column(String, primary_key=True)
+    purpose: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    ref_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    beneficiary_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    target_phone: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    code: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    otp_hash: Mapped[str] = mapped_column(String, nullable=False)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    requested_by_awc: Mapped[str | None] = mapped_column(String, nullable=True)
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    consumed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )

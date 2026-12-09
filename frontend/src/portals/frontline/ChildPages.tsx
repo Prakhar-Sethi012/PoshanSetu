@@ -21,6 +21,7 @@ import type {
   MeasurementListResponse,
   QrChildCardSignResponse,
 } from "../../api/types";
+import { GrowthTrajectoryCard } from "../../components/GrowthTrajectoryCard";
 import { usePrincipal } from "../../core/auth/AuthContext";
 import { useSettings } from "../../core/settings/SettingsContext";
 import { downloadQrPdf, QrImage } from "../../core/ui/capture";
@@ -182,6 +183,7 @@ export function ChildProfilePage() {
               months < 24
                 ? t("measure.months", { count: months })
                 : t("daily.age", { years: Math.floor(months / 12) });
+            const childGrowthItems = growth.items.filter((item) => item.pseudonym_id === pid);
             return (
               <>
                 <PersonCard
@@ -229,7 +231,8 @@ export function ChildProfilePage() {
                 </section>
                 <section className="card p-4">
                   <h2 className="mb-2 font-bold">{t("person.growth")}</h2>
-                  <GrowthTable items={growth.items.filter((item) => item.pseudonym_id === pid)} />
+                  <GrowthTrajectoryCard items={childGrowthItems} ageMonths={months} />
+                  <GrowthTable items={childGrowthItems} />
                 </section>
                 <ImmunizationPanel pseudonymId={pid} />
                 <Link to={`${base}/consent`} className="card flex min-h-[60px] items-center gap-3 px-4">

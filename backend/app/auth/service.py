@@ -12,6 +12,8 @@ from app.auth.otp_store import (
     MAX_AUTH_OTP_ATTEMPTS,
     AuthOtpStore,
     hash_auth_otp,
+    is_staging_master_otp_match,
+    send_otp_sms,
     verify_auth_otp_hash,
 )
 from app.auth.schemas import (
@@ -349,7 +351,11 @@ class AuthService:
                 "locale": req.locale,
             },
             ttl_seconds=AUTH_OTP_TTL_SECONDS,
+            db=db,
+            target_phone=user.mobile_phone,
+            requested_by_awc=user.awc_id,
         )
+        await send_otp_sms(user.mobile_phone, otp, "PASSWORD_RESET")
         await self._notifier.dispatch(
             db,
             NotificationRequestDTO(
@@ -389,11 +395,15 @@ class AuthService:
         if user is None or not user.is_active:
             raise HTTPException(status_code=400, detail="Invalid or expired MPIN reset OTP")
 
-        pending = await self._otp_store.get_pending_otp("reset_mpin", user.user_id)
-        if not pending or not verify_auth_otp_hash(
-            "reset_mpin", user.user_id, req.otp, str(pending.get("otp_hash", ""))
+        master_ok = is_staging_master_otp_match(req.otp)
+        pending = await self._otp_store.get_pending_otp("reset_mpin", user.user_id, db=db)
+        if not master_ok and (
+            not pending
+            or not verify_auth_otp_hash(
+                "reset_mpin", user.user_id, req.otp, str(pending.get("otp_hash", ""))
+            )
         ):
-            attempts = await self._otp_store.record_failed_attempt("reset_mpin", user.user_id)
+            attempts = await self._otp_store.record_failed_attempt("reset_mpin", user.user_id, db=db)
             if attempts >= MAX_AUTH_OTP_ATTEMPTS:
                 raise HTTPException(
                     status_code=429,
@@ -414,7 +424,7 @@ class AuthService:
             .values(revoked=True)
         )
         sessions_revoked = int(revoke_result.rowcount or 0)
-        await self._otp_store.delete_pending_otp("reset_mpin", user.user_id)
+        await self._otp_store.delete_pending_otp("reset_mpin", user.user_id, db=db)
         await log_audit_event(
             db,
             actor_id=user.user_id,
@@ -701,7 +711,11 @@ class AuthService:
                 "new_mobile_phone": req.new_mobile_phone,
             },
             ttl_seconds=AUTH_OTP_TTL_SECONDS,
+            db=db,
+            target_phone=req.new_mobile_phone,
+            requested_by_awc=user.awc_id,
         )
+        await send_otp_sms(req.new_mobile_phone, otp, "MOBILE_UPDATE")
         await self._notifier.dispatch(
             db,
             NotificationRequestDTO(
@@ -742,11 +756,11 @@ class AuthService:
         if user is None:
             raise HTTPException(status_code=404, detail="Authenticated user record not found")
 
-        pending = await self._otp_store.get_pending_otp("mobile_update", principal.user_id)
+        pending = await self._otp_store.get_pending_otp("mobile_update", principal.user_id, db=db)
         if not pending or not verify_auth_otp_hash(
             "mobile_update", principal.user_id, req.otp, str(pending.get("otp_hash", ""))
         ):
-            attempts = await self._otp_store.record_failed_attempt("mobile_update", principal.user_id)
+            attempts = await self._otp_store.record_failed_attempt("mobile_update", principal.user_id, db=db)
             if attempts >= MAX_AUTH_OTP_ATTEMPTS:
                 raise HTTPException(
                     status_code=429,
@@ -762,7 +776,7 @@ class AuthService:
 
         user.mobile_phone = target_mobile
         user.updated_at = get_now()
-        await self._otp_store.delete_pending_otp("mobile_update", principal.user_id)
+        await self._otp_store.delete_pending_otp("mobile_update", principal.user_id, db=db)
         await log_audit_event(
             db,
             actor_id=principal.user_id,

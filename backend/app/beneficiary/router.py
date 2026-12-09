@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.beneficiary.schemas import (
+    ActiveOtpItem,
     BeneficiaryAuthResponse,
     BeneficiaryDashboardResponse,
     BeneficiaryDpdpEraseRequest,
@@ -111,6 +112,14 @@ async def get_beneficiary_dashboard(
     db: AsyncSession = Depends(get_db),
 ) -> BeneficiaryDashboardResponse:
     return await _ben_service.get_dashboard(db, principal)
+
+
+@router.get("/active-otp", response_model=list[ActiveOtpItem])
+async def get_beneficiary_active_otp(
+    principal: BeneficiaryPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> list[ActiveOtpItem]:
+    return await _ben_service.get_active_otps(db, principal)
 
 
 @router.post("/register-request/initiate-otp", response_model=OtpChallengeResponse)
