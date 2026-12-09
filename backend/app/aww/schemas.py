@@ -106,7 +106,7 @@ class WomanRegisterRequest(BaseModel):
     gestational_week: int | None = Field(default=None, ge=1, le=45)
     pregnancy_week: int | None = Field(default=None, ge=1, le=45)
     visit_date: date | None = None
-    hb_g_dl: float | None = Field(default=None, ge=2.0, le=20.0)
+    hb_g_dl: float | None = Field(default=None, ge=2.0, le=25.0)
     anc_weight_kg: float | None = Field(default=None, ge=30.0, le=150.0)
     weight_kg: float | None = Field(default=None, ge=30.0, le=150.0)
     ifa_compliant: bool | None = None
@@ -139,7 +139,7 @@ class AdolescentAssessmentCreateRequest(BaseModel):
     assessed_date: date | None = None
     weight_kg: float = Field(gt=10.0, le=150.0)
     height_cm: float = Field(gt=80.0, le=220.0)
-    hb_g_dl: float | None = Field(default=None, ge=2.0, le=20.0)
+    hb_g_dl: float | None = Field(default=None, ge=2.0, le=25.0)
     ifa_tablets_given: int = Field(default=0, ge=0, le=365)
     school_going_flag: bool = True
 

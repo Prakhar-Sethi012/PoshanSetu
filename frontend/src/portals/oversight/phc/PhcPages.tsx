@@ -3,7 +3,9 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import { phase3Client } from "../../../api/phase3Client";
+import { listCdpoAwcs } from "../../../api/phase4Client";
 import type { CentreWorkerItem } from "../../../api/phase3Types";
+import type { AwcDirectoryItem } from "../../../api/phase4Types";
 import type {
   CaseDetail,
   CaseEscalationAckResponse,
@@ -374,10 +376,17 @@ function OfficerCase({
   const [worker, setWorker] = useState("");
   const [childPhoto, setChildPhoto] = useState<Photo | null>(null);
   const [workers, setWorkers] = useState<CentreWorkerItem[]>([]);
+  const [awcs, setAwcs] = useState<AwcDirectoryItem[]>([]);
 
   useEffect(() => {
     void phase3Client.listCentreWorkers(item.awc_id).then(setWorkers).catch(() => setWorkers([]));
-  }, [item.awc_id]);
+    if (role === "CDPO") {
+      void listCdpoAwcs().then(setAwcs).catch(() => setAwcs([]));
+    }
+  }, [item.awc_id, role]);
+
+  const caseAwcName = awcs.find((a) => a.awc_id === item.awc_id)?.awc_name;
+  const readonlyCentreLabel = caseAwcName ? `${item.awc_id} — ${caseAwcName}` : item.awc_id;
 
   const assign = async () => {
     const chosen = workers.find((one) => one.user_id === worker);
@@ -495,7 +504,7 @@ function OfficerCase({
                 className={watchType === "NUDGE_SUPERVISOR" || watchType === "NUDGE_PHC" ? "btn-primary" : "btn-outline"}
                 onClick={() => setWatchType(watchType === "NUDGE_PHC" ? "NUDGE_SUPERVISOR" : "NUDGE_PHC")}
               >
-                Nudge Supervisor/PHC
+                Send Follow-Up Reminder
               </button>
               <button
                 type="button"
@@ -515,12 +524,22 @@ function OfficerCase({
       )}
       {(role === "CDPO" || role === "SUPERVISOR") && !closed && (
         <section className="card flex flex-col gap-3 p-4">
-          <h2 className="font-bold">Watch & Nudge Actions</h2>
-          <div className="grid grid-cols-3 gap-2">
+          <div>
+            <h2 className="font-bold">{role === "CDPO" ? "Take Action" : "Watch & Follow-Up Actions"}</h2>
+            <p className="mt-0.5 text-xs text-muted">
+              Monitor overdue follow-ups and send direct action reminders to AWWs/ASHAs
+            </p>
+          </div>
+          {role === "CDPO" && (
+            <div className="rounded-lg bg-surface px-3 py-2 text-xs text-muted">
+              Centre: <span className="font-semibold text-ink">{readonlyCentreLabel}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {(
               [
-                ["NUDGE_SUPERVISOR", "Nudge Sup"],
-                ["NUDGE_PHC", "Nudge PHC"],
+                ["NUDGE_SUPERVISOR", "Send Follow-Up Reminder · Sup"],
+                ["NUDGE_PHC", "Send Follow-Up Reminder · PHC"],
                 ["LOG_WATCH_ACTION", "Log Watch Action"],
               ] as const
             ).map(([val, label]) => (

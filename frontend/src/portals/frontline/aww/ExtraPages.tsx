@@ -43,7 +43,7 @@ export function ChildIdsPage() {
   const [showAadhaar, setShowAadhaar] = useState(false);
   const [abha, setAbha] = useState("");
   const [agree, setAgree] = useState(false);
-  const [problem, setProblem] = useState<"aadhaar" | "abha" | "agree" | null>(null);
+  const [problem, setProblem] = useState<"child" | "aadhaar" | "abha" | "agree" | null>(null);
   const [result, reload] = useLoad(`${principal.user_id}:child-ids`, async () => {
     const cases = await apiClient.get<CaseListResponse>("/api/v1/cases?limit=200");
     const seen = new Map<string, string>();
@@ -53,11 +53,8 @@ export function ChildIdsPage() {
     return [...seen.entries()].map(([pid, name]) => ({ pid, name }));
   });
 
-  useEffect(() => {
-    if (result.state === "ok" && chosen === null && result.data.length > 0) setChosen(result.data[0].pid);
-  }, [result, chosen]);
-
   const save = () => {
+    if (!chosen) return setProblem("child");
     const digits = aadhaar.replace(/\s/g, "");
     if (digits && !/^\d{12}$/.test(digits)) return setProblem("aadhaar");
     if (abhaProblem(abha)) return setProblem("abha");
@@ -80,13 +77,15 @@ export function ChildIdsPage() {
   };
 
   const message =
-    problem === "aadhaar"
-      ? t("extra.aadhaar_error")
-      : problem === "abha"
-        ? t("abha", { ns: "errors" })
-        : problem === "agree"
-          ? t("extra.agree_error")
-          : null;
+    problem === "child"
+      ? t("extra.select_child")
+      : problem === "aadhaar"
+        ? t("extra.aadhaar_error")
+        : problem === "abha"
+          ? t("abha", { ns: "errors" })
+          : problem === "agree"
+            ? t("extra.agree_error")
+            : null;
 
   return (
     <Screen nav>

@@ -257,12 +257,16 @@ function ReferralList({
                 >
                   {t("inbox.mark_seen")}
                 </button>
+              ) : item.status === "IN_NRC_CARE" ? (
+                <Link to="/doctor/nrc?tab=nrc" className="btn-outline text-sm">
+                  View in NRC &amp; Care
+                </Link>
               ) : (
                 <Link
-                  to="/doctor/nrc"
+                  to={`/doctor/triage/${encodeURIComponent(item.case_id)}`}
                   className="btn-outline text-sm"
                 >
-                  {t("nav.nrc_care")}
+                  Start Clinical Triage
                 </Link>
               )}
             </div>

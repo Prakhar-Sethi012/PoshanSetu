@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 import sys
 from typing import Any
@@ -380,6 +380,8 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
 
     # 3. Beneficiaries: Children across clinical states + Mother/Pregnant/Lactating/Adolescent + Splink pairs
     ch_norm = f"PS-{sb}-CHNORM"
+    ch_36y = f"PS-{sb}-CH36Y"
+    ch_inf = f"PS-{sb}-CHINF"
     ch_mam = f"PS-{sb}-CHMAM"
     ch_samu = f"PS-{sb}-CHSAMU"
     ch_samc = f"PS-{sb}-CHSAMC"
@@ -392,6 +394,8 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
     adol_girl = f"PS-{sb}-ADOL"
 
     _add_beneficiary(ch_norm, f"{sb}-CH-NORM", "CHILD", f"Aarav {sb}", f"Meena {sb}", "M", today - timedelta(days=900), awc1, lgd1, phone=fam_phone)
+    _add_beneficiary(ch_36y, f"{sb}-CH-36Y", "CHILD", f"Ishaan {sb}", f"Meena {sb}", "M", today - timedelta(days=1300), awc1, lgd1, phone=fam_phone)
+    _add_beneficiary(ch_inf, f"{sb}-CH-INF", "CHILD", f"Tara {sb}", f"Rekha {sb}", "F", today - timedelta(days=120), awc1, lgd1, phone=f"910000{idx}112")
     _add_beneficiary(ch_mam, f"{sb}-CH-MAM", "CHILD", f"Kavya {sb}", f"Sunita {sb}", "F", today - timedelta(days=800), awc1, lgd1, phone=f"910000{idx}102")
     _add_beneficiary(ch_samu, f"{sb}-CH-SAMU", "CHILD", f"Rohan {sb}", f"Anita {sb}", "M", today - timedelta(days=700), awc2, lgd2, phone=f"910000{idx}103")
     _add_beneficiary(ch_samc, f"{sb}-CH-SAMC", "CHILD", f"Diya {sb}", f"Rekha {sb}", "F", today - timedelta(days=520), awc1, lgd1, phone=f"910000{idx}104")
@@ -403,12 +407,21 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
     _add_beneficiary(lact_mom, f"{sb}-LACT", "LACTATING", f"Priya {sb}", f"Mahesh {sb}", "F", date(1999, 2, 11), awc1, lgd1, phone=f"910000{idx}110")
     _add_beneficiary(adol_girl, f"{sb}-ADOL", "ADOLESCENT", f"Neha {sb}", f"Kiran {sb}", "F", date(2011, 6, 10), awc3, lgd3, phone=f"910000{idx}111", school_going_flag=True)
 
-    # Link fam{i} household directly to ch_norm + pw_norm in AWC-SB{i}-001
+    # Link fam{i} household directly to ch_norm, ch_36y (3-6y Daily Track), and pw_norm in AWC-SB{i}-001
     db.add(
         HouseholdMember(
             link_id=f"HM-{sb}-CH1",
             account_id=fam_acc_id,
             pseudonym_id=ch_norm,
+            relation="CHILD",
+            category="CHILD",
+        )
+    )
+    db.add(
+        HouseholdMember(
+            link_id=f"HM-{sb}-CH2",
+            account_id=fam_acc_id,
+            pseudonym_id=ch_36y,
             relation="CHILD",
             category="CHILD",
         )
@@ -424,28 +437,32 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
     )
     await db.flush()
 
-    # 4. Measurements & Clinical Evaluations
+    # 4. Measurements & Clinical Evaluations (including multi-point 60d/30d/today history on ch_mam & <6m infant)
     meas_specs = [
-        (ch_norm, awc1, 12.1, 88.0, 14.2, -0.3, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False),
-        (ch_mam, awc1, 8.6, 82.0, 12.1, -2.3, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False),
-        (ch_samu, awc2, 7.1, 81.0, 11.2, -3.3, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False),
-        (ch_samc, awc1, 5.8, 76.0, 10.6, -4.1, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True),
-        (ch_nrc, awc2, 6.2, 78.0, 10.9, -3.7, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True),
-        (ch_cmam, awc3, 7.3, 82.0, 11.4, -3.1, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False),
-        (ch_pd60, awc1, 8.8, 84.0, 12.6, -2.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False),
+        (ch_norm, awc1, today - timedelta(days=1), 12.1, 88.0, 14.2, -0.3, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING"),
+        (ch_36y, awc1, today - timedelta(days=1), 14.2, 97.0, 14.8, -0.4, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING"),
+        (ch_inf, awc1, today - timedelta(days=1), 4.8, 58.0, None, -2.2, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "RECUMBENT"),
+        (ch_mam, awc1, today - timedelta(days=60), 9.1, 81.0, 12.6, -1.6, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING"),
+        (ch_mam, awc1, today - timedelta(days=30), 8.8, 81.5, 12.3, -2.0, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING"),
+        (ch_mam, awc1, today, 8.6, 82.0, 12.1, -2.3, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING"),
+        (ch_samu, awc2, today - timedelta(days=1), 7.1, 81.0, 11.2, -3.3, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING"),
+        (ch_samc, awc1, today - timedelta(days=1), 5.8, 76.0, 10.6, -4.1, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT"),
+        (ch_nrc, awc2, today - timedelta(days=1), 6.2, 78.0, 10.9, -3.7, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT"),
+        (ch_cmam, awc3, today - timedelta(days=1), 7.3, 82.0, 11.4, -3.1, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING"),
+        (ch_pd60, awc1, today - timedelta(days=1), 8.8, 84.0, 12.6, -2.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING"),
     ]
-    for m_idx, (pid, awc, wt, ht, muac, whz, flags, care, exp_lane) in enumerate(meas_specs, start=1):
+    for m_idx, (pid, awc, m_date, wt, ht, muac, whz, flags, care, exp_lane, posture) in enumerate(meas_specs, start=1):
         mid = f"MEAS-{sb}-{m_idx:02d}"
         db.add(
             MeasurementReadOnly(
                 measurement_id=mid,
                 pseudonym_id=pid,
                 awc_id=awc,
-                measurement_date=today - timedelta(days=1),
-                ingested_at=now - timedelta(hours=6),
+                measurement_date=m_date,
+                ingested_at=datetime.combine(m_date, now.time(), tzinfo=now.tzinfo) if m_date < today else now - timedelta(hours=6),
                 weight_kg=wt,
                 height_cm=ht,
-                posture="STANDING",
+                posture=posture,
                 muac_cm=muac,
                 oedema_grade="++" if pid == ch_samc else "NONE",
                 feeding_difficulty_flag=(pid == ch_samc),
@@ -471,7 +488,7 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
                 appetite_test_dose_g=30.0 if pid == ch_cmam else None,
                 appetite_test_passed=True if pid == ch_cmam else None,
                 requires_express_lane=exp_lane,
-                evaluated_at=now - timedelta(hours=5),
+                evaluated_at=datetime.combine(m_date, now.time(), tzinfo=now.tzinfo) if m_date < today else now - timedelta(hours=5),
             )
         )
 

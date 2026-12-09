@@ -203,15 +203,20 @@ export function ReferralPage() {
   const { t } = useTranslation("common");
   const { path, api } = useCase();
   const toast = useToast();
-  const [result, reload] = useLoad(path, () =>
-    apiClient.get<CaseReferralQrResponse>(`${api}/referral-qr`),
-  );
+  const dateText = useDateText();
+  const [result, reload] = useLoad(path, async () => {
+    const [qr, item] = await Promise.all([
+      apiClient.get<CaseReferralQrResponse>(`${api}/referral-qr`),
+      apiClient.get<CaseDetail>(api).catch(() => null),
+    ]);
+    return { qr, item };
+  });
   return (
     <Screen nav>
       <Header title={t("referral.title")} backTo={`/cases/${path}`} action={<LanguageSelect />} />
       <Main>
         <LoadView result={result} reload={reload}>
-          {(qr) => (
+          {({ qr, item }) => (
             <>
               <section className="card flex flex-col items-center gap-3 p-5 text-center">
                 <QrImage text={qr.qr_payload} alt={t("referral.title")} />
@@ -219,7 +224,16 @@ export function ReferralPage() {
                   <span className="block text-sm text-muted">{t("referral.code")}</span>
                   <span className="text-2xl font-bold tracking-widest">{qr.qr_sig8}</span>
                 </p>
-                <p className="text-sm text-muted">{qr.pseudonym_id}</p>
+                <p className="text-sm text-muted">{qr.pseudonym_id} · {qr.case_id}</p>
+                {item && (
+                  <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                    <Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>
+                    <Tag tone="warn">{t(`status.${item.status}`)}</Tag>
+                    {item.sla_due_at && (
+                      <Tag tone="grey">Due {dateText(item.sla_due_at)}</Tag>
+                    )}
+                  </div>
+                )}
               </section>
               <Notice tone="grey" icon="id">
                 {t("referral.show")}

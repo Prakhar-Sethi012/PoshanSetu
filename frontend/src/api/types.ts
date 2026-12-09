@@ -320,6 +320,7 @@ export interface CasePhcConsentedListItem {
   awc_id: string;
   phc_id: string | null;
   consent_active: boolean;
+  dpdp_consent_status?: string | null;
   status: CaseStatus | "REDACTED" | string;
   tier1_primary_flag: ClinicalFlag | "REDACTED" | string;
   care_level: CareLevel | "REDACTED" | string;
@@ -433,6 +434,7 @@ export interface CasePhcConsentedResponse {
   awc_id: string;
   phc_id: string | null;
   consent_active: boolean;
+  dpdp_consent_status?: string | null;
   status: CaseStatus | "REDACTED" | string;
   tier1_primary_flag: ClinicalFlag | "REDACTED" | string;
   care_level: CareLevel | "REDACTED" | string;

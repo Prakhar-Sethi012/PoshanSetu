@@ -384,3 +384,35 @@ async def test_daily_track_yes_is_locked_one_way() -> None:
             assert row2["hot_cooked_meal"] is True
     finally:
         await _cleanup(user_ids=[uid], pids=[child_pid], awc_ids=[awc_id])
+
+
+def test_maternal_anc_weight_gap_plausibility() -> None:
+    today = clock.get_now().date()
+    with pytest.raises(ValidationError, match="20 kg"):
+        MaternalAncInput(
+            source_record_id="SRC-GAP-01",
+            mother_pseudonym_id="PS-GDC-TEST",
+            awc_id="AWC-VAL-01",
+            village_lgd_code="LGD-VAL-01",
+            visit_date=today,
+            anc_weight_kg=80.0,
+            prior_anc_weight_kg=55.0,
+            hb_g_dl=11.0,
+            lmp_date=today - timedelta(days=140),
+            pregnancy_week=20,
+        )
+
+    valid = MaternalAncInput(
+        source_record_id="SRC-GAP-02",
+        mother_pseudonym_id="PS-GDC-TEST",
+        awc_id="AWC-VAL-01",
+        village_lgd_code="LGD-VAL-01",
+        visit_date=today,
+        anc_weight_kg=58.0,
+        prior_anc_weight_kg=55.0,
+        hb_g_dl=11.0,
+        lmp_date=today - timedelta(days=140),
+        pregnancy_week=20,
+    )
+    assert valid.anc_weight_kg == 58.0
+

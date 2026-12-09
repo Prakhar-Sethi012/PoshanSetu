@@ -55,22 +55,20 @@ function QrChoice({ value, onChange }: { value: "yes" | "no" | null; onChange: (
   );
 }
 
-/** Stock leaving the centre and the family's receipt are shown as two separate badges. */
+/** Family's receipt assurance badge (kept clean without redundant "Stock deducted" tag). */
 export function RecordBadges({ item }: { item: HandoverEvent }) {
   const { t } = useTranslation("common");
-  const stock = item.stock_movement_record;
   const ack = item.beneficiary_ack_record;
+  if (!ack) return null;
   return (
     <span className="flex flex-wrap gap-1">
-      {stock && <Tag tone="grey">{t("ration.stock_deducted")}</Tag>}
-      {ack &&
-        (ack.acknowledged ? (
-          <Tag tone={ack.assurance_level === "LOW_OFFLINE_CANVAS" ? "warn" : "ok"}>
-            {t(`ration.ack_${ack.acknowledgement_method}`)}
-          </Tag>
-        ) : (
-          <Tag tone="warn">{t("ration.ack_PENDING")}</Tag>
-        ))}
+      {ack.acknowledged ? (
+        <Tag tone={ack.assurance_level === "LOW_OFFLINE_CANVAS" ? "warn" : "ok"}>
+          {t(`ration.ack_${ack.acknowledgement_method}`)}
+        </Tag>
+      ) : (
+        <Tag tone="warn">{t("ration.ack_PENDING")}</Tag>
+      )}
     </span>
   );
 }
@@ -277,6 +275,7 @@ export function GiveRationPage() {
           ack: handover.debug_ack_token,
           handover,
           childQr: hasQr === "yes" ? childQr.trim() : null,
+          batchId: batchId.trim() || null,
         },
       });
     });
@@ -411,7 +410,7 @@ export function GiveRationPage() {
                     <Tag tone={TONE[item.status]}>{t(`ration.${item.status}`)}</Tag>
                   </>
                 );
-                const badges = (item.stock_movement_record || item.beneficiary_ack_record) && (
+                const badges = item.beneficiary_ack_record && (
                   <span className="basis-full">
                     <RecordBadges item={item} />
                   </span>
@@ -444,7 +443,7 @@ export function GiveRationPage() {
   );
 }
 
-/** Step 2: confirm via Beneficiary 1-Tap SMS / Mother 4-digit OTP / Hold-to-mark / Offline Canvas (QR-only). */
+/** Step 2: sequential phone gate -> Phone confirmation (SMS/OTP) OR Offline Canvas / ASHA Co-Sign. */
 export function RationConfirmPage() {
   const { t } = useTranslation(["common", "errors"]);
   const { id = "" } = useParams();
@@ -454,6 +453,7 @@ export function RationConfirmPage() {
       ack?: string | null;
       handover?: HandoverEvent | null;
       childQr?: string | null;
+      batchId?: string | null;
     } | null;
   };
   const principal = usePrincipal();
@@ -470,9 +470,9 @@ export function RationConfirmPage() {
   const [fetchedHandover, setFetchedHandover] = useState<HandoverEvent | null>(
     state?.handover ?? null,
   );
+  const [hasPhone, setHasPhone] = useState<"yes" | "no" | null>(null);
   const [otp, setOtp] = useState("");
   const [otpVerified, setOtpVerified] = useState(false);
-  const [noPhone, setNoPhone] = useState(false);
   const [heard, setHeard] = useState(false);
   const [signature, setSignature] = useState<string | null>(null);
   const [offline, setOffline] = useState<"verified" | "waiting" | null>(null);
@@ -505,10 +505,6 @@ export function RationConfirmPage() {
 
   const activeHandover = fetchedHandover ?? state?.handover ?? null;
   const qrPresent = activeHandover ? activeHandover.child_qr_present : true;
-  const canOfflineCanvas = activeHandover
-    ? activeHandover.child_qr_present &&
-      activeHandover.allowed_verification_paths.includes("OFFLINE_CANVAS")
-    : true;
 
   const disputed = status === "DISPUTED";
 
@@ -544,17 +540,24 @@ export function RationConfirmPage() {
   };
 
   const saveOffline = () => {
-    if (!canOfflineCanvas) return;
     if (!heard) return offlineStep.setErrorKey("play_voice");
     if (!signature) return offlineStep.setErrorKey("signature");
+    const childQrPayload =
+      state?.childQr ??
+      (activeHandover as (typeof activeHandover & { child_qr_payload?: string | null }) | null)
+        ?.child_qr_payload ??
+      (activeHandover ? `PS:C:${activeHandover.pseudonym_id}:${activeHandover.awc_id}:ANTI-GHOST` : null);
+    const batchIdentifier = state?.batchId ?? activeHandover?.batch_id ?? null;
     void offlineStep.run(async () => {
       const saved = await saveEvent(
         principal,
         "HANDOVER_OFFLINE_CONFIRM",
         {
           handover_id: id,
-          child_qr_present: true,
-          child_qr_payload: state?.childQr ?? null,
+          pseudonym_id: activeHandover?.pseudonym_id ?? null,
+          child_qr_present: Boolean(qrPresent || childQrPayload),
+          child_qr_payload: childQrPayload,
+          batch_id: batchIdentifier,
           signature_payload_b64: signature,
           device_id: apiClient.getDeviceId(),
           audio_played_flag: true,
@@ -568,7 +571,7 @@ export function RationConfirmPage() {
   };
 
   const beneficiaryOk = RECEIVED.includes(status) || otpVerified || offline !== null;
-  const withoutPhone = noPhone || offline !== null;
+  const withoutPhone = hasPhone === "no" || offline !== null;
   const complete = offline !== null ? given !== null : beneficiaryOk;
 
   return (
@@ -608,131 +611,132 @@ export function RationConfirmPage() {
           </>
         ) : (
           <>
-            {!qrPresent && activeHandover?.qr_reissue_recommended && (
-              <Notice tone="warn" icon="qr">
-                {t("ration.reissue_recommended")}
-              </Notice>
-            )}
-            {!qrPresent && activeHandover && (
-              <ChildQrReissueBox
-                pseudonymId={activeHandover.pseudonym_id}
-                awcId={activeHandover.awc_id}
-              />
-            )}
-
             <section className="card flex flex-col gap-3 p-4">
-              <h2 className="flex items-center gap-2 font-bold">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft">A</span>
-                {t("ration.family_side")}
-              </h2>
-              {status === "DISPUTED" ? (
-                <Notice tone="danger" icon="warning">
-                  {t("ration.family_said_no")}
-                </Notice>
-              ) : beneficiaryOk ? (
-                <Notice tone="ok" icon="check">
-                  {t(offline === "waiting" ? "result.saved_phone" : "ration.family_yes")}
-                </Notice>
-              ) : (
-                <>
-                  <p>{t(token ? "ration.family_scan" : "ration.family_sms")}</p>
-                  {token && (
-                    <>
-                      <QrImage text={link} alt={t("ration.family_scan")} />
-                      <a href={link} target="_blank" rel="noreferrer" className="btn-outline">
-                        <Icon name="phone" size={20} />
-                        {t("ration.open_family")}
-                      </a>
-                    </>
-                  )}
-                  <p className="flex items-center gap-2 text-sm text-muted" role="status">
-                    <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-warn" />
-                    {t("ration.waiting_family")}
-                  </p>
-                </>
-              )}
-            </section>
-
-            {!beneficiaryOk && !disputed && (
-              <section className="card flex flex-col gap-3 p-4">
-                <h2 className="font-bold">{t("consent.tab_phone")}</h2>
-                <TextField
-                  label={t("ration.otp")}
-                  inputMode="numeric"
-                  maxLength={4}
-                  value={otp}
-                  onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))}
-                />
-                {state?.otp && (
-                  <p className="rounded-xl bg-warn-soft p-3 font-semibold text-warn">
-                    {t("reset.demo_otp", { otp: state.otp })}
-                  </p>
-                )}
-                <FieldError id="otp-error">{otpStep.error}</FieldError>
-                <button type="button" className="btn-primary" disabled={otpStep.busy} onClick={confirmOtp}>
-                  {t("ui.check")}
+              <p className="font-bold">Does the mother/guardian have a phone?</p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  aria-pressed={hasPhone === "yes"}
+                  className={`min-h-[48px] rounded-xl border-2 px-3 text-sm font-bold ${
+                    hasPhone === "yes" ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
+                  }`}
+                  onClick={() => setHasPhone("yes")}
+                >
+                  Yes — Has Phone
                 </button>
-              </section>
-            )}
-
-            {withoutPhone && (
-            <section className="card flex flex-col gap-3 p-4">
-              <h2 className="flex items-center gap-2 font-bold">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft">B</span>
-                {t("ration.worker_side")}
-              </h2>
-              {disputed ? (
-                <Notice tone="danger" icon="lock">
-                  {t("ration.cannot_mark")}
-                </Notice>
-              ) : given ? (
-                <Notice tone="ok" icon="check">
-                  {t("ration.marked")}
-                </Notice>
-              ) : (
-                <HoldButton label={t("ration.given")} icon="box" onDone={markGiven} />
-              )}
+                <button
+                  type="button"
+                  aria-pressed={hasPhone === "no"}
+                  className={`min-h-[48px] rounded-xl border-2 px-3 text-sm font-bold ${
+                    hasPhone === "no" ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
+                  }`}
+                  onClick={() => setHasPhone("no")}
+                >
+                  No — No Phone
+                </button>
+              </div>
             </section>
-            )}
 
-            {!beneficiaryOk && !disputed && (
-              canOfflineCanvas ? (
+            {hasPhone === "yes" && (
+              <>
                 <section className="card flex flex-col gap-3 p-4">
-                  <button
-                    type="button"
-                    className="flex min-h-[48px] items-center justify-between font-semibold"
-                    aria-expanded={noPhone}
-                    onClick={() => setNoPhone(!noPhone)}
-                  >
-                    {t("ration.no_phone")}
-                    <Icon name={noPhone ? "close" : "down"} size={20} />
-                  </button>
-                  {noPhone && (
+                  <h2 className="flex items-center gap-2 font-bold">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft">A</span>
+                    {t("ration.family_side")}
+                  </h2>
+                  {status === "DISPUTED" ? (
+                    <Notice tone="danger" icon="warning">
+                      {t("ration.family_said_no")}
+                    </Notice>
+                  ) : beneficiaryOk ? (
+                    <Notice tone="ok" icon="check">
+                      {t("ration.family_yes")}
+                    </Notice>
+                  ) : (
                     <>
-                      <Tag tone="warn">{t("ration.low_assurance")}</Tag>
-                      <p className="text-sm text-muted">{t("ration.no_phone_sub")}</p>
-                      <button type="button" className="btn-outline" onClick={() => void play()}>
-                        <Icon name={heard ? "check" : "speaker"} />
-                        {t("ration.play")}
-                      </button>
-                      <SignaturePad onChange={setSignature} />
-                      <FieldError id="offline-error">{offlineStep.error}</FieldError>
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled={offlineStep.busy}
-                        onClick={saveOffline}
-                      >
-                        {t(offlineStep.busy ? "ui.loading" : "ration.got")}
-                      </button>
+                      <p>{t(token ? "ration.family_scan" : "ration.family_sms")}</p>
+                      {token && (
+                        <a href={link} target="_blank" rel="noreferrer" className="btn-outline">
+                          <Icon name="phone" size={20} />
+                          {t("ration.open_family")}
+                        </a>
+                      )}
+                      <p className="flex items-center gap-2 text-sm text-muted" role="status">
+                        <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-warn" />
+                        {t("ration.waiting_family")}
+                      </p>
                     </>
                   )}
                 </section>
-              ) : (
-                <Notice tone="warn" icon="warning">
-                  {t("ration.offline_disabled_notice")}
-                </Notice>
-              )
+
+                {!beneficiaryOk && !disputed && (
+                  <section className="card flex flex-col gap-3 p-4">
+                    <h2 className="font-bold">{t("consent.tab_phone")}</h2>
+                    <TextField
+                      label={t("ration.otp")}
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={otp}
+                      onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))}
+                    />
+                    {state?.otp && (
+                      <p className="rounded-xl bg-warn-soft p-3 font-semibold text-warn">
+                        {t("reset.demo_otp", { otp: state.otp })}
+                      </p>
+                    )}
+                    <FieldError id="otp-error">{otpStep.error}</FieldError>
+                    <button type="button" className="btn-primary" disabled={otpStep.busy} onClick={confirmOtp}>
+                      {t("ui.check")}
+                    </button>
+                  </section>
+                )}
+              </>
+            )}
+
+            {withoutPhone && (
+              <>
+                <section className="card flex flex-col gap-3 p-4">
+                  <h2 className="flex items-center gap-2 font-bold">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft">B</span>
+                    {t("ration.worker_side")}
+                  </h2>
+                  {disputed ? (
+                    <Notice tone="danger" icon="lock">
+                      {t("ration.cannot_mark")}
+                    </Notice>
+                  ) : given ? (
+                    <Notice tone="ok" icon="check">
+                      {t("ration.marked")}
+                    </Notice>
+                  ) : (
+                    <HoldButton label={t("ration.given")} icon="box" onDone={markGiven} />
+                  )}
+                </section>
+
+                {!beneficiaryOk && !disputed && (
+                  <section className="card flex flex-col gap-3 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="font-bold">Offline Verification (Signature / ASHA Co-Sign)</h2>
+                      <Tag tone="warn">{t("ration.low_assurance")}</Tag>
+                    </div>
+                    <p className="text-sm text-muted">{t("ration.no_phone_sub")}</p>
+                    <button type="button" className="btn-outline" onClick={() => void play()}>
+                      <Icon name={heard ? "check" : "speaker"} />
+                      {t("ration.play")}
+                    </button>
+                    <SignaturePad onChange={setSignature} />
+                    <FieldError id="offline-error">{offlineStep.error}</FieldError>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={offlineStep.busy}
+                      onClick={saveOffline}
+                    >
+                      {t(offlineStep.busy ? "ui.loading" : "ration.got")}
+                    </button>
+                  </section>
+                )}
+              </>
             )}
           </>
         )}

@@ -98,37 +98,41 @@ export function PregnantPage() {
     Math.abs(weeksFromLmp - parsedWeekNow) > 1;
   const lmpBad = lmpRangeBad || lmpConflict;
   const [lost, setLost] = useState<"yes" | "no" | null>(null);
+  const [lossDate, setLossDate] = useState("");
+  const [lossWeek, setLossWeek] = useState("");
   const [report, setReport] = useState<Photo | null>(null);
   const [kept, setKept] = useState(false);
+  const liveKg = readNumber(weight, 30, 150);
+  const liveLastKg = readNumber(lastWeight, 30, 150);
+  const weightGapKg =
+    liveKg !== null &&
+    !Number.isNaN(liveKg) &&
+    liveLastKg !== null &&
+    !Number.isNaN(liveLastKg)
+      ? Math.abs(liveKg - liveLastKg)
+      : null;
   const fieldError = (field: string) => {
+    if (bad === "weight_gap" && field === "weight") {
+      return "Weight change exceeds 20 kg since last visit — re-check the scale reading";
+    }
     if (bad === "weight" && field === "weight") {
       return "Enter a valid maternal weight (30–150 kg)";
     }
     if (bad === "last" && field === "last") {
       return "Enter a valid maternal weight (30–150 kg)";
     }
+    if (bad === "hb" && field === "hb") {
+      return "Enter a valid Hb (2.0–25.0 g/dL)";
+    }
     return bad === field ? t("number", { ns: "errors" }) : null;
   };
 
   const handleWeekChange = (nextWeekStr: string) => {
     setWeek(nextWeekStr);
-    const w = readNumber(nextWeekStr, 4, 43);
-    if (w !== null && !Number.isNaN(w) && Number.isInteger(w)) {
-      setLmp(shiftDays(refVisit, -w * 7));
-    }
   };
 
   const handleLmpChange = (nextLmp: string) => {
     setLmp(nextLmp);
-    if (nextLmp && nextLmp >= lmpMin && nextLmp <= lmpMax && nextLmp < refVisit) {
-      const weeks = Math.round(
-        (new Date(`${refVisit}T00:00:00`).getTime() - new Date(`${nextLmp}T00:00:00`).getTime()) /
-          (7 * 86_400_000),
-      );
-      if (weeks >= 4 && weeks <= 43) {
-        setWeek(String(weeks));
-      }
-    }
   };
 
   /** The check result is noted on the woman's row, so the list shows when she was last checked. */
@@ -142,7 +146,7 @@ export function PregnantPage() {
 
   const check = () => {
     const weeks = readNumber(week, 4, 43);
-    const hbValue = readNumber(hb, 2, 20);
+    const hbValue = readNumber(hb, 2, 25);
     const kg = readNumber(weight, 30, 150);
     const lastKg = readNumber(lastWeight, 30, 150);
     setAnswer(null);
@@ -150,6 +154,9 @@ export function PregnantPage() {
     if (Number.isNaN(hbValue)) return setBad("hb");
     if (Number.isNaN(kg)) return setBad("weight");
     if (Number.isNaN(lastKg)) return setBad("last");
+    if (kg !== null && lastKg !== null && Math.abs(kg - lastKg) > 20) {
+      return setBad("weight_gap");
+    }
     if (lmpBad) return setBad("lmp");
     if (weeks === null && hbValue === null && kg === null) return setBad("hb");
     if (lastVisit && lastVisit > refVisit) return setBad("last_visit");
@@ -224,6 +231,10 @@ export function PregnantPage() {
           />
           <TextField
             label={t("preg.hb")}
+            type="number"
+            min={2}
+            max={25}
+            step="0.1"
             inputMode="decimal"
             value={hb}
             error={fieldError("hb")}
@@ -251,6 +262,11 @@ export function PregnantPage() {
             error={fieldError("last")}
             onChange={(event) => setLastWeight(event.target.value)}
           />
+          {weightGapKg !== null && weightGapKg > 8 && weightGapKg <= 20 && (
+            <Notice tone="warn" icon="warning">
+              Sudden weight change ({weightGapKg.toFixed(1)} kg difference since last visit) — please confirm the scale reading.
+            </Notice>
+          )}
           <TextField
             label={t("preg.last_visit")}
             type="date"
@@ -276,7 +292,7 @@ export function PregnantPage() {
         {answer && <CheckResult answer={answer} />}
         {principal.role === "AWW" && (
           <section className="card flex flex-col gap-4 p-4">
-            <h2 className="font-bold">{t("reg.periods")}</h2>
+            <h2 className="font-bold">Pregnancy History / Miscarriage</h2>
             <Choices
               label={t("reg.miscarriage")}
               value={lost}
@@ -286,6 +302,27 @@ export function PregnantPage() {
               ]}
               onChange={setLost}
             />
+            {lost === "yes" && (
+              <div className="flex flex-col gap-3 rounded-xl border border-line bg-base/40 p-3">
+                <TextField
+                  label="Date of Pregnancy Loss / Miscarriage"
+                  type="date"
+                  max={today}
+                  value={lossDate}
+                  onChange={(event) => setLossDate(event.target.value)}
+                />
+                <TextField
+                  label="Pregnancy Week at Loss"
+                  type="number"
+                  min={4}
+                  max={43}
+                  step={1}
+                  placeholder="e.g. 14"
+                  value={lossWeek}
+                  onChange={(event) => setLossWeek(event.target.value)}
+                />
+              </div>
+            )}
             <h2 className="font-bold">{t("reg.hb_report")}</h2>
             <PhotoProof label={t("reg.photo")} value={report} onChange={setReport} />
           </section>

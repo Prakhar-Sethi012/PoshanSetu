@@ -1712,6 +1712,7 @@ export function WatchPage() {
   const [fraudAlerts, setFraudAlerts] = useState<FraudAlertItem[]>([]);
   const [grievances, setGrievances] = useState<GrievanceTicketResponse[]>([]);
   const [showForm, setShowForm] = useState(false);
+  const [lockedAwcId, setLockedAwcId] = useState<string | null>(null);
   const [selectedIssueKey, setSelectedIssueKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1806,6 +1807,7 @@ export function WatchPage() {
   const openModalForAwc = (awcId?: string) => {
     setError("");
     setSelectedIssueKey("");
+    setLockedAwcId(awcId ?? null);
     setForm({
       action_type: "ISSUE_NOTICE",
       awc_id: awcId ?? awcs[0]?.awc_id ?? watchList[0]?.awc_id ?? "",
@@ -1853,9 +1855,6 @@ export function WatchPage() {
     <div className="font-outfit mx-auto flex min-h-screen w-full max-w-[480px] flex-col bg-[#F6F7F9] text-[#1E293B]">
       <Header title="Watch list & interventions" backTo="/home" action={<LanguageSelect />} />
       <main className="flex-1 space-y-4 p-4">
-        <button type="button" className="btn-primary w-full" onClick={() => openModalForAwc()}>
-          Take Action
-        </button>
         {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
         <section className="space-y-3">
           <h2 className="font-bold">AWCs requiring intervention ({watchList.length})</h2>
@@ -1937,37 +1936,46 @@ export function WatchPage() {
                 ))}
               </select>
             </label>
-            <label className="block text-sm font-semibold">Target AWC
-              <select
-                className="mt-1 w-full rounded-lg border border-line bg-card p-3"
-                value={form.awc_id ?? ""}
-                onChange={(event) => {
-                  const nextAwcId = event.currentTarget.value;
-                  setSelectedIssueKey("");
-                  setForm({
-                    ...form,
-                    awc_id: nextAwcId,
-                    case_id: undefined,
-                    handover_id: undefined,
-                    target_user_id: undefined,
-                  });
-                }}
-              >
-                <option value="">Block-wide (no specific centre)</option>
-                {awcs.map((awc) => (
-                  <option key={awc.awc_id} value={awc.awc_id}>
-                    {awc.awc_name} · {awc.awc_id}
-                  </option>
-                ))}
-                {watchList
-                  .filter((w) => !awcs.some((a) => a.awc_id === w.awc_id))
-                  .map((w) => (
-                    <option key={w.awc_id} value={w.awc_id}>
-                      {w.awc_name} · {w.awc_id}
+            {lockedAwcId ? (
+              <div className="rounded-lg border border-line bg-surface px-3 py-2.5 text-sm">
+                <span className="text-muted">Centre: </span>
+                <span className="font-bold text-ink">
+                  {lockedAwcId} — {awcNameById.get(lockedAwcId) ?? lockedAwcId}
+                </span>
+              </div>
+            ) : (
+              <label className="block text-sm font-semibold">Target AWC
+                <select
+                  className="mt-1 w-full rounded-lg border border-line bg-card p-3"
+                  value={form.awc_id ?? ""}
+                  onChange={(event) => {
+                    const nextAwcId = event.currentTarget.value;
+                    setSelectedIssueKey("");
+                    setForm({
+                      ...form,
+                      awc_id: nextAwcId,
+                      case_id: undefined,
+                      handover_id: undefined,
+                      target_user_id: undefined,
+                    });
+                  }}
+                >
+                  <option value="">Block-wide (no specific centre)</option>
+                  {awcs.map((awc) => (
+                    <option key={awc.awc_id} value={awc.awc_id}>
+                      {awc.awc_id} — {awc.awc_name}
                     </option>
                   ))}
-              </select>
-            </label>
+                  {watchList
+                    .filter((w) => !awcs.some((a) => a.awc_id === w.awc_id))
+                    .map((w) => (
+                      <option key={w.awc_id} value={w.awc_id}>
+                        {w.awc_id} — {w.awc_name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
             <label className="block text-sm font-semibold">Related Issue / Case / Grievance (optional)
               <select
                 className="mt-1 w-full rounded-lg border border-line bg-card p-3"

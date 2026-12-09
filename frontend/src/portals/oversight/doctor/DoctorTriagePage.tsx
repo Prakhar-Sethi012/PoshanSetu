@@ -21,7 +21,7 @@ import { useToast } from "../../../core/ui/Toast";
 import { toDateKey } from "../../frontline/aww/dates";
 import { GrowthTable } from "../../frontline/ChildPages";
 import { flagTone } from "../../frontline/people";
-import { isArrivalVerified, statusShowsArrival } from "./verified";
+import { isArrivalVerified, isDpdpRestricted, statusShowsArrival } from "./verified";
 
 const COMPLICATIONS: ComplicationKey[] = [
   "ACUTE_INFECTION",
@@ -105,8 +105,12 @@ export default function DoctorTriagePage() {
   // and a fail cannot be switched back to pass.
   const weightNow = readNumber(arrivalWeight, 0.3, 50);
   const rule = weightNow !== null && !Number.isNaN(weightNow) ? appetiteRule(weightNow) : null;
-  const eaten = consumedG.trim() === "" ? null : readNumber(consumedG, 0, 500);
+  const eaten = consumedG.trim() === "" ? null : readNumber(consumedG, 0, 92);
   const eatenValid = eaten !== null && !Number.isNaN(eaten);
+  const eatenError =
+    consumedG.trim() !== "" && !eatenValid
+      ? "Enter consumed RUTF between 0 and 92 g (max 1 sachet)"
+      : null;
   const appetiteResult: "PASS" | "FAIL" | null = rule && eatenValid ? (eaten >= rule.min ? "PASS" : "FAIL") : null;
   const appetiteNow: "PASS" | "FAIL" = appetiteResult === "PASS" && !failChosen ? "PASS" : "FAIL";
 
@@ -208,16 +212,16 @@ export default function DoctorTriagePage() {
       <Main>
         <LoadView result={result} reload={reload}>
           {({ detail, growth, consent, ageMonths: childAge }) => {
+            const dpdpRestricted = isDpdpRestricted(detail);
             const consentActive =
-              detail.status !== "REDACTED" &&
-              !("consent_active" in detail && detail.consent_active === false) &&
+              !dpdpRestricted &&
               Boolean(consent.active_consent?.phc_referral_sharing);
             const alreadyTriaged =
               detail.status === "IN_NRC_CARE" ||
               detail.status === "IN_FOLLOWUP" ||
               detail.status === "POST_DISCHARGE_FOLLOWUP" ||
               detail.status.startsWith("CLOSED_");
-            const redacted = detail.status === "REDACTED" || !consentActive;
+            const redacted = dpdpRestricted || !consentActive;
             const arrived = statusShowsArrival(String(detail.status)) || isArrivalVerified(detail.case_id);
             if (!arrived) {
               return (
@@ -256,7 +260,7 @@ export default function DoctorTriagePage() {
                         {t(`flag.${detail.tier1_primary_flag}`)}
                       </Tag>
                     ) : (
-                      <Tag tone="grey">{t("inbox.no_consent")}</Tag>
+                      <Tag tone="grey">DPDP Restricted</Tag>
                     )
                   }
                 />
@@ -331,9 +335,14 @@ export default function DoctorTriagePage() {
                       <div className="flex-1">
                         <TextField
                           label={t("doctor.rutf_grams", { defaultValue: "Consumed RUTF (g)" })}
+                          type="number"
+                          min={0}
+                          max={92}
+                          step="0.25"
                           inputMode="decimal"
                           placeholder={rule ? String(rule.offered) : ""}
                           value={consumedG}
+                          error={eatenError}
                           onChange={(e) => {
                             setConsumedG(e.target.value);
                             setFailChosen(false);

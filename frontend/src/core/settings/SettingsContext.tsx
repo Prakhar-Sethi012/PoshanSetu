@@ -41,7 +41,22 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [settings]);
 
   const value = useMemo<SettingsValue>(
-    () => ({ ...settings, update: (patch) => setSettings((s) => ({ ...s, ...patch })) }),
+    () => ({
+      ...settings,
+      update: (patch) => {
+        setSettings((prev) => {
+          const rawNext = { ...prev, ...patch };
+          const nextLang = isTranslated(rawNext.language) ? rawNext.language : "en";
+          const next: Settings = { ...rawNext, language: nextLang };
+          writeJson(KEY, next);
+          apiClient.setLocale(nextLang);
+          if (i18n.language !== nextLang) {
+            void i18n.changeLanguage(nextLang);
+          }
+          return next;
+        });
+      },
+    }),
     [settings],
   );
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;

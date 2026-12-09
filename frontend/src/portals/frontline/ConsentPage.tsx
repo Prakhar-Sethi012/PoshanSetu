@@ -53,6 +53,7 @@ function Active({ grant, reload }: { grant: ConsentGrantsPayload; reload: () => 
   const submit = useSubmit();
   const toast = useToast();
   const [asking, setAsking] = useState(false);
+  const [present, setPresent] = useState<"yes" | "no" | null>(null);
 
   const revoke = () =>
     submit.run(async () => {
@@ -79,22 +80,55 @@ function Active({ grant, reload }: { grant: ConsentGrantsPayload; reload: () => 
         {t("consent.until", { date: dateText(grant.retention_expires_at) })}
       </p>
       <FieldError id="revoke-error">{submit.error}</FieldError>
-      {asking ? (
-        <AskBox
-          text={t("consent.withdraw_ask")}
-          yes={t("consent.withdraw")}
-          busy={submit.busy}
-          onYes={() => void revoke()}
-          onNo={() => setAsking(false)}
-        />
-      ) : (
-        <button
-          type="button"
-          className="min-h-[52px] rounded-xl border-2 border-red-700 font-bold text-danger"
-          onClick={() => setAsking(true)}
-        >
-          {t("consent.withdraw")}
-        </button>
+      <div className="rounded-xl border border-line bg-base/40 p-3">
+        <p className="text-sm font-bold text-ink">Step 1 · Is the mother or guardian physically present?</p>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className={`min-h-[44px] rounded-xl border-2 px-2 text-sm font-semibold ${
+              present === "yes" ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card text-ink"
+            }`}
+            onClick={() => setPresent("yes")}
+          >
+            Yes — Present
+          </button>
+          <button
+            type="button"
+            className={`min-h-[44px] rounded-xl border-2 px-2 text-sm font-semibold ${
+              present === "no" ? "border-warn bg-warn-soft text-warn" : "border-line bg-card text-ink"
+            }`}
+            onClick={() => {
+              setPresent("no");
+              setAsking(false);
+            }}
+          >
+            No — Not Present
+          </button>
+        </div>
+      </div>
+      {present === "no" && (
+        <Notice tone="warn" icon="help">
+          Guardian must be physically present at the centre to withdraw consent with the AWW, or may withdraw from the Family portal.
+        </Notice>
+      )}
+      {present === "yes" && (
+        asking ? (
+          <AskBox
+            text={t("consent.withdraw_ask")}
+            yes={t("consent.withdraw")}
+            busy={submit.busy}
+            onYes={() => void revoke()}
+            onNo={() => setAsking(false)}
+          />
+        ) : (
+          <button
+            type="button"
+            className="min-h-[52px] rounded-xl border-2 border-red-700 font-bold text-danger"
+            onClick={() => setAsking(true)}
+          >
+            {t("consent.withdraw")}
+          </button>
+        )
       )}
     </section>
   );
@@ -112,6 +146,7 @@ function Capture({ pid, reload }: { pid: string; reload: () => void }) {
     abdm_record_sync: false,
     sms_notifications: false,
   });
+  const [present, setPresent] = useState<"yes" | "no" | null>(null);
   const [tab, setTab] = useState<"phone" | "offline">("phone");
   const [phone, setPhone] = useState("");
   const [sent, setSent] = useState<InitiateOtpResponse | null>(null);
@@ -184,6 +219,36 @@ function Capture({ pid, reload }: { pid: string; reload: () => void }) {
         <p>{t("consent.notice")}</p>
         <p className="mt-1 font-normal">{t("consent.core")}</p>
       </Notice>
+      <section className="card flex flex-col gap-3 p-4">
+        <h2 className="font-bold">Step 1 · Is the mother or guardian physically present?</h2>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className={`min-h-[48px] rounded-xl border-2 px-3 text-sm font-semibold ${
+              present === "yes" ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card text-ink"
+            }`}
+            onClick={() => setPresent("yes")}
+          >
+            Yes — Present
+          </button>
+          <button
+            type="button"
+            className={`min-h-[48px] rounded-xl border-2 px-3 text-sm font-semibold ${
+              present === "no" ? "border-warn bg-warn-soft text-warn" : "border-line bg-card text-ink"
+            }`}
+            onClick={() => setPresent("no")}
+          >
+            No — Not Present
+          </button>
+        </div>
+        {present === "no" && (
+          <Notice tone="warn" icon="help">
+            Consent can only be recorded when the mother or guardian is present (via OTP or witnessed signature), or the mother can grant it from her Family portal.
+          </Notice>
+        )}
+      </section>
+      {present === "yes" && (
+        <>
       <section className="card flex flex-col gap-2 p-4">
         <h2 className="font-bold">{t("consent.ask")}</h2>
         {PURPOSES.map((item) => (
@@ -266,6 +331,8 @@ function Capture({ pid, reload }: { pid: string; reload: () => void }) {
           <FieldError id="offline-error">{offlineStep.error}</FieldError>
           <HoldButton label={t("consent.hold_give")} icon="check" disabled={offlineStep.busy} onDone={saveOffline} />
         </section>
+      )}
+        </>
       )}
     </>
   );

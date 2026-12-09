@@ -34,3 +34,20 @@ export function statusShowsArrival(status: string): boolean {
     status.startsWith("CLOSED_")
   );
 }
+
+/** True when DPDP consent is missing, false, or in a non-active state for PHC clinical views. */
+export function isDpdpRestricted(item: {
+  status?: string | null;
+  consent_active?: boolean | null;
+  dpdp_consent_status?: string | null;
+}): boolean {
+  if (item.status === "REDACTED" || item.consent_active === false) return true;
+  if (
+    typeof item.dpdp_consent_status === "string" &&
+    item.dpdp_consent_status.trim() !== "" &&
+    !["GIVEN", "ACTIVE"].includes(item.dpdp_consent_status.trim().toUpperCase())
+  ) {
+    return true;
+  }
+  return false;
+}

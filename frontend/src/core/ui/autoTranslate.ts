@@ -10,13 +10,14 @@ import { STITCH_WORDS, WORD_PATTERNS } from "../../i18n/stitchWords";
 
 const ATTRIBUTES = ["placeholder", "aria-label", "title", "alt"] as const;
 const LATIN_WORD = /[A-Za-z][A-Za-z.]*/g;
-const SKIP = new Set(["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "CODE"]);
+const SKIP = new Set(["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "CODE", "SELECT", "OPTION"]);
 
 /** English text of each changed text node, so it can be put back. */
 const original = new WeakMap<Node, string>();
 const originalAttr = new WeakMap<Element, Map<string, string>>();
 /** What this file last wrote, so its own changes are not taken for new English from React. */
 const written = new WeakMap<Node, string>();
+const writtenAttr = new WeakMap<Element, Map<string, string>>();
 
 function column(language: string): 0 | 1 | null {
   if (language.startsWith("hi")) return 0;
@@ -84,8 +85,18 @@ export function translateText(text: string, language: string): string | null {
 function fixText(node: Text, language: string) {
   const parent = node.parentElement;
   if (!parent || SKIP.has(parent.tagName) || parent.closest(".material-symbols-outlined, [data-no-translate]")) return;
+  if (column(language) === null) {
+    const savedEnglish = original.get(node);
+    const lastWritten = written.get(node);
+    if (savedEnglish !== undefined && node.nodeValue === lastWritten && node.nodeValue !== savedEnglish) {
+      node.nodeValue = savedEnglish;
+    }
+    original.delete(node);
+    written.delete(node);
+    return;
+  }
   const english = original.get(node) ?? node.nodeValue ?? "";
-  const shown = column(language) === null ? english : translateText(english, language) ?? english;
+  const shown = translateText(english, language) ?? english;
   if (node.nodeValue !== shown) {
     original.set(node, english);
     written.set(node, shown);
@@ -94,15 +105,31 @@ function fixText(node: Text, language: string) {
 }
 
 function fixAttributes(element: Element, language: string) {
+  if (element.closest("[data-no-translate]")) return;
   for (const name of ATTRIBUTES) {
     const value = element.getAttribute(name);
     if (value === null) continue;
-    let saved = originalAttr.get(element);
+    const saved = originalAttr.get(element);
+    const savedWritten = writtenAttr.get(element);
+    if (column(language) === null) {
+      const english = saved?.get(name);
+      const lastVal = savedWritten?.get(name);
+      if (english !== undefined && value === lastVal && value !== english) {
+        element.setAttribute(name, english);
+      }
+      saved?.delete(name);
+      savedWritten?.delete(name);
+      continue;
+    }
     const english = saved?.get(name) ?? value;
-    const shown = column(language) === null ? english : translateText(english, language) ?? english;
+    const shown = translateText(english, language) ?? english;
     if (value !== shown) {
-      if (!saved) originalAttr.set(element, (saved = new Map()));
-      saved.set(name, english);
+      let nextSaved = saved;
+      if (!nextSaved) originalAttr.set(element, (nextSaved = new Map()));
+      nextSaved.set(name, english);
+      let nextWritten = savedWritten;
+      if (!nextWritten) writtenAttr.set(element, (nextWritten = new Map()));
+      nextWritten.set(name, shown);
       element.setAttribute(name, shown);
     }
   }
@@ -120,24 +147,32 @@ function walk(root: Node, language: string) {
 }
 
 export function startAutoTranslate(root: HTMLElement) {
-  const run = (nodes: Iterable<Node>) => {
-    for (const node of nodes) walk(node, i18n.language);
+  const run = (nodes: Iterable<Node>, language = i18n.language) => {
+    for (const node of nodes) walk(node, language);
   };
   const observer = new MutationObserver((records) => {
     const nodes = new Set<Node>();
     for (const record of records) {
       if (record.type === "characterData") {
-        if (record.target.nodeValue === written.get(record.target)) continue;
-        // React wrote new English into a node we had changed: remember it as the new English.
-        original.set(record.target, record.target.nodeValue ?? "");
+        const nextVal = record.target.nodeValue ?? "";
+        if (nextVal === written.get(record.target)) continue;
+        if (column(i18n.language) !== null && /[\u0900-\u097F]/.test(nextVal) && !/[A-Za-z]/.test(nextVal)) {
+          // React rendered a localized string directly; release any prior English mapping.
+          original.delete(record.target);
+          written.delete(record.target);
+          continue;
+        }
+        // React wrote new English into a node: remember it as the new English.
+        original.set(record.target, nextVal);
         nodes.add(record.target);
       } else if (record.type === "attributes") {
         const element = record.target as Element;
         const name = record.attributeName ?? "";
         const value = element.getAttribute(name);
-        const saved = originalAttr.get(element);
-        if (saved?.has(name) && value !== null && value === translateText(saved.get(name) ?? "", i18n.language)) continue;
-        saved?.delete(name);
+        const savedWritten = writtenAttr.get(element);
+        if (savedWritten?.has(name) && value !== null && value === savedWritten.get(name)) continue;
+        originalAttr.get(element)?.delete(name);
+        savedWritten?.delete(name);
         nodes.add(element);
       } else {
         record.addedNodes.forEach((node) => nodes.add(node));
@@ -153,5 +188,5 @@ export function startAutoTranslate(root: HTMLElement) {
     attributeFilter: [...ATTRIBUTES],
   });
   run([root]);
-  i18n.on("languageChanged", () => run([root]));
+  i18n.on("languageChanged", (lng) => run([root], lng));
 }

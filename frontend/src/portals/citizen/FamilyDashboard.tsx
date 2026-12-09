@@ -9,6 +9,7 @@ import { useStitch, useWords } from "../../core/ui/stitch";
 import { intlLocale } from "../../i18n/languages";
 import { useLocalName } from "../../i18n/names";
 import { useDateText } from "../frontline/ChildPages";
+import { ImmunizationSummaryCard } from "../frontline/UipSchedulePage";
 import { FamilyHeader, FamilyNav } from "./CitizenPages";
 import {
   ASHA_PHONE,
@@ -696,6 +697,105 @@ function ServiceBody({ page, member }: { page: ServicePage; member: FamilyMember
         </>
       );
     }
+function classifyBirthWeight(weightText: string): {
+  kg: number | null;
+  label: string;
+  pillClass: string;
+  markerPct: number;
+} {
+  const parsed = Number.parseFloat(weightText.replace(/[^\d.]/g, ""));
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return {
+      kg: null,
+      label: "Not Recorded",
+      pillClass: "bg-[#F3F4F6] text-[#4B5563]",
+      markerPct: 50,
+    };
+  }
+  const mapBand = (min: number, max: number, startPct: number, endPct: number) => {
+    const ratio = Math.min(1, Math.max(0, (parsed - min) / Math.max(0.01, max - min)));
+    return Math.round(startPct + ratio * (endPct - startPct));
+  };
+  if (parsed < 1.5) {
+    return {
+      kg: parsed,
+      label: "Very Low Birth Weight",
+      pillClass: "bg-[#FEE2E2] text-[#B91C1C]",
+      markerPct: mapBand(0.5, 1.5, 0, 20),
+    };
+  }
+  if (parsed < 2.5) {
+    return {
+      kg: parsed,
+      label: "Low Birth Weight",
+      pillClass: "bg-[#FFEDD5] text-[#C2410C]",
+      markerPct: mapBand(1.5, 2.5, 20, 40),
+    };
+  }
+  if (parsed < 2.8) {
+    return {
+      kg: parsed,
+      label: "Borderline — Watch Closely",
+      pillClass: "bg-[#FEF3C7] text-[#B45309]",
+      markerPct: mapBand(2.5, 2.8, 40, 60),
+    };
+  }
+  if (parsed <= 4.0) {
+    return {
+      kg: parsed,
+      label: "Normal Birth Weight",
+      pillClass: "bg-[#DCFCE7] text-[#15803D]",
+      markerPct: mapBand(2.8, 4.0, 60, 80),
+    };
+  }
+  return {
+    kg: parsed,
+    label: "High Birth Weight",
+    pillClass: "bg-[#FEF3C7] text-[#B45309]",
+    markerPct: mapBand(4.0, 5.0, 80, 100),
+  };
+}
+
+function BirthWeightScale({ weightText }: { weightText: string }) {
+  const tier = classifyBirthWeight(weightText);
+  return (
+    <div className="mt-2 flex flex-col gap-2 rounded-[10px] border border-[#E5E7EB] bg-[#F8FAFC] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[14px] font-bold text-[#191C1E] tabular-nums">{weightText}</span>
+        <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-bold ${tier.pillClass}`}>
+          {tier.label}
+        </span>
+      </div>
+      <div className="relative pt-1 pb-1">
+        <div
+          className="grid h-3 w-full grid-cols-5 overflow-hidden rounded-full"
+          aria-label="Birth weight clinical range scale"
+        >
+          <span className="bg-[#DC2626]" title="< 1.5 kg Very Low" />
+          <span className="bg-[#EA580C]" title="1.5–2.49 kg Low" />
+          <span className="bg-[#D97706]" title="2.5–2.79 kg Borderline" />
+          <span className="bg-[#16A34A]" title="2.8–4.0 kg Normal" />
+          <span className="bg-[#D97706]" title="> 4.0 kg High" />
+        </div>
+        {tier.kg !== null && (
+          <span
+            className="absolute top-0 h-5 w-1 -translate-x-1/2 rounded-full bg-[#111827] ring-2 ring-white"
+            style={{ left: `${tier.markerPct}%` }}
+            aria-hidden="true"
+          />
+        )}
+      </div>
+      <div className="grid grid-cols-5 text-center text-[10px] font-semibold leading-tight text-[#5C5F60]">
+        <span>&lt;1.5</span>
+        <span>1.5–2.49</span>
+        <span>2.5–2.79</span>
+        <span>2.8–4.0</span>
+        <span>&gt;4.0 kg</span>
+      </div>
+    </div>
+  );
+}
+
     case "birth": {
       const b = member.birth;
       if (!b) return none;
@@ -716,14 +816,10 @@ function ServiceBody({ page, member }: { page: ServicePage; member: FamilyMember
           <ul className="flex flex-col gap-2 border-t border-[#E5E7EB] pt-1">
             <KeyValue first label="Child Name" value={local(b.name)} />
             <KeyValue label="Date of Birth" value={dateText(daysFromToday(b.bornDays))} />
-            <KeyValue
-              label="Birth Weight"
-              value={
-                <span className="flex items-center gap-1">
-                  {b.weight} <Pill text="Normal" />
-                </span>
-              }
-            />
+            <li className="flex flex-col border-t border-[#E5E7EB] pt-2">
+              <span className="text-[13px] font-semibold text-[#5C5F60]">Birth Weight Clinical Scale</span>
+              <BirthWeightScale weightText={b.weight} />
+            </li>
             <KeyValue label="Gender" value={x(b.gender)} />
             <KeyValue label="Birth Place" value={x(b.place)} />
           </ul>
@@ -750,8 +846,18 @@ function ServiceBody({ page, member }: { page: ServicePage; member: FamilyMember
     case "vaccines": {
       const v = member.vaccines;
       if (!v) return none;
+      const derivedDob = member.birth
+        ? daysFromToday(member.birth.bornDays).slice(0, 10)
+        : member.category === "toddler"
+          ? daysFromToday(-485).slice(0, 10)
+          : daysFromToday(-60).slice(0, 10);
       return (
         <>
+          <ImmunizationSummaryCard
+            pseudonymId={member.pid}
+            dob={derivedDob}
+            schedulePath={`/family/children/${encodeURIComponent(member.pid)}/immunizations`}
+          />
           <article className="flex items-center justify-between gap-2 rounded-[12px] border border-[#E5E7EB] bg-white p-4">
             <div className="flex min-w-0 items-center gap-2">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[6px] bg-[#FEF3C7] text-[#B45309]">

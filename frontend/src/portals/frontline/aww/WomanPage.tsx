@@ -17,12 +17,12 @@ import { Icon } from "../../../core/ui/Icon";
 import { Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
 import { HoldButton } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
-import { ImmunizationPanel, useDateText } from "../ChildPages";
+import { useDateText } from "../ChildPages";
+import { ImmunizationPanel } from "../UipSchedulePage";
 import { MaternalTimelineCard } from "../../../components/MaternalTimelineCard";
 import { toDateKey } from "./dates";
 import { ageYears, readWomen, writeWomen } from "./women";
 import { usePrincipal } from "../../../core/auth/AuthContext";
-import { shiftDay } from "./dates";
 
 /** One woman's or girl's details, with the options that come after registration. */
 export default function WomanPage() {
@@ -33,16 +33,17 @@ export default function WomanPage() {
   const dateText = useDateText();
   const today = toDateKey(new Date());
   const principal = usePrincipal();
-  // A move to lactating is for a delivery in the last 6 months, never a future date.
-  const moveMin = shiftDay(today, -183);
 
   const [woman, setWoman] = useState<WomanAdolescentRecord | null>(null);
   const [loading, setLoading] = useState(true);
-  const [moving, setMoving] = useState(false);
-  const [babyDob, setBabyDob] = useState("");
-  const [babyName, setBabyName] = useState("");
-  const [babySex, setBabySex] = useState<"M" | "F">("F");
-  const [bad, setBad] = useState(false);
+  const [lossWeek, setLossWeek] = useState("");
+  const [pncOpen, setPncOpen] = useState(false);
+  const [pncWeight, setPncWeight] = useState("");
+  const [pncPrevWeight, setPncPrevWeight] = useState("");
+  const [pncHb, setPncHb] = useState("");
+  const [pncNotes, setPncNotes] = useState("");
+  const [pncError, setPncError] = useState("");
+  const [savingPnc, setSavingPnc] = useState(false);
 
   // Adolescent BMI & IFA state
   const [weightKg, setWeightKg] = useState("");
@@ -123,26 +124,43 @@ export default function WomanPage() {
   const years = ageYears(woman.dob, today);
   const girl = woman.category === "ADOLESCENT";
 
-  const move = async () => {
-    if (!babyDob || babyDob > today || babyDob < moveMin) return setBad(true);
-    try {
-      await phase3Client.moveToLactating(woman.pseudonym_id, {
-        delivery_date: babyDob,
-        baby_name: babyName.trim() || undefined,
-        baby_sex: babyName.trim() ? babySex : undefined,
-      });
-      writeWomen(
-        principal,
-        readWomen(principal).map((item) =>
-          item.id === woman.pseudonym_id ? { ...item, category: "lactating" as const, babyDob } : item,
-        ),
-      );
-      setMoving(false);
-      toast(t("ben.moved", { name: woman.full_name }));
-      await loadWoman();
-    } catch {
-      toast(t("unknown", { ns: "errors" }));
+  const submitPncCheckup = () => {
+    const w = pncWeight.trim() ? Number(pncWeight) : null;
+    const prevW = pncPrevWeight.trim() ? Number(pncPrevWeight) : null;
+    const hb = pncHb.trim() ? Number(pncHb) : null;
+    if (w !== null && (!Number.isFinite(w) || w < 30 || w > 150)) {
+      setPncError("Enter a valid maternal weight (30–150 kg)");
+      return;
     }
+    if (prevW !== null && (!Number.isFinite(prevW) || prevW < 30 || prevW > 150)) {
+      setPncError("Enter a valid previous weight (30–150 kg)");
+      return;
+    }
+    if (w !== null && prevW !== null && Math.abs(w - prevW) > 20) {
+      setPncError("Weight jump exceeds 20 kg since last visit — re-check the scale reading");
+      return;
+    }
+    if (hb !== null && (!Number.isFinite(hb) || hb < 2.0 || hb > 25.0)) {
+      setPncError("Enter a valid Hb (2.0–25.0 g/dL)");
+      return;
+    }
+    if (w === null && hb === null && !pncNotes.trim()) {
+      setPncError("Enter weight, Hb, or checkup notes before saving.");
+      return;
+    }
+    setSavingPnc(true);
+    setPncError("");
+    writeWomen(
+      principal,
+      readWomen(principal).map((item) => (item.id === woman.pseudonym_id ? { ...item, lastCheck: today } : item)),
+    );
+    setSavingPnc(false);
+    setPncOpen(false);
+    setPncWeight("");
+    setPncPrevWeight("");
+    setPncHb("");
+    setPncNotes("");
+    toast("Lactating mother checkup (PNC) saved");
   };
 
   const submitAssessment = async () => {
@@ -152,6 +170,10 @@ export default function WomanPage() {
     const ifa = Number(ifaTablets || "0");
     if (!Number.isFinite(w) || w <= 10 || !Number.isFinite(h) || h <= 80) {
       toast("Enter valid weight (kg) and height (cm)");
+      return;
+    }
+    if (hb !== undefined && (!Number.isFinite(hb) || hb < 2.0 || hb > 25.0)) {
+      toast("Enter a valid Hb (2.0–25.0 g/dL)");
       return;
     }
     setSavingAssess(true);
@@ -184,14 +206,19 @@ export default function WomanPage() {
     }
     setSavingOutcome(true);
     setOutcomeError("");
+    const fullNotes =
+      outcome === "MISCARRIAGE" && lossWeek.trim()
+        ? `${outcomeNotes.trim()} (Pregnancy Week at Loss: ${lossWeek.trim()}w)`
+        : outcomeNotes.trim();
     try {
       const saved = await recordMaternalExit(woman.pseudonym_id, {
         outcome,
         event_date: eventDate,
-        outcome_notes: outcomeNotes.trim(),
+        outcome_notes: fullNotes,
       });
       setOutcomeOpen(false);
       setEventDate("");
+      setLossWeek("");
       setOutcomeNotes("");
       toast(`${saved.status} recorded. ${saved.cancelled_followups} follow-up tasks closed.`);
       await loadWoman();
@@ -266,15 +293,13 @@ export default function WomanPage() {
                 <Icon name="heart" size={20} />
                 {t("preg.title")}
               </Link>
-              <button
-                type="button"
+              <Link
+                to={`/move-to-lactating?woman=${encodeURIComponent(woman.pseudonym_id)}`}
                 className="btn-outline px-2"
-                aria-expanded={moving}
-                onClick={() => setMoving(!moving)}
               >
                 <Icon name="right" size={20} />
                 {t("ben.move_lactating")}
-              </button>
+              </Link>
             </div>
             <button type="button" className="btn-outline w-full" aria-expanded={outcomeOpen}
               onClick={() => setOutcomeOpen(!outcomeOpen)}>
@@ -291,8 +316,25 @@ export default function WomanPage() {
                     <option value="MATERNAL_DEATH">MATERNAL_DEATH</option>
                   </select>
                 </label>
-                <TextField label="Event date" type="date" max={today} value={eventDate}
-                  onChange={(event) => setEventDate(event.currentTarget.value)} />
+                <TextField
+                  label={outcome === "MISCARRIAGE" ? "Date of Pregnancy Loss / Miscarriage" : "Event date"}
+                  type="date"
+                  max={today}
+                  value={eventDate}
+                  onChange={(event) => setEventDate(event.currentTarget.value)}
+                />
+                {outcome === "MISCARRIAGE" && (
+                  <TextField
+                    label="Pregnancy Week at Loss"
+                    type="number"
+                    min={4}
+                    max={43}
+                    step={1}
+                    placeholder="e.g. 14"
+                    value={lossWeek}
+                    onChange={(event) => setLossWeek(event.currentTarget.value)}
+                  />
+                )}
                 <label className="text-sm font-semibold">Outcome notes (required)
                   <textarea className="mt-1 w-full rounded-lg border border-line bg-card p-3" rows={3}
                     value={outcomeNotes} onChange={(event) => setOutcomeNotes(event.currentTarget.value)} />
@@ -310,46 +352,82 @@ export default function WomanPage() {
 
         {woman.category === "PREGNANT" && <ImmunizationPanel pseudonymId={woman.pseudonym_id} />}
 
-        {moving && (
-          <section className="card flex flex-col gap-3 p-4">
-            <p className="font-bold">{t("ben.move_ask", { name: woman.full_name })}</p>
-            <TextField
-              label={t("birth.date")}
-              type="date"
-              min={moveMin}
-              max={today}
-              value={babyDob}
-              error={
-                bad
-                  ? "Delivery date must be within the last 6 months (cannot be future or > 6 months ago)"
-                  : null
-              }
-              onChange={(event) => {
-                setBabyDob(event.target.value);
-                setBad(false);
-              }}
-            />
-            <TextField
-              label={t("reg.baby")}
-              value={babyName}
-              onChange={(event) => setBabyName(event.target.value)}
-            />
-            <div className="flex gap-2">
-              {(["F", "M"] as const).map((sx) => (
-                <button
-                  key={sx}
-                  type="button"
-                  className={`min-h-[40px] flex-1 rounded-xl border font-bold ${
-                    babySex === sx ? "border-brand-dark bg-brand-soft" : "border-line"
-                  }`}
-                  onClick={() => setBabySex(sx)}
-                >
-                  {sx === "F" ? "Girl" : "Boy"}
-                </button>
-              ))}
+        {woman.category === "LACTATING" && (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                className="btn-primary px-2"
+                aria-expanded={pncOpen}
+                onClick={() => {
+                  setPncOpen(!pncOpen);
+                  setPncError("");
+                }}
+              >
+                <Icon name="heart" size={20} />
+                Record Checkup (PNC)
+              </button>
+              <Link
+                to={`/ration?child=${encodeURIComponent(woman.pseudonym_id)}`}
+                className="btn-outline px-2"
+              >
+                <Icon name="box" size={20} />
+                Give Ration (THR)
+              </Link>
             </div>
-            <HoldButton label={t("ben.move_lactating")} icon="check" onDone={() => void move()} />
-          </section>
+            {pncOpen && (
+              <section className="card flex flex-col gap-3 p-4">
+                <h2 className="font-bold">Postnatal Checkup (PNC)</h2>
+                <div className="grid grid-cols-2 gap-2">
+                  <TextField
+                    label="Weight (kg)"
+                    type="number"
+                    min={30}
+                    max={150}
+                    step="0.1"
+                    value={pncWeight}
+                    onChange={(e) => setPncWeight(e.target.value)}
+                  />
+                  <TextField
+                    label="Previous weight (kg)"
+                    type="number"
+                    min={30}
+                    max={150}
+                    step="0.1"
+                    value={pncPrevWeight}
+                    onChange={(e) => setPncPrevWeight(e.target.value)}
+                  />
+                </div>
+                {pncWeight.trim() !== "" &&
+                  pncPrevWeight.trim() !== "" &&
+                  Math.abs(Number(pncWeight) - Number(pncPrevWeight)) > 8 &&
+                  Math.abs(Number(pncWeight) - Number(pncPrevWeight)) <= 20 && (
+                    <Notice tone="warn" icon="warning">
+                      Sudden weight shift (&gt;8 kg) since previous visit — re-check scale reading.
+                    </Notice>
+                  )}
+                <TextField
+                  label="Hb (g/dL)"
+                  type="number"
+                  min={2}
+                  max={25}
+                  step="0.1"
+                  value={pncHb}
+                  onChange={(e) => setPncHb(e.target.value)}
+                />
+                <TextField
+                  label="Checkup notes"
+                  value={pncNotes}
+                  placeholder="Counselled on breastfeeding, IFA & nutrition"
+                  onChange={(e) => setPncNotes(e.target.value)}
+                />
+                {pncError && <p role="alert" className="text-sm text-danger">{pncError}</p>}
+                <button type="button" className="btn-primary" disabled={savingPnc} onClick={submitPncCheckup}>
+                  Save Checkup (PNC)
+                </button>
+              </section>
+            )}
+          </>
         )}
 
         {girl && (
@@ -378,8 +456,16 @@ export default function WomanPage() {
               <TextField
                 label="Hb (g/dL)"
                 type="number"
+                min={2}
+                max={25}
                 step="0.1"
                 value={hbGDl}
+                error={
+                  hbGDl.trim() !== "" &&
+                  (!Number.isFinite(Number(hbGDl)) || Number(hbGDl) < 2 || Number(hbGDl) > 25)
+                    ? "Enter Hb (2.0–25.0 g/dL)"
+                    : null
+                }
                 onChange={(e) => setHbGDl(e.target.value)}
               />
               <TextField

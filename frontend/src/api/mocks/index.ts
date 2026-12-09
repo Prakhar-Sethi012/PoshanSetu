@@ -2237,6 +2237,7 @@ function projectCaseDetailForRole(detail: CaseNamedResponse, role?: Role): CaseD
         ...rest,
         view: "phc_consented",
         consent_active: false,
+        dpdp_consent_status: "PENDING",
         status: "REDACTED",
         tier1_primary_flag: "REDACTED",
         care_level: "REDACTED",
@@ -2247,7 +2248,7 @@ function projectCaseDetailForRole(detail: CaseNamedResponse, role?: Role): CaseD
         target_weight_kg: null,
       };
     }
-    return { ...rest, view: "phc_consented", consent_active: true };
+    return { ...rest, view: "phc_consented", consent_active: true, dpdp_consent_status: "ACTIVE" };
   }
   return { ...detail, view: "named" };
 }
@@ -2271,6 +2272,7 @@ function projectCaseListItemForRole(item: CaseNamedListItem, role?: Role): CaseW
         ...rest,
         view: "phc_consented",
         consent_active: false,
+        dpdp_consent_status: "PENDING",
         status: "REDACTED",
         tier1_primary_flag: "REDACTED",
         care_level: "REDACTED",
@@ -2278,7 +2280,7 @@ function projectCaseListItemForRole(item: CaseNamedListItem, role?: Role): CaseW
         mother_name: null,
       };
     }
-    return { ...rest, view: "phc_consented", consent_active: true };
+    return { ...rest, view: "phc_consented", consent_active: true, dpdp_consent_status: "ACTIVE" };
   }
   return item;
 }
