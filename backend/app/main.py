@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 import json
 import logging
+from pathlib import Path
 import time
 from uuid import uuid4
 
@@ -71,6 +72,7 @@ def _request_id_for(request: Request) -> str:
 @asynccontextmanager
 async def _lifespan(application: FastAPI):
     del application
+    Path(get_settings().media_storage_dir).mkdir(parents=True, exist_ok=True)
     load_or_train_tier2_bundle()
     yield
     await close_async_redis()
@@ -80,6 +82,7 @@ async def _lifespan(application: FastAPI):
 def create_app() -> FastAPI:
     """FastAPI application factory enforcing fail-closed runtime config, CORS, observability, and guards."""
     settings = validate_runtime_security()
+    Path(settings.media_storage_dir).mkdir(parents=True, exist_ok=True)
     is_prod = settings.env == "production"
 
     application = FastAPI(

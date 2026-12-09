@@ -3,12 +3,13 @@ from __future__ import annotations
 from functools import lru_cache
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 from fastapi import HTTPException
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
@@ -34,6 +35,7 @@ _TRACKED_ENV_KEYS = frozenset(
         "DATABASE_URL",
         "REDIS_URL",
         "JWT_SECRET",
+        "JWT_SECRET_KEY",
         "PII_ENCRYPTION_KEY",
         "QR_HMAC_SECRET",
         "ABHA_HMAC_SALT",
@@ -62,6 +64,83 @@ _TRACKED_ENV_KEYS = frozenset(
 )
 
 
+def is_local_db_host(host: str | None) -> bool:
+    """Return True when the PostgreSQL host is local dev or an internal Docker service."""
+    if not host:
+        return True
+    lower = host.strip().lower()
+    return (
+        lower in {"localhost", "127.0.0.1", "::1", "postgres", "db"}
+        or lower.endswith(".local")
+        or lower.endswith(".internal")
+    )
+
+
+def normalize_async_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
+    """Normalize local/Docker/Neon URLs for SQLAlchemy + asyncpg and return connect_args."""
+    url = (raw_url or "").strip()
+    if url.startswith("postgres://"):
+        url = "postgresql+asyncpg://" + url[len("postgres://") :]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+asyncpg://" + url[len("postgresql://") :]
+    elif url.startswith("postgresql+psycopg://"):
+        url = "postgresql+asyncpg://" + url[len("postgresql+psycopg://") :]
+    elif url.startswith("postgresql+psycopg2://"):
+        url = "postgresql+asyncpg://" + url[len("postgresql+psycopg2://") :]
+
+    parsed = urlsplit(url)
+    sslmode_val: str | None = None
+    filtered_params: list[tuple[str, str]] = []
+    for k, v in parse_qsl(parsed.query, keep_blank_values=True):
+        kl = k.lower()
+        if kl == "sslmode":
+            sslmode_val = v.strip().lower()
+            continue
+        if kl == "channel_binding":
+            # asyncpg rejects channel_binding/sslmode query kwargs; handle TLS via connect_args.
+            continue
+        filtered_params.append((k, v))
+
+    use_ssl = False
+    if sslmode_val == "disable":
+        use_ssl = False
+    elif sslmode_val in {"require", "verify-ca", "verify-full", "prefer", "allow"}:
+        use_ssl = True
+    elif not is_local_db_host(parsed.hostname):
+        use_ssl = True
+
+    clean_url = urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urlencode(filtered_params), parsed.fragment)
+    )
+    return clean_url, ({"ssl": True} if use_ssl else {})
+
+
+def normalize_sync_database_url(raw_url: str) -> str:
+    """Normalize local/Docker/Neon URLs for synchronous SQLAlchemy / Alembic (psycopg)."""
+    url = (raw_url or "").strip()
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg://" + url[len("postgres://") :]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://") :]
+    elif url.startswith("postgresql+asyncpg://"):
+        url = "postgresql+psycopg://" + url[len("postgresql+asyncpg://") :]
+    elif url.startswith("postgresql+psycopg2://"):
+        url = "postgresql+psycopg://" + url[len("postgresql+psycopg2://") :]
+
+    parsed = urlsplit(url)
+    params = parse_qsl(parsed.query, keep_blank_values=True)
+    has_sslmode = any(k.lower() == "sslmode" for k, _ in params)
+    if not is_local_db_host(parsed.hostname):
+        if not has_sslmode:
+            params.append(("sslmode", "require"))
+    else:
+        params = [(k, v) for k, v in params if k.lower() not in {"sslmode", "channel_binding"}]
+
+    return urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urlencode(params), parsed.fragment)
+    )
+
+
 def _is_weak_or_dev_secret(value: str, *, min_len: int = 32) -> bool:
     cleaned = (value or "").strip()
     if len(cleaned) < min_len:
@@ -85,7 +164,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://poshan:poshan_dev@localhost:5432/poshan_setu"
     redis_url: str = "redis://localhost:6379/0"
 
-    jwt_secret: str = "dev-change-in-prod-jwt-secret"
+    jwt_secret: str = Field(
+        default="dev-change-in-prod-jwt-secret",
+        validation_alias=AliasChoices("JWT_SECRET", "JWT_SECRET_KEY"),
+    )
     pii_encryption_key: str = ""
     qr_hmac_secret: str = "dev-qr-hmac-secret-key"
     abha_hmac_salt: str = "dev-abha-hmac-salt"
@@ -129,8 +211,16 @@ class Settings(BaseSettings):
             import json
 
             parsed = json.loads(raw)
-            return [str(item).strip() for item in parsed if str(item).strip()]
-        return [part.strip() for part in raw.split(",") if part.strip()]
+            return [str(item).strip().rstrip("/") for item in parsed if str(item).strip().rstrip("/")]
+        return [part.strip().rstrip("/") for part in raw.split(",") if part.strip().rstrip("/")]
+
+    @property
+    def async_database_url_and_connect_args(self) -> tuple[str, dict[str, Any]]:
+        return normalize_async_database_url(self.database_url)
+
+    @property
+    def sync_database_url(self) -> str:
+        return normalize_sync_database_url(self.database_url)
 
 
 @lru_cache(maxsize=8)

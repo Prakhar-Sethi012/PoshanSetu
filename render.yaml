@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: poshansetu-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: bash start.sh
+    healthCheckPath: /health
+    envVars:
+      - key: ENV
+        value: production
+      - key: AUTH_STUB_MODE
+        value: "false"
+      - key: DEMO_TIME_WARP
+        value: "false"
+      - key: MOCK_SMS
+        value: "false"
+      - key: RATE_LIMIT_FAIL_CLOSED
+        value: "false"
+      - key: AUTO_SEED_SANDBOXES
+        value: "false"
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: PII_ENCRYPTION_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: STAGING_MASTER_OTP
+        sync: false
+      - key: QR_HMAC_SECRET
+        generateValue: true
+      - key: ABHA_HMAC_SALT
+        generateValue: true
+      - key: OTP_HMAC_SECRET
+        generateValue: true
+      - key: PSEUDONYM_HMAC_SECRET
+        generateValue: true

@@ -1,8 +1,8 @@
 {
   "backend/alembic/env.py": {
-    "mtime": 1795704186.5722077,
-    "seen": 1796659274.9668279,
-    "ast_hash": "094da86ed3c1e140c3cf16762cee71f9",
+    "mtime": 1796845655.6501677,
+    "seen": 1796845810.1842718,
+    "ast_hash": "d1f7926cf945ff122ec74e2936035d03",
     "semantic_hash": ""
   },
   "backend/alembic/versions/0001_initial_schema.py": {
@@ -420,15 +420,15 @@
     "semantic_hash": ""
   },
   "backend/app/core/config.py": {
-    "mtime": 1796796788.5270164,
-    "seen": 1796798286.358155,
-    "ast_hash": "4af9801cb0e41738214ef98d23a0c1a7",
+    "mtime": 1796845654.7849112,
+    "seen": 1796845810.1847444,
+    "ast_hash": "81e0c494ac71f045d3cff3e050b03944",
     "semantic_hash": ""
   },
   "backend/app/core/rate_limit.py": {
-    "mtime": 1796450217.9297285,
-    "seen": 1796659274.9670074,
-    "ast_hash": "0c8e55044657f34c3fb72b77b2a1f691",
+    "mtime": 1796845656.1675382,
+    "seen": 1796845810.1847494,
+    "ast_hash": "9410930d002534bf7be40f47de07a96f",
     "semantic_hash": ""
   },
   "backend/app/core/redis_client.py": {
@@ -744,9 +744,9 @@
     "semantic_hash": ""
   },
   "backend/app/main.py": {
-    "mtime": 1796545110.0391295,
-    "seen": 1796659274.9671266,
-    "ast_hash": "c8fadb70a991cb5e54f6afd3810d41d5",
+    "mtime": 1796845655.8927667,
+    "seen": 1796845810.1849737,
+    "ast_hash": "1067d30ac33f1ad50ecd99d0d4aad4cd",
     "semantic_hash": ""
   },
   "backend/app/media/__init__.py": {
@@ -984,9 +984,9 @@
     "semantic_hash": ""
   },
   "backend/app/shared/db.py": {
-    "mtime": 1796450219.0302057,
-    "seen": 1796659274.9672322,
-    "ast_hash": "d8a62a1545cfd2dcbe6191e6f6905199",
+    "mtime": 1796845655.0242803,
+    "seen": 1796845810.1851342,
+    "ast_hash": "6d81fc84efc8d131aac048fe62deeec5",
     "semantic_hash": ""
   },
   "backend/app/shared/enums.py": {
@@ -2292,9 +2292,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_sandbox_isolation.py": {
-    "mtime": 1796798106.7338676,
-    "seen": 1796798286.358467,
-    "ast_hash": "58016ae088cadd2e033985646c8bb84b",
+    "mtime": 1796845700.959452,
+    "seen": 1796845810.1854377,
+    "ast_hash": "7fb44782c8a3d8b5e2048f921ed4befa",
     "semantic_hash": ""
   },
   "backend/app/clinical/do_now.py": {
@@ -2325,6 +2325,30 @@
     "mtime": 1796844389.6298282,
     "seen": 1796844425.9817765,
     "ast_hash": "ad39277d5851af89df2a7afe48dd3334",
+    "semantic_hash": ""
+  },
+  "backend/start.sh": {
+    "mtime": 1796845693.3540847,
+    "seen": 1796845810.185272,
+    "ast_hash": "7b5a9ed0b4dcab1f6bbbd7b3be973fa5",
+    "semantic_hash": ""
+  },
+  "docker-compose.yml": {
+    "mtime": 1796845687.2956512,
+    "seen": 1796845810.1854482,
+    "ast_hash": "ec1af9c13bddea13f54ad0d60e06f688",
+    "semantic_hash": ""
+  },
+  "frontend/vercel.json": {
+    "mtime": 1796845686.6971123,
+    "seen": 1796845810.1860237,
+    "ast_hash": "61bd31a2b0ac08f10f13c932b32d6ca1",
+    "semantic_hash": ""
+  },
+  "render.yaml": {
+    "mtime": 1796845687.5371706,
+    "seen": 1796845810.1860335,
+    "ast_hash": "b152daf27fc6f263c621e2ed03a092c2",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

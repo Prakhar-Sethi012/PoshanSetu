@@ -599,3 +599,41 @@ async def test_beneficiary_active_otp_endpoint_and_staging_master_otp(
             await db.execute(delete(User).where(User.user_id == aww_uid))
             await db.commit()
         await engine.dispose()
+
+
+def test_neon_url_ssl_cors_and_jwt_alias_normalization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.config import (
+        Settings,
+        normalize_async_database_url,
+        normalize_sync_database_url,
+    )
+
+    neon_url = (
+        "postgresql://neondb_owner:pass123@ep-bold-wave-1234.us-east-2.aws.neon.tech"
+        "/neondb?sslmode=require&channel_binding=require"
+    )
+    async_url, async_args = normalize_async_database_url(neon_url)
+    assert async_url.startswith("postgresql+asyncpg://")
+    assert "sslmode=" not in async_url
+    assert "channel_binding=" not in async_url
+    assert async_args == {"ssl": True}
+
+    sync_neon = normalize_sync_database_url(neon_url)
+    assert sync_neon.startswith("postgresql+psycopg://")
+    assert "sslmode=require" in sync_neon
+
+    local_url = "postgresql+asyncpg://poshan:poshan_dev@postgres:5432/poshan_setu"
+    local_async_url, local_args = normalize_async_database_url(local_url)
+    assert local_async_url == local_url
+    assert local_args == {}
+    assert "sslmode=" not in normalize_sync_database_url(local_url)
+
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    monkeypatch.setenv("JWT_SECRET_KEY", "cloud-jwt-secret-key-at-least-32-chars")
+    monkeypatch.setenv("CORS_ORIGINS", " https://app.vercel.app/ , http://localhost:3000/ ")
+    cfg = Settings()
+    assert cfg.jwt_secret == "cloud-jwt-secret-key-at-least-32-chars"
+    assert cfg.cors_origin_list == ["https://app.vercel.app", "http://localhost:3000"]
+
