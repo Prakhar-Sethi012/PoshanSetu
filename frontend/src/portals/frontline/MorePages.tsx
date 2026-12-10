@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { homePathForRole, useAuth, usePrincipal } from "../../core/auth/AuthContext";
 import { HELP_STEPS, helpTopic } from "../../core/help";
-import { flushOutbox, readOutbox, type OutboxState } from "../../core/outbox";
+import { discardOutboxItem, flushOutbox, readOutbox, type OutboxState } from "../../core/outbox";
 import { useSettings } from "../../core/settings/SettingsContext";
 import { speak } from "../../core/ui/capture";
 import { Notice, Tag, type Tone } from "../../core/ui/forms";
@@ -22,6 +22,12 @@ export function OutboxPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    const refresh = () => setItems(readOutbox(principal));
+    window.addEventListener("poshan:outbox-synced", refresh);
+    return () => window.removeEventListener("poshan:outbox-synced", refresh);
+  }, [principal]);
+
+  useEffect(() => {
     if (!online) return;
     void flushOutbox(principal).then(() => setItems(readOutbox(principal)));
   }, [online, principal]);
@@ -31,6 +37,11 @@ export function OutboxPage() {
     await flushOutbox(principal, true);
     setItems(readOutbox(principal));
     setBusy(false);
+  };
+
+  const discard = (id: string) => {
+    discardOutboxItem(principal, id);
+    setItems(readOutbox(principal));
   };
 
   return (
@@ -45,12 +56,28 @@ export function OutboxPage() {
         <OfflineReport items={items} />
         {items.length === 0 && <Empty>{t("outbox.none")}</Empty>}
         {items.map((item) => (
-          <div key={item.client_event_id} className="card flex min-h-[68px] items-center gap-3 px-4">
-            <span className="min-w-0 flex-1">
-              <span className="block font-bold">{t(`outbox.${item.event_type}`)}</span>
-              <span className="text-sm text-muted">{item.label}</span>
-            </span>
-            <Tag tone={TONE[item.state]}>{t(`outbox.${item.state}`)}</Tag>
+          <div key={item.client_event_id} className="card flex flex-col gap-2 px-4 py-3">
+            <div className="flex items-center gap-3">
+              <span className="min-w-0 flex-1">
+                <span className="block font-bold">{t(`outbox.${item.event_type}`)}</span>
+                <span className="text-sm text-muted">{item.label}</span>
+              </span>
+              <Tag tone={TONE[item.state]}>{t(`outbox.${item.state}`)}</Tag>
+            </div>
+            {item.state === "problem" && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-xs">
+                <span className="font-semibold text-danger">
+                  {item.errorDetail || "Rejected by server — edit & resubmit or discard."}
+                </span>
+                <button
+                  type="button"
+                  className="rounded-lg border border-danger px-2.5 py-1 font-bold text-danger"
+                  onClick={() => discard(item.client_event_id)}
+                >
+                  Discard invalid item
+                </button>
+              </div>
+            )}
           </div>
         ))}
         <button
@@ -95,30 +122,53 @@ export function SyncReminder() {
   const principal = usePrincipal();
   const online = useOnline();
   const toast = useToast();
-  const [count, setCount] = useState(() => readOutbox(principal).filter((item) => item.state !== "sent" && item.state !== "already").length);
+  const readPending = () =>
+    readOutbox(principal).filter((item) => item.state !== "sent" && item.state !== "already");
+  const [pending, setPending] = useState(readPending);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const refresh = () => setPending(readPending());
+    window.addEventListener("poshan:outbox-synced", refresh);
+    return () => window.removeEventListener("poshan:outbox-synced", refresh);
+  });
+
+  const count = pending.length;
+  const problemCount = pending.filter((item) => item.state === "problem").length;
   if (count === 0) return null;
   const sync = async () => {
     setBusy(true);
     await flushOutbox(principal, true);
-    const left = readOutbox(principal).filter((item) => item.state !== "sent" && item.state !== "already").length;
-    setCount(left);
+    const leftItems = readPending();
+    setPending(leftItems);
     setBusy(false);
+    const left = leftItems.length;
     toast(t(left === 0 ? "outbox.synced" : "outbox.still_waiting", { count: left }));
   };
   return (
-    <div className="flex items-center gap-3 rounded-2xl border-2 border-amber-500 bg-warn-soft p-3">
+    <div className="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-amber-500 bg-warn-soft p-3">
       <Icon name="cloud" />
-      <span className="min-w-0 flex-1 text-sm font-semibold text-warn">{t("outbox.reminder", { count })}</span>
-      {online ? (
-        <button type="button" className="shrink-0 rounded-xl bg-brand-dark px-3 py-2 text-sm font-bold text-white" disabled={busy} onClick={() => void sync()}>
-          {t(busy ? "ui.loading" : "outbox.sync_now")}
-        </button>
-      ) : (
-        <Link to="/outbox" className="shrink-0 text-sm font-bold underline">
-          {t("outbox.title")}
-        </Link>
-      )}
+      <span className="min-w-0 flex-1 text-sm font-semibold text-warn">
+        {t("outbox.reminder", { count })}
+        {problemCount > 0 ? ` (${problemCount} invalid — review in Saved on phone)` : ""}
+      </span>
+      <div className="flex shrink-0 items-center gap-2">
+        {online && (
+          <button
+            type="button"
+            className="shrink-0 rounded-xl bg-brand-dark px-3 py-2 text-sm font-bold text-white"
+            disabled={busy}
+            onClick={() => void sync()}
+          >
+            {t(busy ? "ui.loading" : "outbox.sync_now")}
+          </button>
+        )}
+        {(!online || problemCount > 0) && (
+          <Link to="/outbox" className="shrink-0 text-sm font-bold underline">
+            {t("outbox.title")}
+          </Link>
+        )}
+      </div>
     </div>
   );
 }

@@ -120,6 +120,9 @@ export default function DashboardPage() {
 
   useEffect(() => {
     void fetchWork();
+    const onSync = () => void fetchWork();
+    window.addEventListener("poshan:outbox-synced", onSync);
+    return () => window.removeEventListener("poshan:outbox-synced", onSync);
   }, [fetchWork]);
 
   const chooseOpen = async (value: boolean) => {

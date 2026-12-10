@@ -57,6 +57,7 @@ export function CasePage() {
   const weekday = useWeekday();
   const toast = useToast();
   const refer = useSubmit();
+  const followUp = useSubmit();
   const [asking, setAsking] = useState(false);
   const [result, reload] = useLoad(path, async () => {
     const item = await apiClient.get<CaseDetail>(api);
@@ -76,6 +77,13 @@ export function CasePage() {
       await apiClient.post(`${api}/transition`, { to_status: "REFERRED", transition_key: newEventId() });
       setAsking(false);
       toast(t("case.referred"));
+      reload();
+    });
+
+  const startFollowUp = () =>
+    followUp.run(async () => {
+      await apiClient.post(`${api}/transition`, { to_status: "IN_FOLLOWUP", transition_key: newEventId() });
+      toast("Moved to follow-up");
       reload();
     });
 
@@ -158,6 +166,16 @@ export function CasePage() {
                     {t("referral.title")}
                   </Link>
                 )}
+                {item.status === "FLAGGED" && !item.is_express_lane && (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={followUp.busy}
+                    onClick={() => void startFollowUp()}
+                  >
+                    Start follow-up
+                  </button>
+                )}
                 {item.status === "CONFIRMED_CASE" && !asking && (
                   <button type="button" className="btn-primary" onClick={() => setAsking(true)}>
                     {t("case.send")}
@@ -174,7 +192,7 @@ export function CasePage() {
                 )}
                 <FieldError id="refer-error">{refer.error}</FieldError>
                 {role !== "ASHA" && (
-                  <Link to={`${child}/measure`} className="btn-outline">
+                  <Link to={`${child}/measure?case=${path}`} className="btn-outline">
                     <Icon name="scale" size={20} />
                     {t("measure.title")}
                   </Link>
@@ -183,12 +201,19 @@ export function CasePage() {
                   {t("person.open")}
                 </Link>
                 {!closed && (
-                  <Link
-                    to={`/cases/${path}/close`}
-                    className="flex min-h-[52px] items-center justify-center rounded-xl border-2 border-red-700 font-bold text-danger"
-                  >
-                    {t("close.title")}
-                  </Link>
+                  role === "ASHA" &&
+                  (item.status === "IN_NRC_CARE" || item.tier1_primary_flag === "SAM_COMPLICATED") ? (
+                    <Notice tone="grey" icon="shield">
+                      Clinical closure by PHC Doctor — log your follow-up visit above
+                    </Notice>
+                  ) : (
+                    <Link
+                      to={`/cases/${path}/close`}
+                      className="flex min-h-[52px] items-center justify-center rounded-xl border-2 border-red-700 font-bold text-danger"
+                    >
+                      {t("close.title")}
+                    </Link>
+                  )
                 )}
               </>
             );
@@ -274,6 +299,32 @@ const OUTCOMES = [
   "DIED",
 ];
 
+function allowedOutcomesForCase(item: CaseDetail, role: string): string[] {
+  const statusAllowed: Record<string, string[]> = {
+    FLAGGED: ["FALSE_POSITIVE_REMEASURED", "MIGRATED_OUT", "DIED"],
+    PENDING_REMEASURE: ["FALSE_POSITIVE_REMEASURED", "MIGRATED_OUT", "DIED"],
+    CONFIRMED_CASE: ["PHC_OUTPATIENT_TREATED", "FAMILY_REFUSED_COUNSELLED", "MIGRATED_OUT", "DIED"],
+    REFERRED: ["PHC_OUTPATIENT_TREATED", "FAMILY_REFUSED_COUNSELLED", "MIGRATED_OUT", "DIED"],
+    ARRIVED_VERIFIED: OUTCOMES.filter((o) => o !== "FALSE_POSITIVE_REMEASURED"),
+    IN_NRC_CARE: ["MIGRATED_OUT", "DIED"],
+    IN_FOLLOWUP: OUTCOMES,
+    POST_DISCHARGE_FOLLOWUP: OUTCOMES,
+  };
+  const candidates = statusAllowed[item.status] ?? OUTCOMES;
+  if (role === "ASHA") {
+    if (item.status === "IN_NRC_CARE") return [];
+    if (item.tier1_primary_flag === "SAM_COMPLICATED") {
+      return candidates.filter(
+        (o) =>
+          o !== "RECOVERED_AT_AWC" &&
+          o !== "NRC_DISCHARGED_RECOVERED" &&
+          o !== "FALSE_POSITIVE_REMEASURED",
+      );
+    }
+  }
+  return candidates;
+}
+
 export function CloseCasePage() {
   const { t } = useTranslation(["common", "errors"]);
   const { path, api } = useCase();
@@ -331,28 +382,37 @@ export function CloseCasePage() {
           {({ item, valid }) => (
             <>
               <PersonCard name={whoIs(item).name} />
-              <fieldset className="card flex flex-col gap-2 p-4">
-                <legend className="sr-only">{t("close.why")}</legend>
-                <p className="font-bold">{t("close.why")}</p>
-                {OUTCOMES.map((value) => (
-                  <label
-                    key={value}
-                    className="flex min-h-[52px] items-center gap-3 rounded-xl border border-line px-3"
-                  >
-                    <input
-                      type="radio"
-                      name="outcome"
-                      className="h-6 w-6 accent-[var(--brand-dark)]"
-                      checked={outcome === value}
-                      onChange={() => {
-                        setOutcome(value);
-                        setAsking(false);
-                      }}
-                    />
-                    <span className="font-semibold">{t(`close.${value}`)}</span>
-                  </label>
-                ))}
-              </fieldset>
+              {(() => {
+                const eligibleOutcomes = allowedOutcomesForCase(item, principal.role);
+                return eligibleOutcomes.length === 0 ? (
+                  <Notice tone="warn" icon="warning">
+                    Clinical SAM/NRC cases must be discharged or closed by a PHC Medical Officer.
+                  </Notice>
+                ) : (
+                  <fieldset className="card flex flex-col gap-2 p-4">
+                    <legend className="sr-only">{t("close.why")}</legend>
+                    <p className="font-bold">{t("close.why")}</p>
+                    {eligibleOutcomes.map((value) => (
+                      <label
+                        key={value}
+                        className="flex min-h-[52px] items-center gap-3 rounded-xl border border-line px-3"
+                      >
+                        <input
+                          type="radio"
+                          name="outcome"
+                          className="h-6 w-6 accent-[var(--brand-dark)]"
+                          checked={outcome === value}
+                          onChange={() => {
+                            setOutcome(value);
+                            setAsking(false);
+                          }}
+                        />
+                        <span className="font-semibold">{t(`close.${value}`)}</span>
+                      </label>
+                    ))}
+                  </fieldset>
+                );
+              })()}
               {outcome && (
                 <section className="card flex flex-col gap-4 p-4">
                   <h2 className="font-bold">{t("close.proof")}</h2>
@@ -441,7 +501,6 @@ export function VisitPage() {
   const { signs, oedema } = useSigns();
   const submit = useSubmit();
   const wanted = params.get("day") ?? "";
-  const [day, setDay] = useState(DAYS.includes(wanted) ? wanted : "15");
   const [weight, setWeight] = useState("");
   const [swelling, setSwelling] = useState<(typeof OEDEMA)[number]>("NONE");
   const [danger, setDanger] = useState<string[]>([]);
@@ -451,14 +510,33 @@ export function VisitPage() {
   const [needPhoto, setNeedPhoto] = useState(false);
   const [result, reload] = useLoad(path, async () => {
     const item = await apiClient.get<CaseDetail>(api);
-    // The consent state is shown on the page, not just a button to it.
-    const consent = await apiClient
-      .get<ConsentHistoryResponse>(`/api/v1/consent/${encodeURIComponent(item.pseudonym_id)}`)
-      .catch(() => null);
-    return Object.assign(item, { consentGiven: consent ? consent.active_consent !== null : null });
+    // The consent state and post-discharge schedule are loaded together so visit day auto-locks.
+    const [consent, timeline] = await Promise.all([
+      apiClient
+        .get<ConsentHistoryResponse>(`/api/v1/consent/${encodeURIComponent(item.pseudonym_id)}`)
+        .catch(() => null),
+      apiClient
+        .get<PostDischargeTimelineResponse>(`${api}/post-discharge-timeline`)
+        .catch(() => null),
+    ]);
+    const tasks = timeline?.tasks ?? [];
+    const nextIdx = tasks.findIndex((task) => task.status !== "COMPLETED");
+    const autoDay =
+      nextIdx >= 0
+        ? String(tasks[nextIdx].day_offset)
+        : wanted && DAYS.includes(wanted)
+          ? wanted
+          : "15";
+    const visitNumber = nextIdx >= 0 ? nextIdx + 1 : Math.max(1, DAYS.indexOf(autoDay) + 1);
+    return Object.assign(item, {
+      consentGiven: consent ? consent.active_consent !== null : null,
+      autoDay,
+      visitNumber,
+      allVisitsDone: tasks.length > 0 && nextIdx === -1,
+    });
   });
 
-  const save = () => {
+  const save = (autoDay: string) => {
     if (!photo) return setNeedPhoto(true);
     const weightKg = readNumber(weight, 0.3, 50);
     setBad(weightKg === null || Number.isNaN(weightKg));
@@ -466,7 +544,7 @@ export function VisitPage() {
     void submit.run(async () => {
       setDone(
         await apiClient.post<PostDischargeFollowupResponse>(`${api}/post-discharge-followup`, {
-          day_offset: Number(day),
+          day_offset: Number(autoDay),
           weight_kg: weightKg,
           oedema_grade: swelling,
           danger_signs: danger,
@@ -488,9 +566,16 @@ export function VisitPage() {
                   name={who.name}
                   sub={who.mother ? t("person.mother", { name: who.mother }) : undefined}
                 />
-                <p className="rounded-xl bg-brand-soft px-4 py-2 font-bold text-brand-dark">
-                  {t("case.today", { date: dateText(now), day: weekday(now) })} · Day {day} of 60
-                </p>
+                <div className="rounded-xl bg-brand-soft px-4 py-2.5 text-brand-dark">
+                  <p className="font-bold">
+                    {item.allVisitsDone
+                      ? `All 4 post-discharge visits completed · Day ${item.autoDay}`
+                      : `Visit ${item.visitNumber} of 4 · Day ${item.autoDay} Post-Discharge`}
+                  </p>
+                  <p className="mt-0.5 text-xs font-medium text-brand-dark/90">
+                    {t("case.today", { date: dateText(now), day: weekday(now) })} · NRC 60-day recovery check: 4 fortnightly visits (Days 15, 30, 45, 60) after hospital discharge.
+                  </p>
+                </div>
                 {done ? (
                   <>
                     <Notice
@@ -525,14 +610,6 @@ export function VisitPage() {
                         {t("visit.photo_needed")}
                       </p>
                     )}
-                    <section className="card p-4">
-                      <Choices
-                        label={t("case.which")}
-                        value={day}
-                        options={DAYS.map((value) => ({ value, label: t("case.day", { day: value }) }))}
-                        onChange={setDay}
-                      />
-                    </section>
                     <section className="card flex flex-col gap-4 p-4">
                       <TextField
                         label={t("measure.weight")}
@@ -550,7 +627,7 @@ export function VisitPage() {
                       <DangerSigns label={t("measure.danger")} options={signs} values={danger} onChange={setDanger} />
                     </section>
                     <FieldError id="visit-error">{submit.error}</FieldError>
-                    <button type="button" className="btn-primary" disabled={submit.busy || !photo} onClick={save}>
+                    <button type="button" className="btn-primary" disabled={submit.busy || !photo} onClick={() => save(item.autoDay)}>
                       {t(submit.busy ? "ui.loading" : "case.save_visit")}
                     </button>
                     </fieldset>

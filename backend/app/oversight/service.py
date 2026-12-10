@@ -281,23 +281,51 @@ class OversightService:
         if awc_id:
             _assert_awc_in_scope(awc_id, scoped_awcs)
         await set_system_rls_context(db)
-        stmt = select(User).where(
+        base_stmt = select(User).where(
             User.role.in_(["AWW", "ASHA"]),
             User.is_active.is_(True),
         )
+        rows: list[User] = []
         if awc_id:
-            stmt = stmt.where(User.awc_id == awc_id)
-        elif principal.role == Role.SUPERVISOR and principal.sector_id:
-            stmt = stmt.where(User.sector_id == principal.sector_id)
-        elif principal.role == Role.CDPO and principal.block_id:
-            stmt = stmt.where(User.block_id == principal.block_id)
-        elif principal.role == Role.DPO and principal.district_id:
-            stmt = stmt.where(User.district_id == principal.district_id)
-        elif scoped_awcs is not None:
-            if not scoped_awcs:
-                return []
-            stmt = stmt.where(User.awc_id.in_(scoped_awcs))
-        rows = (await db.scalars(stmt.order_by(User.role.asc(), User.user_id.asc()))).all()
+            rows = list(
+                (
+                    await db.scalars(
+                        base_stmt.where(User.awc_id == awc_id).order_by(
+                            User.role.asc(), User.user_id.asc()
+                        )
+                    )
+                ).all()
+            )
+            if not rows:
+                target_sector = await db.scalar(
+                    select(AwcDirectory.sector_id).where(AwcDirectory.awc_id == awc_id)
+                )
+                sector_scope = target_sector or principal.sector_id
+                if sector_scope:
+                    rows = list(
+                        (
+                            await db.scalars(
+                                base_stmt.where(User.sector_id == sector_scope).order_by(
+                                    User.role.asc(), User.user_id.asc()
+                                )
+                            )
+                        ).all()
+                    )
+        else:
+            stmt = base_stmt
+            if principal.role == Role.SUPERVISOR and principal.sector_id:
+                stmt = stmt.where(User.sector_id == principal.sector_id)
+            elif principal.role == Role.CDPO and principal.block_id:
+                stmt = stmt.where(User.block_id == principal.block_id)
+            elif principal.role == Role.DPO and principal.district_id:
+                stmt = stmt.where(User.district_id == principal.district_id)
+            elif scoped_awcs is not None:
+                if not scoped_awcs:
+                    return []
+                stmt = stmt.where(User.awc_id.in_(scoped_awcs))
+            rows = list(
+                (await db.scalars(stmt.order_by(User.role.asc(), User.user_id.asc()))).all()
+            )
         return [
             CentreWorkerItem(
                 user_id=u.user_id,

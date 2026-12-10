@@ -4,6 +4,7 @@ import { apiClient } from "../../api/client";
 import { phase3Client } from "../../api/phase3Client";
 import type { HouseholdMemberSummary } from "../../api/phase3Types";
 import type { ConsentGrantsPayload, ConsentHistoryResponse, InitiateOtpResponse } from "../../api/types";
+import { ActiveOtpCard } from "../../components/ActiveOtpCard";
 import { useSettings } from "../../core/settings/SettingsContext";
 import { Notice, Tag } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
@@ -46,6 +47,7 @@ export function FamilyConsentPage() {
     <Screen>
       <Header title={t("fconsent.title")} backTo="/family/services" action={<LanguageSelect />} />
       <Main>
+        <ActiveOtpCard />
         <Notice tone="grey" icon="shield">
           <p>{t("fconsent.you_decide")}</p>
           <p className="mt-1 font-normal">{t("fconsent.core")}</p>
@@ -193,12 +195,14 @@ function Change({ pid, current, reload }: { pid: string; current: ConsentGrantsP
           guardian_phone: phone ? `+91${phone}` : null,
         }),
       );
+      window.dispatchEvent(new CustomEvent("poshan:active-otp-changed"));
     });
 
   const confirm = () => {
     if (!/^\d{6}$/.test(otp)) return step.setErrorKey("otp");
     void step.run(async () => {
       await apiClient.post("/api/v1/consent/verify", { pseudonym_id: pid, otp });
+      window.dispatchEvent(new CustomEvent("poshan:active-otp-changed"));
       toast(t("consent.saved"));
       setSent(null);
       setOtp("");

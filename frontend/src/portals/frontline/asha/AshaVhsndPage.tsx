@@ -227,9 +227,18 @@ export default function AshaVhsndPage() {
                 if (typeof updated?.mobilized === "boolean") {
                   setMobilizedOverrides((prev) => ({ ...prev, [id]: updated.mobilized }));
                   toggleVhsndMobilized(id, updated.mobilized);
+                  toast(updated.mobilized ? "Marked mobilized" : "Marked pending");
                 }
-              } catch {
-                // Keep optimistic toggle in offline/fallback mode when local mock IDs are toggled.
+                if (apiClient.getMode() === "live") {
+                  reload();
+                }
+              } catch (err) {
+                if (apiClient.getMode() === "live") {
+                  // Revert optimistic state in live mode so UI never pretends unpersisted changes succeeded.
+                  setMobilizedOverrides((prev) => ({ ...prev, [id]: currentlyMobilized }));
+                  toggleVhsndMobilized(id, currentlyMobilized);
+                  toast(err instanceof Error && err.message ? err.message : "Could not update mobilization status");
+                }
               } finally {
                 setTogglingId(null);
               }

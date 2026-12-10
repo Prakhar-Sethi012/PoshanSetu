@@ -8,6 +8,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.schemas import MeasurementRemeasurePayload
+from app.auth.service import SyncOutboxService
 from app.consent.service import get_active_phc_consent_map
 from app.ingestion.fingerprints import DEFAULT_FINGERPRINT_REGISTRY
 from app.ingestion.parsers import (
@@ -29,6 +31,7 @@ from app.ingestion.schemas import (
 )
 from app.shared.auth_stub import (
     ClinicalCarePrincipal,
+    FieldAndPhcMoPrincipal,
     IngestReadPrincipal,
     IngestWritePrincipal,
     LinkageOversightPrincipal,
@@ -36,6 +39,7 @@ from app.shared.auth_stub import (
     apply_rls_context,
     set_system_rls_context,
 )
+from app.shared.clinical_dto import EvaluatedMeasurementDTO
 from app.shared.db import get_db
 from app.shared.enums import QualityStatus, Role
 from app.shared.pagination import decode_keyset_cursor, encode_keyset_cursor
@@ -52,6 +56,23 @@ async def ingest_status() -> dict[str, str]:
 @measurements_router.get("/status", dependencies=[RequireAnyAuthenticated])
 async def measurements_status() -> dict[str, str]:
     return {"status": "ok", "module": "measurements"}
+
+
+@measurements_router.post("", status_code=201, response_model=EvaluatedMeasurementDTO)
+async def record_measurement(
+    payload: MeasurementRemeasurePayload,
+    principal: FieldAndPhcMoPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> EvaluatedMeasurementDTO:
+    await apply_rls_context(db, principal)
+    try:
+        dto, _ = await SyncOutboxService().record_remeasure_measurement_dto(
+            db, principal, payload
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await db.commit()
+    return dto
 
 
 @measurements_router.get("", response_model=MeasurementListResponse)

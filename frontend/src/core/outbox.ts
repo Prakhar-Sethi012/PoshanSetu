@@ -18,6 +18,7 @@ export interface OutboxItem {
   label: string;
   state: OutboxState;
   conflict?: boolean;
+  errorDetail?: string;
 }
 
 type Owner = { role: string; user_id: string };
@@ -48,16 +49,35 @@ export function enqueue(owner: Owner, item: Omit<OutboxItem, "state">): boolean 
   return store(owner, [...readOutbox(owner), { ...item, state: "waiting" }]);
 }
 
-function finish(owner: Owner, id: string, state: OutboxState): void {
+function finish(owner: Owner, id: string, state: OutboxState, errorDetail?: string): void {
   store(
     owner,
-    readOutbox(owner).map((item) =>
+    readOutbox(owner).map((item) => {
       // Health details are dropped from the phone once the server has them.
-      item.client_event_id === id
-        ? { ...item, state, payload: state === "problem" ? item.payload : {} }
-        : item,
-    ),
+      if (item.client_event_id !== id) return item;
+      const next: OutboxItem = {
+        ...item,
+        state,
+        payload: state === "problem" ? item.payload : {},
+      };
+      if (state === "problem" && errorDetail) {
+        next.errorDetail = errorDetail;
+      } else {
+        delete next.errorDetail;
+      }
+      return next;
+    }),
   );
+}
+
+export function discardOutboxItem(owner: Owner, id: string): void {
+  store(
+    owner,
+    readOutbox(owner).filter((item) => item.client_event_id !== id),
+  );
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("poshan:outbox-synced"));
+  }
 }
 
 let flushing: Promise<void> | null = null;
@@ -81,7 +101,12 @@ export function flushOutbox(owner: Owner, retryProblems = false): Promise<void> 
           (apiClient.getMode() === "mock" ? { status: "APPLIED" as const } : undefined);
         if (!result) continue; // No answer for this record: keep it waiting.
         const states = { APPLIED: "sent", DUPLICATE_SKIPPED: "already", CONFLICT: "problem" } as const;
-        finish(owner, client_event_id, states[result.status]);
+        finish(
+          owner,
+          client_event_id,
+          states[result.status],
+          result.status === "CONFLICT" ? result.detail || "Server rejected record" : undefined,
+        );
         if (result.status === "CONFLICT") {
           store(
             owner,
@@ -91,9 +116,18 @@ export function flushOutbox(owner: Owner, retryProblems = false): Promise<void> 
           );
         }
       } catch (error) {
-        const rejected = error instanceof ApiError && [403, 409, 422].includes(error.status);
+        const rejected = error instanceof ApiError && [400, 403, 409, 422].includes(error.status);
         if (!rejected) return; // No server or signed out: try again later.
-        finish(owner, client_event_id, "problem");
+        finish(
+          owner,
+          client_event_id,
+          "problem",
+          error instanceof ApiError
+            ? typeof error.detail === "string" && error.detail
+              ? error.detail
+              : error.message
+            : "Server rejected record",
+        );
         if (error instanceof ApiError && error.status === 409) {
           store(
             owner,
@@ -107,6 +141,9 @@ export function flushOutbox(owner: Owner, retryProblems = false): Promise<void> 
 
   })().finally(() => {
     flushing = null;
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("poshan:outbox-synced"));
+    }
   });
   return flushing;
 }
@@ -168,13 +205,19 @@ if (typeof window !== "undefined") {
   });
 }
 
-/** Keeps the record on the phone first, then tries to send it. Null means it could not be kept. */
-export async function saveEvent(
+export interface SavedEventOutcome {
+  client_event_id: string;
+  state: OutboxState;
+  errorDetail?: string;
+}
+
+/** Keeps the record on the phone first, then tries to send it, returning full rejection details if 4xx. */
+export async function saveEventOutcome(
   owner: Owner,
   event_type: OutboxType,
   payload: Record<string, unknown>,
   label: string,
-): Promise<OutboxState | null> {
+): Promise<SavedEventOutcome | null> {
   const client_event_id = newEventId();
   const captured_at_device_utc = new Date().toISOString();
   if (!enqueue(owner, { client_event_id, event_type, captured_at_device_utc, payload, label })) {
@@ -183,7 +226,23 @@ export async function saveEvent(
   await flushOutbox(owner);
   // A flush that was already running may have started before this record was added.
   if (stateOf(owner, client_event_id) === "waiting") await flushOutbox(owner);
-  return stateOf(owner, client_event_id) ?? "waiting";
+  const item = readOutbox(owner).find((entry) => entry.client_event_id === client_event_id);
+  return {
+    client_event_id,
+    state: item?.state ?? "waiting",
+    errorDetail: item?.errorDetail,
+  };
+}
+
+/** Keeps the record on the phone first, then tries to send it. Null means it could not be kept. */
+export async function saveEvent(
+  owner: Owner,
+  event_type: OutboxType,
+  payload: Record<string, unknown>,
+  label: string,
+): Promise<OutboxState | null> {
+  const outcome = await saveEventOutcome(owner, event_type, payload, label);
+  return outcome ? outcome.state : null;
 }
 
 function stateOf(owner: Owner, id: string): OutboxState | undefined {

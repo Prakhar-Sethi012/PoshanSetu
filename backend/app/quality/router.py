@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.clinical.engine import effective_local_today
 from app.quality.centre_analytics import AwcQualityScoreResult
 from app.quality.evaluator import QualityEvaluationResult, evaluate_measurement_quality
 from app.quality.live_queries import query_live_awc_quality_scores
@@ -45,7 +46,7 @@ async def evaluate_quality(payload: QualityEvaluateApiRequest) -> QualityEvaluat
     return evaluate_measurement_quality(
         payload=payload,
         prior_valid_measurements=payload.prior_valid_measurements,
-        reference_today=get_now().date(),
+        reference_today=effective_local_today(),
     )
 
 

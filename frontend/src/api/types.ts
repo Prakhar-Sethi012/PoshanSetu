@@ -115,6 +115,10 @@ export interface Principal {
   phc_id: string | null;
   district_id: string | null;
   preferred_locale?: string;
+  full_name?: string | null;
+  mobile_phone?: string | null;
+  address?: string | null;
+  abha_masked?: string | null;
 }
 
 export interface OfflineVerifierPayload {

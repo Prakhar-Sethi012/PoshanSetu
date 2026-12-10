@@ -6,11 +6,13 @@ from app.beneficiary.schemas import (
     BeneficiaryAuthResponse,
     BeneficiaryDashboardResponse,
     BeneficiaryDpdpEraseRequest,
+    BeneficiaryForgotMpinInitiateRequest,
     BeneficiaryLoginRequest,
     BeneficiaryProfileResponse,
     BeneficiaryProfileUpdateRequest,
     BeneficiaryRegisterAccountInitiateRequest,
     BeneficiaryRegisterAccountRequest,
+    BeneficiaryResetMpinRequest,
     FamilyRegistrationCreateRequest,
     FamilyRegistrationResponse,
     FamilyRegOtpInitiateRequest,
@@ -61,6 +63,22 @@ async def beneficiary_register_account(
     db: AsyncSession = Depends(get_db),
 ) -> BeneficiaryAuthResponse:
     return await _ben_service.register_account(db, payload)
+
+
+@router.post("/auth/forgot-mpin/initiate", response_model=OtpChallengeResponse)
+async def beneficiary_forgot_mpin_initiate(
+    payload: BeneficiaryForgotMpinInitiateRequest,
+    db: AsyncSession = Depends(get_db),
+) -> OtpChallengeResponse:
+    return await _ben_service.initiate_forgot_mpin(db, payload)
+
+
+@router.post("/auth/reset-mpin")
+async def beneficiary_reset_mpin(
+    payload: BeneficiaryResetMpinRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    return await _ben_service.reset_mpin(db, payload)
 
 
 @router.get("/me", response_model=BeneficiaryProfileResponse)

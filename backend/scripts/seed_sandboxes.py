@@ -23,6 +23,7 @@ _BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
+from app.asha.models import VhsndMobilization  # noqa: E402
 from app.auth.models import User  # noqa: E402
 from app.auth.security import hash_mpin  # noqa: E402
 from app.aww.models import AdolescentAssessment  # noqa: E402
@@ -749,6 +750,21 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             "discharge_wt": 8.4,
             "target_wt": 9.2,
         },
+        {
+            "case_id": f"CASE-{sb}-EWARN",
+            "pid": ch_inf,
+            "awc": awc1,
+            "lgd": lgd1,
+            "status": CaseStatus.IN_FOLLOWUP.value,
+            "flag": ClinicalFlag.FALTERING_WEIGHT_2M.value,
+            "care": CareLevel.AT_RISK_EARLY_WARNING.value,
+            "express": False,
+            "owner_id": f"sb{idx}-asha",
+            "owner_role": Role.ASHA.value,
+            "sla": now + timedelta(days=3),
+            "esc": 0,
+            "admission_wt": 4.1,
+        },
     ]
     for cs in case_specs:
         db.add(
@@ -1090,6 +1106,28 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             created_at=now - timedelta(hours=1),
         )
     )
+    session_month = today.strftime("%Y-%m")
+    vhsnd_specs = [
+        (f"VHSND-{sb}-001", ch_norm, "IMMUNIZATION_DUE", "MR-1 / Penta due this VHSND", False),
+        (f"VHSND-{sb}-002", ch_mam, "GROWTH_FOLLOWUP", "Monthly growth check & THR", False),
+        (f"VHSND-{sb}-003", pw_norm, "ANC_CHECKUP", "2nd trimester ANC & IFA refill", False),
+        (f"VHSND-{sb}-004", ch_pd60, "POST_DISCHARGE_REVIEW", "60-day NRC follow-up check", True),
+    ]
+    for v_id, v_pid, v_cat, v_det, v_mob in vhsnd_specs:
+        db.add(
+            VhsndMobilization(
+                mobilization_id=v_id,
+                session_month=session_month,
+                awc_id=awc1,
+                village_lgd_code=lgd1,
+                pseudonym_id=v_pid,
+                due_category=v_cat,
+                due_detail=v_det,
+                mobilized=v_mob,
+                mobilized_by=f"sb{idx}-asha" if v_mob else None,
+                mobilized_at=now - timedelta(hours=2) if v_mob else None,
+            )
+        )
     await db.flush()
 
 

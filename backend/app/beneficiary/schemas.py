@@ -30,6 +30,16 @@ class BeneficiaryLoginRequest(BaseModel):
     mpin: str = Field(min_length=4, max_length=4, pattern=r"^\d{4}$")
 
 
+class BeneficiaryForgotMpinInitiateRequest(BaseModel):
+    phone: str = Field(min_length=10, max_length=15)
+
+
+class BeneficiaryResetMpinRequest(BaseModel):
+    phone: str = Field(min_length=10, max_length=15)
+    otp: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+    new_mpin: str = Field(min_length=4, max_length=4, pattern=r"^\d{4}$")
+
+
 class BeneficiaryRegisterAccountInitiateRequest(BaseModel):
     phone: str = Field(min_length=10, max_length=15)
 
@@ -47,6 +57,7 @@ class BeneficiaryAuthResponse(BaseModel):
     expires_in: int
     account_id: str
     phone_last4: str
+    mobile_phone: str | None = None
     preferred_locale: str
     sms_prefs: dict[str, Any]
     members: list[HouseholdMemberSummary]
@@ -55,6 +66,7 @@ class BeneficiaryAuthResponse(BaseModel):
 class BeneficiaryProfileResponse(BaseModel):
     account_id: str
     phone_last4: str
+    mobile_phone: str | None = None
     preferred_locale: str
     sms_prefs: dict[str, Any]
     members: list[HouseholdMemberSummary]

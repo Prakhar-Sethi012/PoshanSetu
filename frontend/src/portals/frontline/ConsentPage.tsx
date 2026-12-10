@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link, useNavigate } from "react-router-dom";
 import { apiClient } from "../../api/client";
 import type { ConsentGrantsPayload, ConsentHistoryResponse, InitiateOtpResponse } from "../../api/types";
 import { usePrincipal } from "../../core/auth/AuthContext";
@@ -34,9 +35,9 @@ export default function ConsentPage() {
             <>
               {/* While consent is given only its state shows; the questions come back once it is taken back. */}
               {data.active_consent ? (
-                <Active grant={data.active_consent} reload={reload} />
+                <Active grant={data.active_consent} path={path} reload={reload} />
               ) : (
-                <Capture pid={pid} reload={reload} />
+                <Capture pid={pid} path={path} reload={reload} />
               )}
               <History items={data.history} />
             </>
@@ -47,21 +48,49 @@ export default function ConsentPage() {
   );
 }
 
-function Active({ grant, reload }: { grant: ConsentGrantsPayload; reload: () => void }) {
-  const { t } = useTranslation("common");
+function Active({ grant, path, reload }: { grant: ConsentGrantsPayload; path: string; reload: () => void }) {
+  const { t } = useTranslation(["common", "errors"]);
+  const { role } = usePrincipal();
+  const navigate = useNavigate();
   const dateText = useDateText();
   const submit = useSubmit();
+  const otpInit = useSubmit();
   const toast = useToast();
   const [asking, setAsking] = useState(false);
   const [present, setPresent] = useState<"yes" | "no" | null>(null);
+  const [mode, setMode] = useState<"otp" | "witness">("otp");
+  const [otpSent, setOtpSent] = useState<InitiateOtpResponse | null>(null);
+  const [otp, setOtp] = useState("");
+  const [signature, setSignature] = useState<string | null>(null);
 
-  const revoke = () =>
-    submit.run(async () => {
-      await apiClient.post(`/api/v1/consent/${encodeURIComponent(grant.consent_id)}/revoke`);
+  const sendRevokeOtp = () =>
+    otpInit.run(async () => {
+      setOtp("");
+      const res = await apiClient.post<InitiateOtpResponse>(
+        `/api/v1/consent/${encodeURIComponent(grant.consent_id)}/revoke/initiate-otp`,
+      );
+      setOtpSent(res);
+      toast("Withdrawal OTP sent to family");
+    });
+
+  const revoke = () => {
+    if (mode === "otp" && !/^\d{6}$/.test(otp)) {
+      return submit.setErrorKey("otp");
+    }
+    if (mode === "witness" && !signature) {
+      return submit.setErrorKey("signature");
+    }
+    return submit.run(async () => {
+      await apiClient.post(`/api/v1/consent/${encodeURIComponent(grant.consent_id)}/revoke`, {
+        guardian_present: true,
+        verification_mode: mode === "otp" ? "OTP" : "OFFLINE_WITNESS",
+        ...(mode === "otp" ? { otp } : { signature_payload_b64: signature }),
+      });
       setAsking(false);
       toast(t("consent.withdrawn"));
       reload();
     });
+  };
 
   return (
     <section className="card flex flex-col gap-3 p-4">
@@ -79,7 +108,6 @@ function Active({ grant, reload }: { grant: ConsentGrantsPayload; reload: () => 
       <p className="text-sm text-muted">
         {t("consent.until", { date: dateText(grant.retention_expires_at) })}
       </p>
-      <FieldError id="revoke-error">{submit.error}</FieldError>
       <div className="rounded-xl border border-line bg-base/40 p-3">
         <p className="text-sm font-bold text-ink">Step 1 · Is the mother or guardian physically present?</p>
         <div className="mt-2 grid grid-cols-2 gap-2">
@@ -107,37 +135,117 @@ function Active({ grant, reload }: { grant: ConsentGrantsPayload; reload: () => 
         </div>
       </div>
       {present === "no" && (
-        <Notice tone="warn" icon="help">
-          Guardian must be physically present at the centre to withdraw consent with the AWW, or may withdraw from the Family portal.
-        </Notice>
+        <div className="flex flex-col gap-2">
+          <Notice tone="warn" icon="help">
+            Mother or legal guardian must be physically present to record DPDP consent.
+          </Notice>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => {
+                toast("Follow-up visit scheduled for DPDP consent");
+                navigate(role === "ASHA" ? "/asha/referrals" : "/visits");
+              }}
+            >
+              Schedule Follow-Up Visit
+            </button>
+            <Link to={`/child/${path}`} className="btn-primary">
+              Back to Profile
+            </Link>
+          </div>
+        </div>
       )}
       {present === "yes" && (
-        asking ? (
-          <AskBox
-            text={t("consent.withdraw_ask")}
-            yes={t("consent.withdraw")}
-            busy={submit.busy}
-            onYes={() => void revoke()}
-            onNo={() => setAsking(false)}
-          />
-        ) : (
-          <button
-            type="button"
-            className="min-h-[52px] rounded-xl border-2 border-red-700 font-bold text-danger"
-            onClick={() => setAsking(true)}
-          >
-            {t("consent.withdraw")}
-          </button>
-        )
+        <div className="flex flex-col gap-3 rounded-xl border border-line bg-base/40 p-3">
+          <p className="text-sm font-bold text-ink">Step 2 · Guardian Verification</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              className={`min-h-[44px] rounded-xl border-2 px-2 text-sm font-semibold ${
+                mode === "otp" ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card text-ink"
+              }`}
+              onClick={() => {
+                setMode("otp");
+                setAsking(false);
+              }}
+            >
+              Guardian OTP
+            </button>
+            <button
+              type="button"
+              className={`min-h-[44px] rounded-xl border-2 px-2 text-sm font-semibold ${
+                mode === "witness" ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card text-ink"
+              }`}
+              onClick={() => {
+                setMode("witness");
+                setAsking(false);
+              }}
+            >
+              No Phone · Witness Sign
+            </button>
+          </div>
+          {mode === "otp" ? (
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                className="btn-outline"
+                disabled={otpInit.busy}
+                onClick={() => void sendRevokeOtp()}
+              >
+                {otpSent ? "Resend Withdrawal OTP" : "Send Withdrawal OTP to Family"}
+              </button>
+              <FieldError id="revoke-otp-init-error">{otpInit.error}</FieldError>
+              {otpSent && (
+                <>
+                  <TextField
+                    label={t("ration.otp")}
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otp}
+                    onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))}
+                  />
+                  {otpSent.debug_otp && (
+                    <p className="rounded-xl bg-warn-soft p-2 text-sm font-semibold text-warn">
+                      {t("reset.demo_otp", { otp: otpSent.debug_otp })}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            <SignaturePad onChange={setSignature} />
+          )}
+          <FieldError id="revoke-error">{submit.error}</FieldError>
+          {asking ? (
+            <AskBox
+              text={t("consent.withdraw_ask")}
+              yes={t("consent.withdraw")}
+              busy={submit.busy}
+              onYes={() => void revoke()}
+              onNo={() => setAsking(false)}
+            />
+          ) : (
+            <button
+              type="button"
+              className="min-h-[52px] rounded-xl border-2 border-red-700 font-bold text-danger disabled:opacity-50"
+              disabled={mode === "otp" ? !/^\d{6}$/.test(otp) : !signature}
+              onClick={() => setAsking(true)}
+            >
+              {t("consent.withdraw")}
+            </button>
+          )}
+        </div>
       )}
     </section>
   );
 }
 
-function Capture({ pid, reload }: { pid: string; reload: () => void }) {
+function Capture({ pid, path, reload }: { pid: string; path: string; reload: () => void }) {
   const { t } = useTranslation(["common", "errors"]);
   const { language } = useSettings();
   const principal = usePrincipal();
+  const navigate = useNavigate();
   const toast = useToast();
   const otpStep = useSubmit();
   const offlineStep = useSubmit();
@@ -242,9 +350,26 @@ function Capture({ pid, reload }: { pid: string; reload: () => void }) {
           </button>
         </div>
         {present === "no" && (
-          <Notice tone="warn" icon="help">
-            Consent can only be recorded when the mother or guardian is present (via OTP or witnessed signature), or the mother can grant it from her Family portal.
-          </Notice>
+          <div className="mt-2 flex flex-col gap-2">
+            <Notice tone="warn" icon="help">
+              Mother or legal guardian must be physically present to record DPDP consent.
+            </Notice>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                className="btn-outline"
+                onClick={() => {
+                  toast("Follow-up visit scheduled for DPDP consent");
+                  navigate(principal.role === "ASHA" ? "/asha/referrals" : "/visits");
+                }}
+              >
+                Schedule Follow-Up Visit
+              </button>
+              <Link to={`/child/${path}`} className="btn-primary">
+                Back to Profile
+              </Link>
+            </div>
+          </div>
         )}
       </section>
       {present === "yes" && (

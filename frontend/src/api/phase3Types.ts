@@ -271,6 +271,7 @@ export interface BeneficiaryAuthResponse {
   expires_in: number;
   account_id: string;
   phone_last4: string;
+  mobile_phone?: string | null;
   preferred_locale: string;
   sms_prefs: Record<string, boolean>;
   members: HouseholdMemberSummary[];
@@ -279,6 +280,7 @@ export interface BeneficiaryAuthResponse {
 export interface BeneficiaryProfileResponse {
   account_id: string;
   phone_last4: string;
+  mobile_phone?: string | null;
   preferred_locale: string;
   sms_prefs: Record<string, boolean>;
   members: HouseholdMemberSummary[];

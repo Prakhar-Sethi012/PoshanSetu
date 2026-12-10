@@ -456,6 +456,20 @@ class CaseDischargeService:
                 )
                 is not None
             )
+            if (
+                outcome in {ClosureOutcome.FAMILY_REFUSED_COUNSELLED, ClosureOutcome.PHC_OUTPATIENT_TREATED}
+                and has_text(proof.facility_id)
+                and proof.outcome_date is not None
+                and has_text(proof.verifier_id)
+            ):
+                if outcome == ClosureOutcome.FAMILY_REFUSED_COUNSELLED and not has_text(
+                    proof.counselling_notes
+                ):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="FAMILY_REFUSED_COUNSELLED requires counselling_notes",
+                    )
+                return
             if not (has_anc_visit or has_meas or has_profile_update or has_birth or is_migrated):
                 raise HTTPException(
                     status_code=422,
@@ -538,6 +552,24 @@ class CaseDischargeService:
         auto_commit: bool = True,
     ) -> CaseDetailProjection:
         case = await fetch_scoped_case(db, principal, case_id)
+        if principal.role == Role.ASHA:
+            is_clinical_sam_recovery = (
+                case.status == CaseStatus.IN_NRC_CARE.value
+                or (
+                    case.tier1_primary_flag == ClinicalFlag.SAM_COMPLICATED.value
+                    and req.closure_outcome
+                    in {
+                        ClosureOutcome.RECOVERED_AT_AWC,
+                        ClosureOutcome.NRC_DISCHARGED_RECOVERED,
+                        ClosureOutcome.FALSE_POSITIVE_REMEASURED,
+                    }
+                )
+            )
+            if is_clinical_sam_recovery:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Clinical SAM/NRC case closure requires PHC Medical Officer authorization",
+                )
         target_status = CLOSURE_OUTCOME_TO_STATUS[req.closure_outcome]
 
         if req.transition_key:

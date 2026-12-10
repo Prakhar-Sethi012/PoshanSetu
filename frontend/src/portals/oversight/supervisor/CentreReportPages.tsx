@@ -119,17 +119,18 @@ export function summarise(
 /** One load for the whole sector; DPO strictly fetches aggregated quality & scorecard endpoints only. */
 export function useSectorRecords(month?: string) {
   const { user_id, role } = usePrincipal();
-  return useLoad(`${user_id}:${role}:centre-report:${month ?? "cur"}`, async () => {
+  const loaded = useLoad(`${user_id}:${role}:centre-report:${month ?? "cur"}`, async () => {
     if (role === "DPO") {
       const [scores, scorecards, visits] = await Promise.all([
         apiClient.get<QualityScoreRow[]>("/api/v1/quality/awc-scores"),
         phase3Client.getCentreScorecards(month).catch(() => [] as CentreScorecardItem[]),
         phase3Client.listCentreVisits(undefined, month).catch(() => [] as SupervisionVisitResponse[]),
       ]);
+      const sortedVisits = [...visits].sort((a, b) => b.visited_at.localeCompare(a.visited_at));
       const centres = new Set<string>([
         ...scores.map((item) => item.awc_id),
         ...scorecards.map((item) => item.awc_id),
-        ...visits.map((item) => item.awc_id),
+        ...sortedVisits.map((item) => item.awc_id),
       ]);
       return {
         isDpo: true,
@@ -138,21 +139,24 @@ export function useSectorRecords(month?: string) {
         handovers: { items: [], total: 0, limit: 0, offset: 0 } as HandoverListResponse,
         scores,
         scorecards,
-        visits,
+        visits: sortedVisits,
         centres: [...centres].sort(),
       };
     }
-    const [cases, measured, handovers, scores] = await Promise.all([
+    const [cases, measured, handovers, scores, visits] = await Promise.all([
       apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
       apiClient.get<MeasurementListResponse>("/api/v1/measurements?limit=200"),
       apiClient.get<HandoverListResponse>("/api/v1/handovers?limit=200"),
       apiClient.get<QualityScoreRow[]>("/api/v1/quality/awc-scores"),
+      phase3Client.listCentreVisits(undefined, month).catch(() => [] as SupervisionVisitResponse[]),
     ]);
+    const sortedVisits = [...visits].sort((a, b) => b.visited_at.localeCompare(a.visited_at));
     const centres = new Set<string>([
       ...scores.map((item) => item.awc_id),
       ...cases.items.map((item) => item.awc_id),
       ...measured.items.map((item) => item.awc_id),
       ...handovers.items.map((item) => item.awc_id),
+      ...sortedVisits.map((item) => item.awc_id),
     ]);
     return {
       isDpo: false,
@@ -161,10 +165,17 @@ export function useSectorRecords(month?: string) {
       handovers,
       scores,
       scorecards: [] as CentreScorecardItem[],
-      visits: [] as SupervisionVisitResponse[],
+      visits: sortedVisits,
       centres: [...centres].sort(),
     };
   });
+  const [, reload] = loaded;
+  useEffect(() => {
+    const onVisitSaved = () => reload();
+    window.addEventListener("poshan:centre-visit-saved", onVisitSaved);
+    return () => window.removeEventListener("poshan:centre-visit-saved", onVisitSaved);
+  }, [reload]);
+  return loaded;
 }
 
 function formatSuppressedCount(count: number): string | number {
@@ -262,6 +273,8 @@ export function CentreReportListPage() {
                 );
               }
               const row = summarise(awc, month, cases, measured, handovers, scores);
+              const apiVisit = visits.find((v) => v.awc_id === awc) ?? null;
+              const visitScore = apiVisit?.score_pct ?? row.visit?.score ?? null;
               return (
                 <Link
                   key={awc}
@@ -285,8 +298,8 @@ export function CentreReportListPage() {
                     <Mini value={`${row.confirmed}/${row.given}`} label={t("creport.ration_ok")} />
                   </span>
                   <span className="flex items-center justify-between gap-1 text-sm font-semibold text-brand-dark">
-                    <span className={row.visit ? "text-ok" : "text-warn"}>
-                      {row.visit ? t("visit2.done_score", { score: row.visit.score }) : t("visit2.not_done")}
+                    <span className={visitScore !== null ? "text-ok" : "text-warn"}>
+                      {visitScore !== null ? t("visit2.done_score", { score: visitScore }) : t("visit2.not_done")}
                     </span>
                     <span className="flex items-center gap-1">
                       {t("creport.open")}
@@ -535,20 +548,29 @@ export function CentreReportPage() {
 
               <SectionTitle icon="home">{t("visit2.title")}</SectionTitle>
               <section className="card flex flex-col gap-3 p-4">
-                {r.visit ? (
-                  <>
-                    <Line icon="home" label={t("visit2.score")} value={`${r.visit.score}%`} tone={r.visit.score >= 75 ? "ok" : r.visit.score >= 50 ? "warn" : "danger"} />
-                    <span className="flex items-center gap-3">
-                      <img src={r.visit.photo} alt="" className="h-16 w-16 rounded-lg object-cover" />
-                      <span className="text-sm text-muted">
-                        {dateText(r.visit.at)}
-                        {r.visit.notes && ` · ${r.visit.notes}`}
+                {(() => {
+                  const apiVisit = visits.find((v) => v.awc_id === awc) ?? null;
+                  const visitScore = apiVisit?.score_pct ?? r.visit?.score ?? null;
+                  const visitAt = apiVisit?.visited_at ?? r.visit?.at ?? null;
+                  const visitNotes = apiVisit?.notes ?? r.visit?.notes ?? null;
+                  if (visitScore === null || !visitAt) {
+                    return <p className="text-muted">{t("visit2.none_month")}</p>;
+                  }
+                  return (
+                    <>
+                      <Line icon="home" label={t("visit2.score")} value={`${visitScore}%`} tone={visitScore >= 75 ? "ok" : visitScore >= 50 ? "warn" : "danger"} />
+                      <span className="flex items-center gap-3">
+                        {r.visit?.photo && (
+                          <img src={r.visit.photo} alt="" className="h-16 w-16 rounded-lg object-cover" />
+                        )}
+                        <span className="text-sm text-muted">
+                          {dateText(visitAt)}
+                          {visitNotes ? ` · ${visitNotes}` : ""}
+                        </span>
                       </span>
-                    </span>
-                  </>
-                ) : (
-                  <p className="text-muted">{t("visit2.none_month")}</p>
-                )}
+                    </>
+                  );
+                })()}
                 <Link to={`/centre-visit/${encodeURIComponent(awc)}`} className="btn-outline print:hidden">
                   <Icon name="check" size={20} />
                   {t("visit2.start")}
@@ -870,8 +892,12 @@ export function CentreVisitPage() {
   const score = Math.round((yes / VISIT_ITEMS.length) * 100);
   const ready = photo !== null && answered === VISIT_ITEMS.length;
 
-  const save = () => {
-    if (!photo || answered < VISIT_ITEMS.length) return;
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    if (!photo || answered < VISIT_ITEMS.length || saving) return;
+    setSaving(true);
+    const cleanNotes = notes.trim();
     const visit: CentreVisit = {
       id: newId("VISIT"),
       awc,
@@ -879,12 +905,27 @@ export function CentreVisitPage() {
       answers: answers as Record<VisitItem, boolean>,
       score,
       photo: photo.dataUrl,
-      notes: notes.trim(),
+      notes: cleanNotes,
       by: principal.user_id,
     };
-    if (!addVisit(visit)) return;
-    toast(t("visit2.saved", { score }));
-    navigate(-1);
+    try {
+      if (apiClient.getMode() === "live") {
+        await phase3Client.saveCentreVisit({
+          awc_id: awc,
+          checklist_json: answers as Record<string, boolean>,
+          score_pct: score,
+          notes: cleanNotes || undefined,
+        });
+      }
+      addVisit(visit);
+      window.dispatchEvent(new CustomEvent("poshan:centre-visit-saved"));
+      toast(t("visit2.saved", { score }));
+      navigate(`/centre-report/${encodeURIComponent(awc)}`, { replace: true });
+    } catch {
+      toast("Could not save centre visit to server.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -943,7 +984,7 @@ export function CentreVisitPage() {
           {answered ? `${score}%` : "—"}
         </span>
       </section>
-      <HoldButton label={t("visit2.save")} icon="check" disabled={!ready} onDone={save} />
+      <HoldButton label={t("visit2.save")} icon="check" disabled={!ready || saving} onDone={() => void save()} />
       {!ready && <p className="text-center text-sm text-muted">{t("visit2.finish_first")}</p>}
     </OfficerScreen>
   );

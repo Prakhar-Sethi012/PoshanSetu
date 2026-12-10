@@ -220,21 +220,39 @@ export function GiveRationPage() {
   const [batchId, setBatchId] = useState("");
   const [noQrReason, setNoQrReason] = useState<NoQrReason | "">("");
 
+  useEffect(() => {
+    if (fixedChild) setPseudonymId(fixedChild);
+  }, [fixedChild]);
+
   const [result, reload] = useLoad(principal.user_id, async () => {
-    const [handovers, cases] = await Promise.all([
+    const [handovers, cases, measurements, beneficiaries] = await Promise.all([
       apiClient.get<HandoverListResponse>("/api/v1/handovers?limit=50"),
       apiClient
         .get<CaseListResponse>("/api/v1/cases?limit=200")
         .catch(() => ({ items: [], total: 0, limit: 200, offset: 0 }) as CaseListResponse),
+      apiClient
+        .get<{ items: Array<{ pseudonym_id: string; awc_id: string }> }>("/api/v1/measurements?limit=200")
+        .catch(() => ({ items: [] })),
+      apiClient
+        .get<{ items: Array<{ pseudonym_id: string; awc_id: string; child_name?: string | null }> }>(
+          "/api/v1/beneficiaries?limit=200",
+        )
+        .catch(() => ({ items: [] })),
     ]);
-    return { handovers, cases };
+    return { handovers, cases, measurements, beneficiaries };
   });
 
   const parsedQr = parseChildQrPayload(childQr);
   const effectivePseudonymId =
     hasQr === "yes" ? (parsedQr?.pseudonym_id ?? pseudonymId.trim()) : pseudonymId.trim();
+  const matchedChildAwc =
+    result.state === "ok"
+      ? (result.data.beneficiaries.items.find((b) => b.pseudonym_id === effectivePseudonymId)?.awc_id ??
+          result.data.cases.items.find((c) => c.pseudonym_id === effectivePseudonymId)?.awc_id ??
+          result.data.measurements.items.find((m) => m.pseudonym_id === effectivePseudonymId)?.awc_id)
+      : undefined;
   const effectiveAwcId =
-    (hasQr === "yes" ? parsedQr?.awc_id : null) ?? principal.awc_id ?? "AWC-GDC-001";
+    (hasQr === "yes" ? parsedQr?.awc_id : null) ?? matchedChildAwc ?? principal.awc_id ?? "AWC-GDC-001";
 
   const canStart =
     hasQr === "yes"
@@ -274,6 +292,7 @@ export function GiveRationPage() {
           otp: handover.debug_otp,
           ack: handover.debug_ack_token,
           handover,
+          pseudonymId: cleanPid,
           childQr: hasQr === "yes" ? childQr.trim() : null,
           batchId: batchId.trim() || null,
         },
@@ -292,6 +311,7 @@ export function GiveRationPage() {
             value={hasQr}
             onChange={(choice) => {
               setHasQr(choice);
+              if (choice === "no") setChildQr("");
               submit.setErrorKey("");
             }}
           />
@@ -302,6 +322,7 @@ export function GiveRationPage() {
                 kind="C"
                 label={`1. ${t("ration.step1")}`}
                 value={childQr}
+                allowPhoto={principal.role !== "ASHA"}
                 onChange={setChildQr}
                 sample={fixedChild ? `PS:C:${fixedChild}:${principal.awc_id ?? "AWC-GDC-001"}:CAFEBABE` : undefined}
               />
@@ -325,7 +346,10 @@ export function GiveRationPage() {
               <Notice tone="warn" icon="warning">
                 {t("ration.no_qr_notice")}
               </Notice>
-              {result.state === "ok" && result.data.cases.items.length > 0 && (
+              {result.state === "ok" &&
+                (result.data.beneficiaries.items.length > 0 ||
+                  result.data.cases.items.length > 0 ||
+                  result.data.measurements.items.length > 0) && (
                 <label className="flex flex-col gap-2 font-semibold">
                   <span>{t("ration.child_select")}</span>
                   <select
@@ -335,12 +359,22 @@ export function GiveRationPage() {
                   >
                     <option value="">{t("close.choose")}</option>
                     {Array.from(
-                      new Map(result.data.cases.items.map((c) => [c.pseudonym_id, c])).values(),
-                    ).map((c) => (
-                      <option key={c.pseudonym_id} value={c.pseudonym_id}>
-                        {c.view === "named" && c.child_name
-                          ? `${c.child_name} (${c.pseudonym_id})`
-                          : c.pseudonym_id}
+                      new Map<string, string>([
+                        ...result.data.measurements.items.map((m) => [m.pseudonym_id, m.pseudonym_id] as const),
+                        ...result.data.cases.items.map((c) => [
+                          c.pseudonym_id,
+                          c.view === "named" && c.child_name
+                            ? `${c.child_name} (${c.pseudonym_id})`
+                            : c.pseudonym_id,
+                        ] as const),
+                        ...result.data.beneficiaries.items.map((b) => [
+                          b.pseudonym_id,
+                          b.child_name ? `${b.child_name} (${b.pseudonym_id})` : b.pseudonym_id,
+                        ] as const),
+                      ]).entries(),
+                    ).map(([pid, label]) => (
+                      <option key={pid} value={pid}>
+                        {label}
                       </option>
                     ))}
                   </select>
@@ -452,6 +486,7 @@ export function RationConfirmPage() {
       otp?: string | null;
       ack?: string | null;
       handover?: HandoverEvent | null;
+      pseudonymId?: string | null;
       childQr?: string | null;
       batchId?: string | null;
     } | null;
@@ -504,6 +539,7 @@ export function RationConfirmPage() {
   }, [id, answered]);
 
   const activeHandover = fetchedHandover ?? state?.handover ?? null;
+  const boundPseudonymId = activeHandover?.pseudonym_id || state?.pseudonymId || "";
   const qrPresent = activeHandover ? activeHandover.child_qr_present : true;
 
   const disputed = status === "DISPUTED";
@@ -528,8 +564,12 @@ export function RationConfirmPage() {
     void otpStep.run(async () => {
       const done = await apiClient.post<HandoverEvent>(`/api/v1/handovers/${encodeURIComponent(id)}/confirm-otp`, { otp });
       setOtpVerified(true);
-      setFetchedHandover(done);
+      setFetchedHandover({
+        ...done,
+        pseudonym_id: done.pseudonym_id || boundPseudonymId,
+      });
       setStatus(done.status ?? (qrPresent ? "VERIFIED_COMPLETED" : "FALLBACK_COMPLETED"));
+      toast("Ration handover confirmed");
     });
   };
 
@@ -546,7 +586,10 @@ export function RationConfirmPage() {
       state?.childQr ??
       (activeHandover as (typeof activeHandover & { child_qr_payload?: string | null }) | null)
         ?.child_qr_payload ??
-      (activeHandover ? `PS:C:${activeHandover.pseudonym_id}:${activeHandover.awc_id}:ANTI-GHOST` : null);
+      null;
+    if (!qrPresent || !childQrPayload) {
+      return offlineStep.setErrorKey("scan_child");
+    }
     const batchIdentifier = state?.batchId ?? activeHandover?.batch_id ?? null;
     void offlineStep.run(async () => {
       const saved = await saveEvent(
@@ -555,7 +598,7 @@ export function RationConfirmPage() {
         {
           handover_id: id,
           pseudonym_id: activeHandover?.pseudonym_id ?? null,
-          child_qr_present: Boolean(qrPresent || childQrPayload),
+          child_qr_present: true,
           child_qr_payload: childQrPayload,
           batch_id: batchIdentifier,
           signature_payload_b64: signature,
@@ -580,7 +623,9 @@ export function RationConfirmPage() {
       <Main>
         <Steps step={complete ? 3 : 2} />
         <section className="card flex flex-wrap items-center gap-2 p-4">
-          <span className="min-w-0 flex-1 break-words font-bold">{id}</span>
+          <span className="min-w-0 flex-1 break-words font-bold">
+            {boundPseudonymId ? `${boundPseudonymId} · ${id}` : id}
+          </span>
           {!qrPresent && <Tag tone="warn">{t("ration.no_qr_tag")}</Tag>}
           <Tag tone={TONE[status]}>{t(`ration.${status}`)}</Tag>
           {activeHandover && (
@@ -604,6 +649,11 @@ export function RationConfirmPage() {
           <>
             <Notice tone="ok" icon="check">
               <p className="text-lg font-bold">{t("ration.both_done")}</p>
+              {boundPseudonymId && (
+                <p className="mt-1 text-sm font-normal">
+                  Child: {boundPseudonymId} · Handover: {id}
+                </p>
+              )}
             </Notice>
             <Link to="/ration" className="btn-primary">
               {t("ration.next_child")}
@@ -714,27 +764,42 @@ export function RationConfirmPage() {
                 </section>
 
                 {!beneficiaryOk && !disputed && (
-                  <section className="card flex flex-col gap-3 p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className="font-bold">Offline Verification (Signature / ASHA Co-Sign)</h2>
-                      <Tag tone="warn">{t("ration.low_assurance")}</Tag>
-                    </div>
-                    <p className="text-sm text-muted">{t("ration.no_phone_sub")}</p>
-                    <button type="button" className="btn-outline" onClick={() => void play()}>
-                      <Icon name={heard ? "check" : "speaker"} />
-                      {t("ration.play")}
-                    </button>
-                    <SignaturePad onChange={setSignature} />
-                    <FieldError id="offline-error">{offlineStep.error}</FieldError>
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      disabled={offlineStep.busy}
-                      onClick={saveOffline}
-                    >
-                      {t(offlineStep.busy ? "ui.loading" : "ration.got")}
-                    </button>
-                  </section>
+                  qrPresent ? (
+                    <section className="card flex flex-col gap-3 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="font-bold">Offline Verification (Signature / ASHA Co-Sign)</h2>
+                        <Tag tone="warn">{t("ration.low_assurance")}</Tag>
+                      </div>
+                      <p className="text-sm text-muted">{t("ration.no_phone_sub")}</p>
+                      <button type="button" className="btn-outline" onClick={() => void play()}>
+                        <Icon name={heard ? "check" : "speaker"} />
+                        {t("ration.play")}
+                      </button>
+                      <SignaturePad onChange={setSignature} />
+                      <FieldError id="offline-error">{offlineStep.error}</FieldError>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={offlineStep.busy}
+                        onClick={saveOffline}
+                      >
+                        {t(offlineStep.busy ? "ui.loading" : "ration.got")}
+                      </button>
+                    </section>
+                  ) : (
+                    <section className="card flex flex-col gap-3 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="font-bold">ASHA Co-Sign Verification Required</h2>
+                        <Tag tone="warn">No QR · No Phone</Tag>
+                      </div>
+                      <Notice tone="warn" icon="help">
+                        Without a Child QR card or guardian phone, ask the village ASHA to confirm this delivery on her phone under Ration Check (No QR option).
+                      </Notice>
+                      <Link to="/ration" className="btn-outline">
+                        Back to Ration Handovers
+                      </Link>
+                    </section>
+                  )
                 )}
               </>
             )}
@@ -837,7 +902,13 @@ export function CosignPage() {
                     }}
                   />
                   {hasQr === "yes" ? (
-                    <QrInput kind="C" label={t("ration.step1")} value={childQr} onChange={setChildQr} />
+                    <QrInput
+                      kind="C"
+                      label={t("ration.step1")}
+                      value={childQr}
+                      allowPhoto={principal.role !== "ASHA"}
+                      onChange={setChildQr}
+                    />
                   ) : (
                     <>
                       <NoQrReasonSelect value={noQrReason} onChange={setNoQrReason} />

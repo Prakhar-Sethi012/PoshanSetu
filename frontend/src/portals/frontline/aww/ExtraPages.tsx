@@ -192,12 +192,34 @@ export function UpdateMobilePage() {
   const { principal } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
-  const current = String((principal ? readProfileRecord(principal).mobile : familyPhone()?.replace(/^\+?91/, "")) ?? "9876543210");
+  const [livePhone, setLivePhone] = useState<string | null>(null);
+  useEffect(() => {
+    if (apiClient.getMode() !== "live") return;
+    let active = true;
+    const req = principal
+      ? apiClient.get<{ mobile_phone?: string | null }>("/api/v1/auth/me")
+      : apiClient.get<{ mobile_phone?: string | null }>("/api/v1/beneficiary/me");
+    void req
+      .then((res) => {
+        if (active && res.mobile_phone) setLivePhone(res.mobile_phone);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [principal]);
+  const fallbackStored = principal
+    ? (principal.mobile_phone ?? readProfileRecord(principal).mobile)
+    : familyPhone()?.replace(/^\+?91/, "");
+  const current = String(livePhone ?? fallbackStored ?? (apiClient.getMode() === "live" ? "" : "9876543210"))
+    .replace(/\D/g, "")
+    .slice(-10);
   const [mobile, setMobile] = useState("");
   const [sent, setSent] = useState(false);
   const [wait, setWait] = useState(0);
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
   const [problem, setProblem] = useState<"phone" | "otp" | "send" | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (wait <= 0) return;
@@ -205,12 +227,27 @@ export function UpdateMobilePage() {
     return () => window.clearTimeout(timer);
   }, [wait]);
 
-  const send = () => {
+  const send = async () => {
     if (!mobile.trim() || phoneProblem(mobile)) return setProblem("phone");
     setProblem(null);
+    const cleanPhone = normalizeLoginId(mobile);
+    if (apiClient.getMode() === "live") {
+      setBusy(true);
+      try {
+        if (principal) {
+          await apiClient.post("/api/v1/auth/me/mobile/initiate", { new_mobile_phone: cleanPhone });
+        } else {
+          await apiClient.post("/api/v1/beneficiary/me/mobile/initiate", { new_phone: cleanPhone });
+        }
+      } catch {
+        setBusy(false);
+        return setProblem("phone");
+      }
+      setBusy(false);
+    }
     setSent(true);
     setWait(45);
-    toast(t("extra.otp_sent", { phone: normalizeLoginId(mobile) }));
+    toast(t("extra.otp_sent", { phone: cleanPhone }));
   };
 
   const setDigit = (index: number, value: string) => {
@@ -221,16 +258,38 @@ export function UpdateMobilePage() {
     if (digit) (document.getElementById(`otp-${index + 1}`) as HTMLInputElement | null)?.focus();
   };
 
-  const verify = () => {
+  const verify = async () => {
     if (!sent) return setProblem("send");
-    if (otp.join("").length !== 6) return setProblem("otp");
-    const saved = principal ? saveProfilePart(principal, { mobile: normalizeLoginId(mobile) }) : setFamilyPhone(normalizeLoginId(mobile));
-    if (!saved) return toast(t("storage", { ns: "errors" }));
+    const otpCode = otp.join("");
+    if (otpCode.length !== 6) return setProblem("otp");
+    const cleanPhone = normalizeLoginId(mobile);
+    if (apiClient.getMode() === "live") {
+      setBusy(true);
+      try {
+        if (principal) {
+          await apiClient.post("/api/v1/auth/me/mobile/verify", {
+            new_mobile_phone: cleanPhone,
+            otp: otpCode,
+          });
+        } else {
+          await apiClient.post("/api/v1/beneficiary/me/mobile/verify", {
+            new_phone: cleanPhone,
+            otp: otpCode,
+          });
+        }
+      } catch {
+        setBusy(false);
+        return setProblem("otp");
+      }
+      setBusy(false);
+    }
+    const saved = principal ? saveProfilePart(principal, { mobile: cleanPhone }) : setFamilyPhone(cleanPhone);
+    if (!saved && apiClient.getMode() !== "live") return toast(t("storage", { ns: "errors" }));
     toast(t("extra.mobile_saved"));
     goBack(navigate);
   };
 
-  const shown = `+91 ${current.slice(0, 5)} ${current.slice(5)}`;
+  const shown = current ? `+91 ${current.slice(0, 5)} ${current.slice(5)}` : "—";
   const message =
     problem === "phone"
       ? t("phone", { ns: "errors" })
@@ -274,7 +333,7 @@ export function UpdateMobilePage() {
             </span>
           </label>
 
-          <button type="button" className="btn-primary" disabled={sent && wait > 0} onClick={send}>
+          <button type="button" className="btn-primary" disabled={busy || (sent && wait > 0)} onClick={() => void send()}>
             {t("extra.send_otp")}
           </button>
 
@@ -303,7 +362,7 @@ export function UpdateMobilePage() {
                   {t("extra.resend_in", { time: `0:${String(wait).padStart(2, "0")}` })}
                 </span>
               ) : (
-                <button type="button" className="tap text-sm font-bold underline" disabled={!sent} onClick={send}>
+                <button type="button" className="tap text-sm font-bold underline" disabled={busy || !sent} onClick={() => void send()}>
                   {t("extra.resend")}
                 </button>
               )}
@@ -313,7 +372,7 @@ export function UpdateMobilePage() {
 
         <FieldError id="mobile-error">{message}</FieldError>
         <div className="mt-auto flex flex-col gap-3 pt-2">
-          <button type="button" className="btn-primary" disabled={!sent || otp.join("").length !== 6} onClick={verify}>
+          <button type="button" className="btn-primary" disabled={busy || !sent || otp.join("").length !== 6} onClick={() => void verify()}>
             {t("extra.verify_update")}
           </button>
           <button type="button" className="btn-outline" onClick={() => goBack(navigate)}>

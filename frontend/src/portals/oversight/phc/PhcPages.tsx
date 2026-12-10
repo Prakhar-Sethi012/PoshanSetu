@@ -376,10 +376,19 @@ function OfficerCase({
   const [worker, setWorker] = useState("");
   const [childPhoto, setChildPhoto] = useState<Photo | null>(null);
   const [workers, setWorkers] = useState<CentreWorkerItem[]>([]);
+  const [workersLoaded, setWorkersLoaded] = useState(false);
   const [awcs, setAwcs] = useState<AwcDirectoryItem[]>([]);
 
   useEffect(() => {
-    void phase3Client.listCentreWorkers(item.awc_id).then(setWorkers).catch(() => setWorkers([]));
+    setWorkersLoaded(false);
+    void phase3Client
+      .listCentreWorkers(item.awc_id)
+      .then((list) => {
+        setWorkers(list);
+        if (list.length === 1) setWorker(list[0].user_id);
+      })
+      .catch(() => setWorkers([]))
+      .finally(() => setWorkersLoaded(true));
     if (role === "CDPO") {
       void listCdpoAwcs().then(setAwcs).catch(() => setAwcs([]));
     }
@@ -616,24 +625,53 @@ function OfficerCase({
           )}
           {how === "assign" && (
             <>
-              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("note.to")}>
-                {workers.map((one) => (
-                  <button
-                    key={one.user_id}
-                    type="button"
-                    role="radio"
-                    aria-checked={worker === one.user_id}
-                    className={`flex min-h-[56px] flex-col items-start justify-center rounded-xl border-2 px-3 text-left ${
-                      worker === one.user_id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
-                    }`}
-                    onClick={() => setWorker(one.user_id)}
-                  >
-                    <span className="font-bold leading-tight">{one.full_name ?? one.user_id}</span>
-                    <span className="text-sm text-muted">{t(`roles.${one.role}`)}</span>
-                  </button>
-                ))}
-              </div>
-              <HoldButton label={t("check.assign_done")} icon="right" disabled={submit.busy || !worker} onDone={() => void assign()} />
+              <label className="flex flex-col gap-1.5 font-semibold">
+                <span>{t("note.to")}</span>
+                <select
+                  aria-label={t("note.to")}
+                  className="field"
+                  value={worker}
+                  onChange={(event) => setWorker(event.target.value)}
+                >
+                  <option value="">{workersLoaded ? t("close.choose") : t("ui.loading")}</option>
+                  {workers.map((one) => (
+                    <option key={one.user_id} value={one.user_id}>
+                      {one.full_name ?? one.user_id} ({t(`roles.${one.role}`)})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {workers.length > 0 && (
+                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("note.to")}>
+                  {workers.map((one) => (
+                    <button
+                      key={one.user_id}
+                      type="button"
+                      role="radio"
+                      aria-checked={worker === one.user_id}
+                      className={`flex min-h-[56px] flex-col items-start justify-center rounded-xl border-2 px-3 text-left ${
+                        worker === one.user_id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+                      }`}
+                      onClick={() => setWorker(one.user_id)}
+                    >
+                      <span className="font-bold leading-tight">{one.full_name ?? one.user_id}</span>
+                      <span className="text-sm text-muted">{t(`roles.${one.role}`)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {workersLoaded && workers.length === 0 && (
+                <p className="text-sm text-muted">No AWW or ASHA workers found for {item.awc_id}.</p>
+              )}
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={submit.busy || !worker}
+                onClick={() => void assign()}
+              >
+                <Icon name="right" />
+                {t(submit.busy ? "ui.loading" : "check.assign_done")}
+              </button>
             </>
           )}
         </section>

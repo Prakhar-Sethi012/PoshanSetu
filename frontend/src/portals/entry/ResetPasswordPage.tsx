@@ -29,11 +29,13 @@ export default function ResetPasswordPage() {
   const [otp, setOtp] = useState("");
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
+  const [showPasswords, setShowPasswords] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const loginPath = persona === "family" ? "/family/login" : `/login/${persona}`;
-  const useLiveAuthReset = apiClient.getMode() === "live" && persona !== "family";
+  const isFamily = persona === "family";
+  const isLive = apiClient.getMode() === "live";
 
   useEffect(() => {
     if (seconds <= 0) return;
@@ -42,20 +44,29 @@ export default function ResetPasswordPage() {
   }, [seconds]);
 
   const sendOtp = async (): Promise<boolean> => {
-    if (useLiveAuthReset) {
+    const cleanId = normalizeLoginId(phone);
+    if (isLive) {
       setBusy(true);
       try {
-        await apiClient.post("/api/v1/auth/forgot-mpin/initiate", {
-          phone_or_login: normalizeLoginId(phone),
-        });
+        if (isFamily) {
+          await apiClient.post("/api/v1/beneficiary/auth/forgot-mpin/initiate", {
+            phone: cleanId,
+          });
+        } else {
+          await apiClient.post("/api/v1/auth/forgot-mpin/initiate", {
+            phone_or_login: cleanId,
+          });
+        }
       } catch (err) {
-        setError(err instanceof ApiError && err.status === 429 ? "unknown" : "phone");
+        setError(err instanceof ApiError && err.status === 429 ? "too_many" : "phone");
         setBusy(false);
         return false;
       }
       setBusy(false);
+      setSentOtp("LIVE");
+    } else {
+      setSentOtp(newOtp());
     }
-    setSentOtp(newOtp());
     setOtp("");
     setError(null);
     setSeconds(RESEND_SECONDS);
@@ -66,7 +77,8 @@ export default function ResetPasswordPage() {
     event.preventDefault();
     setError(null);
     if (step === 0) {
-      if (!isPhone(phone)) return setError("phone");
+      const cleanId = normalizeLoginId(phone);
+      if (isFamily ? !isPhone(phone) : !cleanId) return setError(isFamily ? "phone" : "login_id");
       if (await sendOtp()) setStep(1);
     } else if (step === 1) {
       if (!sentOtp || !/^\d{6}$/.test(otp)) return setError("otp");
@@ -74,17 +86,26 @@ export default function ResetPasswordPage() {
     } else {
       if (!isMpin(password)) return setError("mpin");
       if (password !== again) return setError("mismatch");
-      if (useLiveAuthReset) {
+      if (isLive) {
         setBusy(true);
         try {
-          await apiClient.post("/api/v1/auth/reset-mpin", {
-            phone_or_login: normalizeLoginId(phone),
-            otp,
-            new_mpin: password,
-          });
-        } catch {
+          const cleanId = normalizeLoginId(phone);
+          if (isFamily) {
+            await apiClient.post("/api/v1/beneficiary/auth/reset-mpin", {
+              phone: cleanId,
+              otp,
+              new_mpin: password,
+            });
+          } else {
+            await apiClient.post("/api/v1/auth/reset-mpin", {
+              phone_or_login: cleanId,
+              otp,
+              new_mpin: password,
+            });
+          }
+        } catch (err) {
           setBusy(false);
-          setError("otp");
+          setError(err instanceof ApiError && err.status === 429 ? "too_many" : "otp");
           setStep(1);
           return;
         }
@@ -96,7 +117,8 @@ export default function ResetPasswordPage() {
   };
 
   const digits = (value: string) => value.replace(/\D/g, "");
-  const shownPhone = `+91 ${normalizeLoginId(phone)}`;
+  const cleanShown = normalizeLoginId(phone);
+  const shownPhone = isPhone(phone) ? `+91 ${cleanShown}` : cleanShown;
 
   const numberField = (
     id: string,
@@ -110,16 +132,29 @@ export default function ResetPasswordPage() {
       <label htmlFor={id} className="mb-2 block font-semibold">
         {label}
       </label>
-      <input
-        id={id}
-        className="field tracking-[0.3em]"
-        type={secret ? "password" : "text"}
-        inputMode="numeric"
-        autoComplete={secret ? "new-password" : "off"}
-        maxLength={maxLength}
-        value={value}
-        onChange={(event) => onChange(digits(event.target.value))}
-      />
+      <div className="relative">
+        <input
+          id={id}
+          className={`field tracking-[0.3em]${secret ? " pr-16" : ""}`}
+          type={secret && !showPasswords ? "password" : "text"}
+          inputMode="numeric"
+          autoComplete={secret ? "new-password" : "off"}
+          maxLength={maxLength}
+          value={value}
+          onChange={(event) => onChange(digits(event.target.value))}
+        />
+        {secret && (
+          <button
+            type="button"
+            className="tap absolute right-1 top-1 rounded-full"
+            aria-label={t(showPasswords ? "login.hide" : "login.show")}
+            aria-pressed={showPasswords}
+            onClick={() => setShowPasswords((v) => !v)}
+          >
+            <Icon name="eye" />
+          </button>
+        )}
+      </div>
     </div>
   );
 

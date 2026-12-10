@@ -94,6 +94,10 @@ export function SupervisorHome() {
   const [grievanceNote, setGrievanceNote] = useState<Record<string, string>>({});
   const [grievanceVerify, setGrievanceVerify] = useState<Record<string, "GENUINE" | "UNFOUNDED">>({});
   const [grievanceAssignee, setGrievanceAssignee] = useState<Record<string, string>>({});
+  const [grievanceConfirm, setGrievanceConfirm] = useState<
+    Record<string, "GENUINE" | "UNFOUNDED" | "RESOLVE" | null>
+  >({});
+  const [grievanceErr, setGrievanceErr] = useState<Record<string, string>>({});
   const [result, reload] = useLoad(principal.user_id, async () => {
     const [inbox, scores, same, cases, kpi, scorecards, grievances, workers] = await Promise.all([
       apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
@@ -230,6 +234,19 @@ export function SupervisorHome() {
                         )}
                         {g.status !== "RESOLVED" && (
                           <div className="flex flex-col gap-2 pt-1">
+                            <input
+                              type="text"
+                              className="min-h-[40px] rounded-lg border border-line px-3 text-sm"
+                              placeholder="Verification / resolution note (min 5 chars)..."
+                              value={grievanceNote[g.ticket_id] ?? ""}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setGrievanceNote((prev) => ({ ...prev, [g.ticket_id]: val }));
+                                if (val.trim().length >= 5 && grievanceErr[g.ticket_id]) {
+                                  setGrievanceErr((prev) => ({ ...prev, [g.ticket_id]: "" }));
+                                }
+                              }}
+                            />
                             <div className="grid grid-cols-2 gap-2">
                               <button
                                 type="button"
@@ -239,9 +256,19 @@ export function SupervisorHome() {
                                     ? "border-danger bg-danger-soft text-danger"
                                     : "border-line bg-card text-ink"
                                 }`}
-                                onClick={() =>
-                                  setGrievanceVerify((prev) => ({ ...prev, [g.ticket_id]: "GENUINE" }))
-                                }
+                                onClick={() => {
+                                  const raw = (grievanceNote[g.ticket_id] ?? "").trim();
+                                  setGrievanceVerify((prev) => ({ ...prev, [g.ticket_id]: "GENUINE" }));
+                                  if (raw.length < 5) {
+                                    setGrievanceErr((prev) => ({
+                                      ...prev,
+                                      [g.ticket_id]: "Enter a verification note (at least 5 characters) before verifying.",
+                                    }));
+                                    return;
+                                  }
+                                  setGrievanceErr((prev) => ({ ...prev, [g.ticket_id]: "" }));
+                                  setGrievanceConfirm((prev) => ({ ...prev, [g.ticket_id]: "GENUINE" }));
+                                }}
                               >
                                 Verify — Genuine
                               </button>
@@ -253,13 +280,82 @@ export function SupervisorHome() {
                                     ? "border-brand-dark bg-brand-soft text-brand-dark"
                                     : "border-line bg-card text-ink"
                                 }`}
-                                onClick={() =>
-                                  setGrievanceVerify((prev) => ({ ...prev, [g.ticket_id]: "UNFOUNDED" }))
-                                }
+                                onClick={() => {
+                                  const raw = (grievanceNote[g.ticket_id] ?? "").trim();
+                                  setGrievanceVerify((prev) => ({ ...prev, [g.ticket_id]: "UNFOUNDED" }));
+                                  if (raw.length < 5) {
+                                    setGrievanceErr((prev) => ({
+                                      ...prev,
+                                      [g.ticket_id]: "Enter a verification note (at least 5 characters) before verifying.",
+                                    }));
+                                    return;
+                                  }
+                                  setGrievanceErr((prev) => ({ ...prev, [g.ticket_id]: "" }));
+                                  setGrievanceConfirm((prev) => ({ ...prev, [g.ticket_id]: "UNFOUNDED" }));
+                                }}
                               >
                                 Verify — Unfounded
                               </button>
                             </div>
+                            {grievanceConfirm[g.ticket_id] && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn bg-warn-soft p-2 text-xs">
+                                <span className="font-semibold text-ink">
+                                  {grievanceConfirm[g.ticket_id] === "RESOLVE"
+                                    ? "Confirm resolving this grievance?"
+                                    : `Confirm marking verification as ${grievanceConfirm[g.ticket_id] === "GENUINE" ? "Genuine" : "Unfounded"}?`}
+                                </span>
+                                <div className="flex gap-1.5">
+                                  <button
+                                    type="button"
+                                    className="rounded-md bg-brand-dark px-2.5 py-1 font-bold text-white"
+                                    onClick={() => {
+                                      const action = grievanceConfirm[g.ticket_id];
+                                      const raw = (grievanceNote[g.ticket_id] ?? "").trim();
+                                      if (raw.length < 5) {
+                                        setGrievanceErr((prev) => ({
+                                          ...prev,
+                                          [g.ticket_id]: "Enter a verification note (at least 5 characters).",
+                                        }));
+                                        return;
+                                      }
+                                      const nextStatus =
+                                        action === "RESOLVE"
+                                          ? "RESOLVED"
+                                          : g.status === "OPEN"
+                                            ? "IN_PROGRESS"
+                                            : (g.status as "OPEN" | "IN_PROGRESS" | "RESOLVED");
+                                      void phase3Client
+                                        .updateOversightGrievance(g.ticket_id, {
+                                          status: nextStatus,
+                                          assigned_to_user_id: currentAssignee || undefined,
+                                          resolution_notes: buildNotes(""),
+                                        })
+                                        .then(() => {
+                                          setGrievanceConfirm((prev) => ({ ...prev, [g.ticket_id]: null }));
+                                          setGrievanceErr((prev) => ({ ...prev, [g.ticket_id]: "" }));
+                                          toast(
+                                            action === "RESOLVE"
+                                              ? "Grievance Resolved"
+                                              : "Verification saved",
+                                          );
+                                          reload();
+                                        });
+                                    }}
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="rounded-md border border-line bg-card px-2.5 py-1 font-semibold"
+                                    onClick={() =>
+                                      setGrievanceConfirm((prev) => ({ ...prev, [g.ticket_id]: null }))
+                                    }
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                             <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
                               <span>Assign Follow-Up</span>
                               <select
@@ -279,24 +375,32 @@ export function SupervisorHome() {
                                 ))}
                               </select>
                             </label>
-                            <input
-                              type="text"
-                              className="min-h-[40px] rounded-lg border border-line px-3 text-sm"
-                              placeholder="Verification / resolution note..."
-                              value={grievanceNote[g.ticket_id] ?? ""}
-                              onChange={(e) =>
-                                setGrievanceNote((prev) => ({ ...prev, [g.ticket_id]: e.target.value }))
-                              }
-                            />
+                            {grievanceErr[g.ticket_id] && (
+                              <p role="alert" className="text-xs font-semibold text-danger">
+                                {grievanceErr[g.ticket_id]}
+                              </p>
+                            )}
                             <div className="flex gap-2">
                               <button
                                 type="button"
                                 className="min-h-[36px] flex-1 rounded-lg border border-brand-dark px-2 text-sm font-bold"
                                 onClick={() => {
-                                  if (!currentVerify && !currentAssignee && !(grievanceNote[g.ticket_id] ?? "").trim()) {
-                                    toast("Select verification outcome or follow-up staff first");
+                                  const raw = (grievanceNote[g.ticket_id] ?? "").trim();
+                                  if (!currentVerify && !verifiedTag && !currentAssignee) {
+                                    setGrievanceErr((prev) => ({
+                                      ...prev,
+                                      [g.ticket_id]: "Select Verify — Genuine / Unfounded or assign follow-up staff first.",
+                                    }));
                                     return;
                                   }
+                                  if (raw.length < 5) {
+                                    setGrievanceErr((prev) => ({
+                                      ...prev,
+                                      [g.ticket_id]: "Enter a verification note (at least 5 characters).",
+                                    }));
+                                    return;
+                                  }
+                                  setGrievanceErr((prev) => ({ ...prev, [g.ticket_id]: "" }));
                                   void phase3Client
                                     .updateOversightGrievance(g.ticket_id, {
                                       status: g.status === "OPEN" ? "IN_PROGRESS" : (g.status as "OPEN" | "IN_PROGRESS" | "RESOLVED"),
@@ -314,18 +418,25 @@ export function SupervisorHome() {
                               <button
                                 type="button"
                                 className="min-h-[36px] flex-1 rounded-lg bg-brand-dark px-2 text-sm font-bold text-white"
-                                onClick={() =>
-                                  void phase3Client
-                                    .updateOversightGrievance(g.ticket_id, {
-                                      status: "RESOLVED",
-                                      assigned_to_user_id: currentAssignee || undefined,
-                                      resolution_notes: buildNotes("Resolved by supervisor"),
-                                    })
-                                    .then(() => {
-                                      toast("Grievance Resolved");
-                                      reload();
-                                    })
-                                }
+                                onClick={() => {
+                                  const raw = (grievanceNote[g.ticket_id] ?? "").trim();
+                                  if (!currentVerify && !verifiedTag) {
+                                    setGrievanceErr((prev) => ({
+                                      ...prev,
+                                      [g.ticket_id]: "Choose Verify — Genuine or Verify — Unfounded first.",
+                                    }));
+                                    return;
+                                  }
+                                  if (raw.length < 5) {
+                                    setGrievanceErr((prev) => ({
+                                      ...prev,
+                                      [g.ticket_id]: "Enter a verification note (at least 5 characters) before resolving.",
+                                    }));
+                                    return;
+                                  }
+                                  setGrievanceErr((prev) => ({ ...prev, [g.ticket_id]: "" }));
+                                  setGrievanceConfirm((prev) => ({ ...prev, [g.ticket_id]: "RESOLVE" }));
+                                }}
                               >
                                 Resolve
                               </button>

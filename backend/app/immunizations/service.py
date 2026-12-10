@@ -14,7 +14,11 @@ from app.clinical.models import MaternalProfile
 from app.immunizations.models import ImmunizationRecord
 from app.immunizations.schemas import ImmunizationRecordWrite
 from app.shared.audit_stub import log_audit_event
-from app.shared.auth_stub import Principal
+from app.shared.auth_stub import (
+    Principal,
+    apply_rls_context,
+    set_system_rls_context,
+)
 from app.shared.clock import get_now
 from app.shared.enums import Role
 
@@ -34,7 +38,7 @@ _CHILD_SCHEDULE = (
     ("MR_2", 2, 0, "16–24 months"),
     ("DPT_BOOSTER", 1, 0, "16–24 months"),
 )
-_STAFF_ROLES = (Role.AWW, Role.ASHA, Role.PHC_MO, Role.SUPERVISOR)
+_STAFF_ROLES = (Role.AWW, Role.ASHA, Role.PHC_MO, Role.SUPERVISOR, Role.CDPO)
 _READ_ROLES = (*_STAFF_ROLES, Role.BENEFICIARY)
 
 
@@ -67,6 +71,10 @@ def schedule_defaults() -> list[dict[str, Any]]:
 async def _get_authorized_beneficiary(
     db: AsyncSession, principal: Principal, pseudonym_id: str
 ) -> Beneficiary:
+    if principal.role not in _READ_ROLES:
+        raise HTTPException(status_code=403, detail="ROLE_NOT_ALLOWED")
+
+    await set_system_rls_context(db)
     if principal.role == Role.BENEFICIARY:
         linked = await db.scalar(
             text(
@@ -80,31 +88,40 @@ async def _get_authorized_beneficiary(
             {"account_id": principal.user_id, "pseudonym_id": pseudonym_id},
         )
         if not linked:
+            await apply_rls_context(db, principal)
             raise HTTPException(status_code=404, detail="BENEFICIARY_NOT_FOUND")
+
     beneficiary = await db.scalar(
-        select(Beneficiary).where(Beneficiary.pseudonym_id == pseudonym_id)
+        select(Beneficiary).where(
+            Beneficiary.pseudonym_id == pseudonym_id,
+            Beneficiary.deleted_at.is_(None),
+        )
     )
     if beneficiary is None:
+        await apply_rls_context(db, principal)
         raise HTTPException(status_code=404, detail="BENEFICIARY_NOT_FOUND")
     if principal.role == Role.BENEFICIARY:
+        await apply_rls_context(db, principal)
         return beneficiary
-    if principal.role not in _STAFF_ROLES:
-        raise HTTPException(status_code=403, detail="ROLE_NOT_ALLOWED")
+
     in_scope = False
     if principal.role == Role.AWW:
         in_scope = bool(principal.awc_id and beneficiary.awc_id == principal.awc_id)
     elif principal.role == Role.ASHA:
         in_scope = bool(
-            principal.village_lgd_code
-            and beneficiary.village_lgd_code == principal.village_lgd_code
+            (principal.village_lgd_code and beneficiary.village_lgd_code == principal.village_lgd_code)
+            or (principal.awc_id and beneficiary.awc_id == principal.awc_id)
         )
     elif principal.role == Role.SUPERVISOR:
         in_scope = bool(principal.sector_id and beneficiary.sector_id == principal.sector_id)
+    elif principal.role == Role.CDPO:
+        in_scope = bool(principal.block_id and beneficiary.block_id == principal.block_id)
     elif principal.role == Role.PHC_MO and principal.phc_id:
         awc_phc_id = await db.scalar(
             select(AwcDirectory.phc_id).where(AwcDirectory.awc_id == beneficiary.awc_id)
         )
         in_scope = awc_phc_id == principal.phc_id
+    await apply_rls_context(db, principal)
     if not in_scope:
         raise HTTPException(status_code=404, detail="BENEFICIARY_NOT_FOUND")
     return beneficiary
@@ -256,6 +273,10 @@ def _jurisdiction_filter(principal: Principal):
         return Beneficiary.awc_id.in_(
             select(AwcDirectory.awc_id).where(AwcDirectory.phc_id == principal.phc_id)
         )
+    if principal.role == Role.CDPO:
+        if not principal.block_id:
+            raise HTTPException(status_code=403, detail="Block scope is required")
+        return Beneficiary.block_id == principal.block_id
     raise HTTPException(status_code=403, detail="ROLE_NOT_ALLOWED")
 
 

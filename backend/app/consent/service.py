@@ -7,7 +7,13 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.otp_store import send_otp_sms
+from app.auth.otp_store import (
+    consume_db_otp_challenge,
+    is_staging_master_otp_match,
+    load_db_otp_challenge,
+    persist_db_otp_challenge,
+    send_otp_sms,
+)
 from app.cdpo.models import AwcDirectory
 from app.consent.otp_store import (
     MAX_OTP_ATTEMPTS,
@@ -19,6 +25,7 @@ from app.consent.otp_store import (
 from app.consent.schemas import (
     ConsentGrantResponse,
     ConsentHistoryResponse,
+    ConsentRevokeRequest,
     InitiateOtpRequest,
     InitiateOtpResponse,
     OfflineWitnessConsentRequest,
@@ -344,11 +351,79 @@ class ConsentService:
             await db.flush()
         return _to_grant_response(grant)
 
+    async def initiate_revoke_otp(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        consent_id: str,
+    ) -> InitiateOtpResponse:
+        if principal.role == Role.BENEFICIARY:
+            await set_system_rls_context(db)
+        else:
+            await apply_rls_context(db, principal)
+        grant = await db.scalar(
+            select(ConsentGrant).where(ConsentGrant.consent_id == consent_id)
+        )
+        if grant is None:
+            raise HTTPException(status_code=404, detail="Consent grant not found")
+        if principal.role == Role.BENEFICIARY:
+            await _assert_beneficiary_household_access(db, principal, grant.pseudonym_id)
+
+        await set_system_rls_context(db)
+        beneficiary = await db.scalar(
+            select(Beneficiary).where(Beneficiary.pseudonym_id == grant.pseudonym_id)
+        )
+        contact = await db.scalar(
+            select(GuardianContact).where(GuardianContact.pseudonym_id == grant.pseudonym_id)
+        )
+        phone = decrypt_pii(contact.phone_enc) if contact is not None else None
+        otp = f"{secrets.randbelow(900000) + 100000:06d}"
+        otp_hash = hash_consent_otp(grant.pseudonym_id, otp)
+        awc_id = beneficiary.awc_id if beneficiary else ""
+        awc_row = (
+            await db.scalar(select(AwcDirectory).where(AwcDirectory.awc_id == awc_id))
+            if awc_id
+            else None
+        )
+        requested_by_awc = (
+            f"{awc_row.awc_name} ({awc_id})" if awc_row and awc_row.awc_name else (awc_id or "Anganwadi Centre")
+        )
+        await persist_db_otp_challenge(
+            purpose="DPDP_REVOKE",
+            ref_id=consent_id,
+            otp_hash=otp_hash,
+            ttl_seconds=OTP_TTL_SECONDS,
+            payload={"otp_hash": otp_hash, "pseudonym_id": grant.pseudonym_id},
+            beneficiary_id=grant.pseudonym_id,
+            target_phone=phone,
+            code=otp,
+            requested_by_awc=requested_by_awc,
+            db=db,
+        )
+        await send_otp_sms(phone, otp, "DPDP_REVOKE")
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="CONSENT_REVOKE_OTP_SENT",
+            target_id=consent_id,
+            payload={"pseudonym_id": grant.pseudonym_id},
+        )
+        await db.commit()
+        settings = get_settings()
+        show_debug = settings.env in {"development", "demo", "test"} or settings.auth_stub_mode
+        return InitiateOtpResponse(
+            pseudonym_id=grant.pseudonym_id,
+            expires_in_seconds=OTP_TTL_SECONDS,
+            notif_id=f"REV-{consent_id}",
+            debug_otp=otp if show_debug else None,
+        )
+
     async def revoke_consent(
         self,
         db: AsyncSession,
         principal: Principal,
         consent_id: str,
+        req: ConsentRevokeRequest | None = None,
     ) -> ConsentGrantResponse:
         if principal.role == Role.BENEFICIARY:
             await set_system_rls_context(db)
@@ -362,6 +437,37 @@ class ConsentService:
         if principal.role == Role.BENEFICIARY:
             await _assert_beneficiary_household_access(db, principal, grant.pseudonym_id)
 
+        if req is not None:
+            if principal.role != Role.BENEFICIARY and req.guardian_present is False:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Guardian must be physically present at centre or withdraw from Family portal",
+                )
+            if req.verification_mode == "OTP" or req.otp is not None:
+                if not req.otp:
+                    raise HTTPException(status_code=422, detail="Guardian OTP is required")
+                master_ok = is_staging_master_otp_match(req.otp)
+                pending = await load_db_otp_challenge(purpose="DPDP_REVOKE", ref_id=consent_id, db=db)
+                if not master_ok and (
+                    pending is None
+                    or not verify_consent_otp_hash(
+                        grant.pseudonym_id, req.otp, str(pending.get("otp_hash", ""))
+                    )
+                ):
+                    raise HTTPException(status_code=400, detail="Invalid or expired consent withdrawal OTP")
+                await consume_db_otp_challenge(purpose="DPDP_REVOKE", ref_id=consent_id, db=db)
+            elif req.verification_mode == "OFFLINE_WITNESS":
+                if req.guardian_present is not True:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="guardian_present=true is required for witnessed withdrawal",
+                    )
+                if not (req.signature_payload_b64 or req.signature_hash):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Witness signature evidence is required for offline consent withdrawal",
+                    )
+
         now = get_now()
         grant.status = "REVOKED"
         grant.revoked_at = now
@@ -370,7 +476,12 @@ class ConsentService:
             actor_id=principal.user_id,
             action="CONSENT_REVOKED",
             target_id=grant.consent_id,
-            payload={"pseudonym_id": grant.pseudonym_id},
+            payload={
+                "pseudonym_id": grant.pseudonym_id,
+                "verification_mode": req.verification_mode if req else None,
+                "guardian_present": req.guardian_present if req else None,
+                "reason": req.reason if req else None,
+            },
         )
         await db.commit()
         return _to_grant_response(grant)
