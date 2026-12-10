@@ -6,6 +6,7 @@ import { phase3Client } from "../../../api/phase3Client";
 import type {
   CentreScorecardItem,
   CentreWorkerItem,
+  SupervisionVisitResponse,
   WorkerTaskResponse,
 } from "../../../api/phase3Types";
 import type {
@@ -115,24 +116,70 @@ export function summarise(
   };
 }
 
-/** One load for the whole sector; each page then picks its centre and month. */
-export function useSectorRecords() {
-  const { user_id } = usePrincipal();
-  return useLoad(`${user_id}:centre-report`, async () => {
-    const [cases, measured, handovers, scores] = await Promise.all([
+/** One load for the whole sector; DPO strictly fetches aggregated quality & scorecard endpoints only. */
+export function useSectorRecords(month?: string) {
+  const { user_id, role } = usePrincipal();
+  const loaded = useLoad(`${user_id}:${role}:centre-report:${month ?? "cur"}`, async () => {
+    if (role === "DPO") {
+      const [scores, scorecards, visits] = await Promise.all([
+        apiClient.get<QualityScoreRow[]>("/api/v1/quality/awc-scores"),
+        phase3Client.getCentreScorecards(month).catch(() => [] as CentreScorecardItem[]),
+        phase3Client.listCentreVisits(undefined, month).catch(() => [] as SupervisionVisitResponse[]),
+      ]);
+      const sortedVisits = [...visits].sort((a, b) => b.visited_at.localeCompare(a.visited_at));
+      const centres = new Set<string>([
+        ...scores.map((item) => item.awc_id),
+        ...scorecards.map((item) => item.awc_id),
+        ...sortedVisits.map((item) => item.awc_id),
+      ]);
+      return {
+        isDpo: true,
+        cases: { items: [], total: 0, limit: 0, offset: 0 } as CaseListResponse,
+        measured: [] as MeasurementHistoryItem[],
+        handovers: { items: [], total: 0, limit: 0, offset: 0 } as HandoverListResponse,
+        scores,
+        scorecards,
+        visits: sortedVisits,
+        centres: [...centres].sort(),
+      };
+    }
+    const [cases, measured, handovers, scores, visits] = await Promise.all([
       apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
       apiClient.get<MeasurementListResponse>("/api/v1/measurements?limit=200"),
       apiClient.get<HandoverListResponse>("/api/v1/handovers?limit=200"),
       apiClient.get<QualityScoreRow[]>("/api/v1/quality/awc-scores"),
+      phase3Client.listCentreVisits(undefined, month).catch(() => [] as SupervisionVisitResponse[]),
     ]);
+    const sortedVisits = [...visits].sort((a, b) => b.visited_at.localeCompare(a.visited_at));
     const centres = new Set<string>([
       ...scores.map((item) => item.awc_id),
       ...cases.items.map((item) => item.awc_id),
       ...measured.items.map((item) => item.awc_id),
       ...handovers.items.map((item) => item.awc_id),
+      ...sortedVisits.map((item) => item.awc_id),
     ]);
-    return { cases, measured: measured.items, handovers, scores, centres: [...centres].sort() };
+    return {
+      isDpo: false,
+      cases,
+      measured: measured.items,
+      handovers,
+      scores,
+      scorecards: [] as CentreScorecardItem[],
+      visits: sortedVisits,
+      centres: [...centres].sort(),
+    };
   });
+  const [, reload] = loaded;
+  useEffect(() => {
+    const onVisitSaved = () => reload();
+    window.addEventListener("poshan:centre-visit-saved", onVisitSaved);
+    return () => window.removeEventListener("poshan:centre-visit-saved", onVisitSaved);
+  }, [reload]);
+  return loaded;
+}
+
+function formatSuppressedCount(count: number): string | number {
+  return count > 0 && count < 5 ? "< 5 (Protected)" : count;
 }
 
 export function MonthPicker({ value, onChange }: { value: string; onChange: (month: string) => void }) {
@@ -163,7 +210,7 @@ export function CentreReportListPage() {
   const { t } = useTranslation("common");
   const [params, setParams] = useSearchParams();
   const month = params.get("month") ?? recentMonths()[0];
-  const [result, reload] = useSectorRecords();
+  const [result, reload] = useSectorRecords(month);
 
   return (
     <OfficerScreen title={t("creport.title")} backTo="/home">
@@ -173,12 +220,61 @@ export function CentreReportListPage() {
         {t("compare.title")}
       </Link>
       <LoadView result={result} reload={reload}>
-        {({ cases, measured, handovers, scores, centres }) =>
+        {({ isDpo, cases, measured, handovers, scores, scorecards, visits, centres }) =>
           centres.length === 0 ? (
             <Empty>{t("creport.no_centres")}</Empty>
           ) : (
             centres.map((awc) => {
+              if (isDpo) {
+                const quality = scores
+                  .filter((s) => s.awc_id === awc)
+                  .sort((a, b) => b.computed_date.localeCompare(a.computed_date))[0] ?? null;
+                const sc = scorecards.find((s) => s.awc_id === awc) ?? null;
+                const visit = visits.find((v) => v.awc_id === awc) ?? null;
+                return (
+                  <Link
+                    key={awc}
+                    to={`/centre-report/${encodeURIComponent(awc)}?month=${month}`}
+                    className="card flex flex-col gap-2 p-4"
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 font-bold">
+                        <Icon name="home" size={20} />
+                        {awc}
+                      </span>
+                      {quality && (
+                        <Tag tone={quality.quality_score >= 70 ? "ok" : "danger"}>
+                          {t("creport.score", { score: Math.round(quality.quality_score) })}
+                        </Tag>
+                      )}
+                    </span>
+                    <span className="grid grid-cols-3 gap-2 text-center text-sm">
+                      <Mini value={quality ? quality.trailing_30d_count : sc?.measured_count ?? 0} label={t("creport.measured")} />
+                      <Mini value={sc ? formatSuppressedCount(sc.sam_count) : "—"} label="SAM" tone={sc && sc.sam_count > 0 ? "text-danger" : ""} />
+                      <Mini
+                        value={
+                          sc && sc.total_handovers > 0
+                            ? `${Math.round((sc.confirmed_count / sc.total_handovers) * 100)}%`
+                            : "—"
+                        }
+                        label={t("creport.ration_ok")}
+                      />
+                    </span>
+                    <span className="flex items-center justify-between gap-1 text-sm font-semibold text-brand-dark">
+                      <span className={visit ? "text-ok" : "text-muted"}>
+                        {visit ? t("visit2.done_score", { score: visit.score_pct }) : "Aggregated view"}
+                      </span>
+                      <span className="flex items-center gap-1">
+                        {t("creport.open")}
+                        <Icon name="right" size={16} />
+                      </span>
+                    </span>
+                  </Link>
+                );
+              }
               const row = summarise(awc, month, cases, measured, handovers, scores);
+              const apiVisit = visits.find((v) => v.awc_id === awc) ?? null;
+              const visitScore = apiVisit?.score_pct ?? row.visit?.score ?? null;
               return (
                 <Link
                   key={awc}
@@ -202,8 +298,8 @@ export function CentreReportListPage() {
                     <Mini value={`${row.confirmed}/${row.given}`} label={t("creport.ration_ok")} />
                   </span>
                   <span className="flex items-center justify-between gap-1 text-sm font-semibold text-brand-dark">
-                    <span className={row.visit ? "text-ok" : "text-warn"}>
-                      {row.visit ? t("visit2.done_score", { score: row.visit.score }) : t("visit2.not_done")}
+                    <span className={visitScore !== null ? "text-ok" : "text-warn"}>
+                      {visitScore !== null ? t("visit2.done_score", { score: visitScore }) : t("visit2.not_done")}
                     </span>
                     <span className="flex items-center gap-1">
                       {t("creport.open")}
@@ -250,7 +346,7 @@ export function CentreReportPage() {
   const month = params.get("month") ?? recentMonths()[0];
   const monthName = useMonthName();
   const dateText = useDateText();
-  const [result, reload] = useSectorRecords();
+  const [result, reload] = useSectorRecords(month);
   const [printing, setPrinting] = useState(false);
 
   const print = () => {
@@ -265,7 +361,95 @@ export function CentreReportPage() {
     <OfficerScreen title={t("creport.one_title")} backTo="/centre-report">
       <MonthPicker value={month} onChange={(next) => setParams({ month: next }, { replace: true })} />
       <LoadView result={result} reload={reload}>
-        {({ cases, measured, handovers, scores }) => {
+        {({ isDpo, cases, measured, handovers, scores, scorecards, visits }) => {
+          if (isDpo) {
+            const quality =
+              scores
+                .filter((item) => item.awc_id === awc)
+                .sort((a, b) => b.computed_date.localeCompare(a.computed_date))[0] ?? null;
+            const sc = scorecards.find((item) => item.awc_id === awc) ?? null;
+            const latestVisit = visits.find((v) => v.awc_id === awc) ?? null;
+            const rationPct =
+              sc && sc.total_handovers > 0
+                ? Math.round((sc.confirmed_count / sc.total_handovers) * 100)
+                : 100;
+            return (
+              <>
+                <Notice tone="grey" icon="shield">
+                  DPO Aggregate Report — Zero-PII boundary active. Individual child/case records are suppressed; counts under 5 are masked.
+                </Notice>
+                <section className="card flex flex-col gap-1 p-4">
+                  <span className="flex items-center gap-2 text-xl font-bold">
+                    <Icon name="home" />
+                    {awc}
+                  </span>
+                  <span className="text-muted">{t("creport.for_month", { month: monthName(month) })}</span>
+                </section>
+                <SectionTitle icon="check">{t("creport.quality")}</SectionTitle>
+                <section className="card px-4 py-1">
+                  {quality ? (
+                    <>
+                      <Line
+                        icon="shield"
+                        label={t("creport.quality_score")}
+                        value={Math.round(quality.quality_score)}
+                        tone={quality.quality_score >= 70 ? "ok" : "danger"}
+                      />
+                      <Line icon="calendar" label="Measured in 30 days" value={quality.trailing_30d_count} />
+                      <Line icon="check" label="Correct (90d)" value={`${quality.valid_rate_pct}%`} />
+                      <Line icon="list" label="Digit Heaping (90d)" value={`${quality.digit_heaping_pct}%`} tone={quality.digit_heaping_alert ? "danger" : "ok"} />
+                      <Line
+                        icon="scale"
+                        label={t("creport.scale")}
+                        value={t(quality.scale_drift_alert ? "creport.check_needed" : "creport.fine")}
+                        tone={quality.scale_drift_alert ? "danger" : "ok"}
+                      />
+                      <Line icon="list" label="Copy-Paste Rate %" value={`${quality.copy_paste_rate_pct}%`} />
+                    </>
+                  ) : (
+                    <p className="py-3 text-muted">{t("creport.no_quality")}</p>
+                  )}
+                </section>
+                <SectionTitle icon="scale">Aggregated Monthly Summary</SectionTitle>
+                <section className="card px-4 py-1">
+                  {sc ? (
+                    <>
+                      <Line icon="scale" label={t("creport.measured_long")} value={formatSuppressedCount(sc.measured_count)} />
+                      <Line icon="check" label="Valid Readings" value={formatSuppressedCount(sc.valid_count)} />
+                      <Line icon="warning" label="Flagged Readings" value={formatSuppressedCount(sc.flagged_count)} tone={sc.flagged_count > 0 ? "warn" : "ok"} />
+                      <Line icon="warning" label="SAM Count" value={formatSuppressedCount(sc.sam_count)} tone={sc.sam_count > 0 ? "danger" : "ok"} />
+                      <Line icon="scale" label="MAM Count" value={formatSuppressedCount(sc.mam_count)} tone={sc.mam_count > 0 ? "warn" : "ok"} />
+                      <Line icon="box" label={t("creport.ration_confirmed")} value={`${rationPct}%`} tone={rationPct < 80 ? "warn" : "ok"} />
+                    </>
+                  ) : (
+                    <p className="py-3 text-muted">No monthly aggregate scorecard available yet.</p>
+                  )}
+                </section>
+                <SectionTitle icon="home">Latest Supervision Visit</SectionTitle>
+                <section className="card flex flex-col gap-2 p-4">
+                  {latestVisit ? (
+                    <>
+                      <Line icon="home" label={t("visit2.score")} value={`${latestVisit.score_pct}%`} tone={latestVisit.score_pct >= 75 ? "ok" : latestVisit.score_pct >= 50 ? "warn" : "danger"} />
+                      <span className="text-sm text-muted">
+                        {dateText(latestVisit.visited_at)}
+                        {latestVisit.notes ? ` · ${latestVisit.notes}` : ""}
+                      </span>
+                    </>
+                  ) : (
+                    <p className="text-muted">{t("visit2.none_month")}</p>
+                  )}
+                  <Link to={`/centre-visit/${encodeURIComponent(awc)}`} className="btn-outline print:hidden">
+                    <Icon name="shield" size={20} />
+                    Inspect Centre Quality Metrics
+                  </Link>
+                </section>
+                <button type="button" className="btn-primary print:hidden" disabled={printing} onClick={print}>
+                  <Icon name="download" />
+                  {t("creport.print")}
+                </button>
+              </>
+            );
+          }
           const r = summarise(awc, month, cases, measured, handovers, scores);
           const pct = r.children ? Math.round((r.measured / r.children) * 100) : 0;
           const rationPct = r.given ? Math.round((r.confirmed / r.given) * 100) : 0;
@@ -364,20 +548,29 @@ export function CentreReportPage() {
 
               <SectionTitle icon="home">{t("visit2.title")}</SectionTitle>
               <section className="card flex flex-col gap-3 p-4">
-                {r.visit ? (
-                  <>
-                    <Line icon="home" label={t("visit2.score")} value={`${r.visit.score}%`} tone={r.visit.score >= 75 ? "ok" : r.visit.score >= 50 ? "warn" : "danger"} />
-                    <span className="flex items-center gap-3">
-                      <img src={r.visit.photo} alt="" className="h-16 w-16 rounded-lg object-cover" />
-                      <span className="text-sm text-muted">
-                        {dateText(r.visit.at)}
-                        {r.visit.notes && ` · ${r.visit.notes}`}
+                {(() => {
+                  const apiVisit = visits.find((v) => v.awc_id === awc) ?? null;
+                  const visitScore = apiVisit?.score_pct ?? r.visit?.score ?? null;
+                  const visitAt = apiVisit?.visited_at ?? r.visit?.at ?? null;
+                  const visitNotes = apiVisit?.notes ?? r.visit?.notes ?? null;
+                  if (visitScore === null || !visitAt) {
+                    return <p className="text-muted">{t("visit2.none_month")}</p>;
+                  }
+                  return (
+                    <>
+                      <Line icon="home" label={t("visit2.score")} value={`${visitScore}%`} tone={visitScore >= 75 ? "ok" : visitScore >= 50 ? "warn" : "danger"} />
+                      <span className="flex items-center gap-3">
+                        {r.visit?.photo && (
+                          <img src={r.visit.photo} alt="" className="h-16 w-16 rounded-lg object-cover" />
+                        )}
+                        <span className="text-sm text-muted">
+                          {dateText(visitAt)}
+                          {visitNotes ? ` · ${visitNotes}` : ""}
+                        </span>
                       </span>
-                    </span>
-                  </>
-                ) : (
-                  <p className="text-muted">{t("visit2.none_month")}</p>
-                )}
+                    </>
+                  );
+                })()}
                 <Link to={`/centre-visit/${encodeURIComponent(awc)}`} className="btn-outline print:hidden">
                   <Icon name="check" size={20} />
                   {t("visit2.start")}
@@ -569,11 +762,126 @@ function SendNote({ awc }: { awc: string }) {
   );
 }
 
+/** DPO aggregated centre quality inspection (strict zero-PII, no child/case/audit-sample calls). */
+function DpoCentreInspectionView({ awc }: { awc: string }) {
+  const { t } = useTranslation("common");
+  const { user_id } = usePrincipal();
+  const dateText = useDateText();
+  const month = recentMonths()[0];
+  const [result, reload] = useLoad(`${user_id}:dpo-visit:${awc}`, async () => {
+    const [scores, scorecards, visits] = await Promise.all([
+      apiClient.get<QualityScoreRow[]>("/api/v1/quality/awc-scores"),
+      phase3Client.getCentreScorecards(month, awc).catch(() => [] as CentreScorecardItem[]),
+      phase3Client.listCentreVisits(awc).catch(() => [] as SupervisionVisitResponse[]),
+    ]);
+    return {
+      quality:
+        scores
+          .filter((item) => item.awc_id === awc)
+          .sort((a, b) => b.computed_date.localeCompare(a.computed_date))[0] ?? null,
+      scorecard: scorecards.find((s) => s.awc_id === awc) ?? null,
+      visits,
+    };
+  });
+
+  return (
+    <OfficerScreen title="Centre Quality Inspection (Aggregated)" backTo="/quality">
+      <Notice tone="grey" icon="shield">
+        DPO Aggregate Oversight View — Individual child records, beneficiary names, and active cases are suppressed for DPDP compliance.
+      </Notice>
+      <section className="card flex items-center gap-2 p-4 text-lg font-bold">
+        <Icon name="home" />
+        {awc}
+      </section>
+      <LoadView result={result} reload={reload}>
+        {({ quality, scorecard, visits }) => (
+          <>
+            <SectionTitle icon="scale">Aggregated Quality Metrics</SectionTitle>
+            <section className="card px-4 py-1">
+              {quality ? (
+                <>
+                  <Line
+                    icon="shield"
+                    label="Quality Score"
+                    value={Math.round(quality.quality_score)}
+                    tone={quality.quality_score >= 70 ? "ok" : "danger"}
+                  />
+                  <Line icon="calendar" label="Measured in 30 days" value={quality.trailing_30d_count} />
+                  <Line icon="check" label="Correct (90d)" value={`${Math.round(quality.valid_rate_pct)}%`} />
+                  <Line
+                    icon="list"
+                    label="Digit Heaping (90d)"
+                    value={`${Math.round(quality.digit_heaping_pct)}%`}
+                    tone={quality.digit_heaping_alert ? "danger" : "ok"}
+                  />
+                  <Line
+                    icon="scale"
+                    label="Scale Drift Alert"
+                    value={t(quality.scale_drift_alert ? "creport.check_needed" : "creport.fine")}
+                    tone={quality.scale_drift_alert ? "danger" : "ok"}
+                  />
+                  <Line icon="list" label="Copy-Paste Rate %" value={`${Math.round(quality.copy_paste_rate_pct)}%`} />
+                </>
+              ) : (
+                <p className="py-3 text-muted">{t("creport.no_quality")}</p>
+              )}
+            </section>
+            <SectionTitle icon="warning">Suppressed Monthly Counts</SectionTitle>
+            <section className="card px-4 py-1">
+              {scorecard ? (
+                <>
+                  <Line icon="scale" label="Measured Count" value={formatSuppressedCount(scorecard.measured_count)} />
+                  <Line icon="warning" label="SAM Count" value={formatSuppressedCount(scorecard.sam_count)} tone={scorecard.sam_count > 0 ? "danger" : "ok"} />
+                  <Line icon="scale" label="MAM Count" value={formatSuppressedCount(scorecard.mam_count)} tone={scorecard.mam_count > 0 ? "warn" : "ok"} />
+                  <Line
+                    icon="box"
+                    label="Ration Confirmed"
+                    value={
+                      scorecard.total_handovers > 0
+                        ? `${Math.round((scorecard.confirmed_count / scorecard.total_handovers) * 100)}%`
+                        : "—"
+                    }
+                  />
+                </>
+              ) : (
+                <p className="py-3 text-muted">No monthly aggregate scorecard recorded.</p>
+              )}
+            </section>
+            <SectionTitle icon="home">Recorded Supervision Visits ({visits.length})</SectionTitle>
+            <section className="card flex flex-col gap-2 p-4">
+              {visits.length === 0 ? (
+                <p className="text-sm text-muted">No supervision visits logged for this centre yet.</p>
+              ) : (
+                visits.slice(0, 5).map((v) => (
+                  <div key={v.visit_id} className="flex items-center justify-between gap-2 border-b border-line py-2 text-sm last:border-0">
+                    <div>
+                      <p className="font-semibold">{dateText(v.visited_at)}</p>
+                      {v.notes && <p className="text-xs text-muted">{v.notes}</p>}
+                    </div>
+                    <Tag tone={v.score_pct >= 75 ? "ok" : v.score_pct >= 50 ? "warn" : "danger"}>{v.score_pct}%</Tag>
+                  </div>
+                ))
+              )}
+            </section>
+            <Link to={`/centre-report/${encodeURIComponent(awc)}`} className="btn-primary">
+              <Icon name="calendar" />
+              Open Full Aggregated Centre Report
+            </Link>
+          </>
+        )}
+      </LoadView>
+    </OfficerScreen>
+  );
+}
+
 /** Supervisor's centre visit: a checklist, a photo at the centre, and a score for the monthly report. */
 export function CentreVisitPage() {
   const { t } = useTranslation("common");
   const { awc = "" } = useParams();
   const principal = usePrincipal();
+  if (principal.role === "DPO") {
+    return <DpoCentreInspectionView awc={awc} />;
+  }
   const navigate = useNavigate();
   const toast = useToast();
   const [answers, setAnswers] = useState<Partial<Record<VisitItem, boolean>>>({});
@@ -584,8 +892,12 @@ export function CentreVisitPage() {
   const score = Math.round((yes / VISIT_ITEMS.length) * 100);
   const ready = photo !== null && answered === VISIT_ITEMS.length;
 
-  const save = () => {
-    if (!photo || answered < VISIT_ITEMS.length) return;
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    if (!photo || answered < VISIT_ITEMS.length || saving) return;
+    setSaving(true);
+    const cleanNotes = notes.trim();
     const visit: CentreVisit = {
       id: newId("VISIT"),
       awc,
@@ -593,12 +905,27 @@ export function CentreVisitPage() {
       answers: answers as Record<VisitItem, boolean>,
       score,
       photo: photo.dataUrl,
-      notes: notes.trim(),
+      notes: cleanNotes,
       by: principal.user_id,
     };
-    if (!addVisit(visit)) return;
-    toast(t("visit2.saved", { score }));
-    navigate(-1);
+    try {
+      if (apiClient.getMode() === "live") {
+        await phase3Client.saveCentreVisit({
+          awc_id: awc,
+          checklist_json: answers as Record<string, boolean>,
+          score_pct: score,
+          notes: cleanNotes || undefined,
+        });
+      }
+      addVisit(visit);
+      window.dispatchEvent(new CustomEvent("poshan:centre-visit-saved"));
+      toast(t("visit2.saved", { score }));
+      navigate(`/centre-report/${encodeURIComponent(awc)}`, { replace: true });
+    } catch {
+      toast("Could not save centre visit to server.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -657,7 +984,7 @@ export function CentreVisitPage() {
           {answered ? `${score}%` : "—"}
         </span>
       </section>
-      <HoldButton label={t("visit2.save")} icon="check" disabled={!ready} onDone={save} />
+      <HoldButton label={t("visit2.save")} icon="check" disabled={!ready || saving} onDone={() => void save()} />
       {!ready && <p className="text-center text-sm text-muted">{t("visit2.finish_first")}</p>}
     </OfficerScreen>
   );

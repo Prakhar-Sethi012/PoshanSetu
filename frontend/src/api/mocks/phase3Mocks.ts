@@ -374,6 +374,7 @@ export function handlePhase3Mock(
   if (m === "POST" && normalized === "/api/v1/aww/home-visits") {
     const hv: HomeVisitResponse = {
       visit_id: `HV-${Date.now()}`,
+      case_id: (b.case_id as string) ?? null,
       pseudonym_id: String(b.pseudonym_id ?? "PS-GDC-C01"),
       awc_id: "AWC-GDC-001",
       actor_user_id: "demo-aww-01",
@@ -493,9 +494,10 @@ export function handlePhase3Mock(
 
   // Stock endpoints
   if (m === "GET" && normalized === "/api/v1/stock/summary") {
+    const reqAwc = qp.get("awc_id");
     return {
-      scope_type: "AWC",
-      scope_id: qp.get("awc_id") ?? "AWC-GDC-001",
+      scope_type: reqAwc ? "AWC" : "AWC",
+      scope_id: reqAwc ?? "AWC-GDC-001",
       balances: { ...mockStockBalances },
       low_stock_alerts: Object.entries(mockStockBalances)
         .filter(([item_type, bal]) => bal < (MOCK_LOW_STOCK_THRESHOLDS[item_type] ?? 20))
@@ -817,7 +819,9 @@ export function handlePhase3Mock(
     const a = mockFraudAlerts.find((x) => x.alert_id === aid) ?? mockFraudAlerts[0];
     a.resolution_how = String(b.resolution_how ?? "VERIFIED_IN_PERSON");
     a.resolution_note = String(b.resolution_note ?? "");
-    a.status = a.resolution_how === "VERIFIED_IN_PERSON" ? "RESOLVED" : "ASSIGNED";
+    a.status = a.resolution_note.startsWith("[Escalate to CDPO]")
+      ? "ESCALATED"
+      : "RESOLVED";
     a.resolved_at = nowIso();
     return a;
   }
@@ -828,9 +832,18 @@ export function handlePhase3Mock(
     const tid = normalized.split("/")[4];
     const g = mockGrievances.find((x) => x.ticket_id === tid) ?? mockGrievances[0];
     if (b.status) g.status = String(b.status);
+    if (b.assigned_to_user_id !== undefined) {
+      g.assigned_to_user_id = b.assigned_to_user_id ? String(b.assigned_to_user_id) : null;
+    }
     if (b.resolution_notes) g.resolution_notes = String(b.resolution_notes);
     if (g.status === "RESOLVED") g.resolved_at = nowIso();
-    g.timeline_json.push({ event: `STATUS_${g.status}`, status: g.status, note: b.resolution_notes, at: nowIso() });
+    g.timeline_json.push({
+      event: `STATUS_${g.status}`,
+      status: g.status,
+      assigned_to_user_id: g.assigned_to_user_id,
+      note: b.resolution_notes,
+      at: nowIso(),
+    });
     return g;
   }
   if (m === "GET" && normalized === "/api/v1/analytics/centre-scorecards") {

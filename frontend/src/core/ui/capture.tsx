@@ -91,6 +91,7 @@ export function QrInput({
   value,
   onChange,
   sample,
+  allowPhoto = true,
 }: {
   label: string;
   kind: "C" | "B" | "R";
@@ -98,6 +99,8 @@ export function QrInput({
   onChange: (value: string) => void;
   /** The sample code to fill in (for the chosen child, say); defaults to a fixed sample. */
   sample?: string;
+  /** Whether to show the photo file-upload fallback (hidden on ASHA QR scanning screen). */
+  allowPhoto?: boolean;
 }) {
   const { t } = useTranslation("common");
   const regionId = `qr-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
@@ -189,23 +192,28 @@ export function QrInput({
       </div>
       {value && mode !== "type" && <p className="break-all rounded-lg bg-brand-soft px-3 py-2 text-sm">{value}</p>}
       {mode === "camera" && <div id={regionId} className="min-h-[240px] overflow-hidden rounded-xl bg-black" />}
-      <div id={`${regionId}-file`} className="hidden" />
+      {allowPhoto && <div id={`${regionId}-file`} className="hidden" />}
       {note && (
         <p role={note === "reading" ? "status" : "alert"} className={note === "reading" ? "text-muted" : "font-semibold text-warn"}>
-          {t(`cap.${note}`)}
+          {allowPhoto
+            ? t(`cap.${note}`)
+            : note === "no_camera" || note === "secure"
+              ? "Live camera unavailable on this link. Enter the Pseudonym ID / code manually below."
+              : t(`cap.${note}`)}
         </p>
       )}
       {mode === "type" && (
         <input
           className="field"
           aria-label={label}
+          placeholder={!allowPhoto ? "Enter Pseudonym ID or QR code" : undefined}
           autoComplete="off"
           autoCapitalize="characters"
           value={value}
           onChange={(event) => onChange(event.target.value.trim())}
         />
       )}
-      <div className="grid grid-cols-3 gap-2">
+      <div className={`grid gap-2 ${allowPhoto ? "grid-cols-3" : "grid-cols-2"}`}>
         <button
           type="button"
           className="btn-outline flex-col gap-0 px-1 text-sm leading-tight"
@@ -217,20 +225,22 @@ export function QrInput({
           <Icon name="qr" size={20} />
           {t(mode === "camera" ? "ui.close" : "cap.scan")}
         </button>
-        <label className="btn-outline cursor-pointer flex-col gap-0 px-1 text-center text-sm leading-tight">
-          <Icon name="camera" size={20} />
-          {t("cap.photo")}
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="sr-only"
-            onChange={(event) => {
-              void readPhoto(event.target.files?.[0]);
-              event.target.value = "";
-            }}
-          />
-        </label>
+        {allowPhoto && (
+          <label className="btn-outline cursor-pointer flex-col gap-0 px-1 text-center text-sm leading-tight">
+            <Icon name="camera" size={20} />
+            {t("cap.photo")}
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="sr-only"
+              onChange={(event) => {
+                void readPhoto(event.target.files?.[0]);
+                event.target.value = "";
+              }}
+            />
+          </label>
+        )}
         <button
           type="button"
           className="btn-outline flex-col gap-0 px-1 text-sm leading-tight"
@@ -240,7 +250,7 @@ export function QrInput({
           }}
         >
           <Icon name="text" size={20} />
-          {t("cap.type")}
+          {allowPhoto ? t("cap.type") : "Manual Pseudonym ID"}
         </button>
       </div>
       {apiClient.getMode() === "mock" && !value && (

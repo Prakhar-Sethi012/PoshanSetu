@@ -25,6 +25,7 @@ import { namesOf } from "./people";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
 import { useDateText } from "./ChildPages";
+import { ageInMonths, toDateKey } from "./aww/dates";
 
 export const TONE: Record<HandoverStatus, Tone> = {
   PENDING_BENEFICIARY_ACK: "warn",
@@ -55,22 +56,20 @@ function QrChoice({ value, onChange }: { value: "yes" | "no" | null; onChange: (
   );
 }
 
-/** Stock leaving the centre and the family's receipt are shown as two separate badges. */
+/** Family's receipt assurance badge (kept clean without redundant "Stock deducted" tag). */
 export function RecordBadges({ item }: { item: HandoverEvent }) {
   const { t } = useTranslation("common");
-  const stock = item.stock_movement_record;
   const ack = item.beneficiary_ack_record;
+  if (!ack) return null;
   return (
     <span className="flex flex-wrap gap-1">
-      {stock && <Tag tone="grey">{t("ration.stock_deducted")}</Tag>}
-      {ack &&
-        (ack.acknowledged ? (
-          <Tag tone={ack.assurance_level === "LOW_OFFLINE_CANVAS" ? "warn" : "ok"}>
-            {t(`ration.ack_${ack.acknowledgement_method}`)}
-          </Tag>
-        ) : (
-          <Tag tone="warn">{t("ration.ack_PENDING")}</Tag>
-        ))}
+      {ack.acknowledged ? (
+        <Tag tone={ack.assurance_level === "LOW_OFFLINE_CANVAS" ? "warn" : "ok"}>
+          {t(`ration.ack_${ack.acknowledgement_method}`)}
+        </Tag>
+      ) : (
+        <Tag tone="warn">{t("ration.ack_PENDING")}</Tag>
+      )}
     </span>
   );
 }
@@ -130,6 +129,10 @@ export function ChildQrReissueBox({ pseudonymId, awcId }: { pseudonymId: string;
   const toast = useToast();
   const issue = useSubmit();
   const [issuedCard, setIssuedCard] = useState<QrChildCardSignResponse | null>(null);
+
+  useEffect(() => {
+    setIssuedCard(null);
+  }, [pseudonymId, awcId]);
 
   const reissue = () => {
     void issue.run(async () => {
@@ -222,26 +225,79 @@ export function GiveRationPage() {
   const [batchId, setBatchId] = useState("");
   const [noQrReason, setNoQrReason] = useState<NoQrReason | "">("");
 
+  useEffect(() => {
+    if (fixedChild) setPseudonymId(fixedChild);
+  }, [fixedChild]);
+
   const [result, reload] = useLoad(principal.user_id, async () => {
-    const [handovers, cases] = await Promise.all([
+    const [handovers, cases, measurements, beneficiaries] = await Promise.all([
       apiClient.get<HandoverListResponse>("/api/v1/handovers?limit=50"),
       apiClient
         .get<CaseListResponse>("/api/v1/cases?limit=200")
         .catch(() => ({ items: [], total: 0, limit: 200, offset: 0 }) as CaseListResponse),
+      apiClient
+        .get<{ items: Array<{ pseudonym_id: string; awc_id: string }> }>("/api/v1/measurements?limit=200")
+        .catch(() => ({ items: [] })),
+      apiClient
+        .get<{
+          items: Array<{
+            pseudonym_id: string;
+            awc_id: string;
+            child_name?: string | null;
+            dob?: string | null;
+            beneficiary_type?: string | null;
+          }>;
+        }>("/api/v1/beneficiaries?limit=200")
+        .catch(() => ({ items: [] })),
     ]);
-    return { handovers, cases };
+    return { handovers, cases, measurements, beneficiaries };
   });
 
   const parsedQr = parseChildQrPayload(childQr);
   const effectivePseudonymId =
     hasQr === "yes" ? (parsedQr?.pseudonym_id ?? pseudonymId.trim()) : pseudonymId.trim();
+  const matchedChildAwc =
+    result.state === "ok"
+      ? (result.data.beneficiaries.items.find((b) => b.pseudonym_id === effectivePseudonymId)?.awc_id ??
+          result.data.cases.items.find((c) => c.pseudonym_id === effectivePseudonymId)?.awc_id ??
+          result.data.measurements.items.find((m) => m.pseudonym_id === effectivePseudonymId)?.awc_id)
+      : undefined;
   const effectiveAwcId =
-    (hasQr === "yes" ? parsedQr?.awc_id : null) ?? principal.awc_id ?? "AWC-GDC-001";
+    (hasQr === "yes" ? parsedQr?.awc_id : null) ?? matchedChildAwc ?? principal.awc_id ?? "AWC-GDC-001";
+
+  const selectedBen =
+    result.state === "ok"
+      ? result.data.beneficiaries.items.find((b) => b.pseudonym_id === effectivePseudonymId)
+      : undefined;
+  const eligibilityError = (() => {
+    if (!effectivePseudonymId || !selectedBen?.dob) return null;
+    const bType = selectedBen.beneficiary_type ?? "CHILD";
+    if (bType !== "CHILD") return null;
+    const months = ageInMonths(selectedBen.dob, toDateKey(new Date()));
+    if (months < 6) {
+      return "Infants under 6 months are exclusively breastfed — give Take-Home Ration to the Lactating Mother instead.";
+    }
+    if (months >= 36) {
+      const hasSamMam =
+        result.state === "ok" &&
+        result.data.cases.items.some(
+          (c) =>
+            c.pseudonym_id === effectivePseudonymId &&
+            !c.status.startsWith("CLOSED_") &&
+            /^(SAM|MAM)/.test(c.tier1_primary_flag),
+        );
+      if (!hasSamMam) {
+        return "Normal children aged 3–6 years receive daily hot cooked meals and snacks via Daily Track, not Take-Home Ration.";
+      }
+    }
+    return null;
+  })();
 
   const canStart =
-    hasQr === "yes"
+    !eligibilityError &&
+    (hasQr === "yes"
       ? childQr.trim().length > 0 && !wrongKind(childQr.trim(), "C") && Boolean(effectivePseudonymId)
-      : hasQr === "no" && Boolean(effectivePseudonymId) && Boolean(noQrReason);
+      : hasQr === "no" && Boolean(effectivePseudonymId) && Boolean(noQrReason));
 
   const start = () => {
     if (!hasQr) return submit.setErrorKey("choose_qr_choice");
@@ -276,7 +332,9 @@ export function GiveRationPage() {
           otp: handover.debug_otp,
           ack: handover.debug_ack_token,
           handover,
+          pseudonymId: cleanPid,
           childQr: hasQr === "yes" ? childQr.trim() : null,
+          batchId: batchId.trim() || null,
         },
       });
     });
@@ -293,6 +351,8 @@ export function GiveRationPage() {
             value={hasQr}
             onChange={(choice) => {
               setHasQr(choice);
+              if (choice === "no") setChildQr("");
+              else setNoQrReason("");
               submit.setErrorKey("");
             }}
           />
@@ -303,6 +363,7 @@ export function GiveRationPage() {
                 kind="C"
                 label={`1. ${t("ration.step1")}`}
                 value={childQr}
+                allowPhoto={principal.role !== "ASHA"}
                 onChange={setChildQr}
                 sample={fixedChild ? `PS:C:${fixedChild}:${principal.awc_id ?? "AWC-GDC-001"}:CAFEBABE` : undefined}
               />
@@ -326,7 +387,10 @@ export function GiveRationPage() {
               <Notice tone="warn" icon="warning">
                 {t("ration.no_qr_notice")}
               </Notice>
-              {result.state === "ok" && result.data.cases.items.length > 0 && (
+              {result.state === "ok" &&
+                (result.data.beneficiaries.items.length > 0 ||
+                  result.data.cases.items.length > 0 ||
+                  result.data.measurements.items.length > 0) && (
                 <label className="flex flex-col gap-2 font-semibold">
                   <span>{t("ration.child_select")}</span>
                   <select
@@ -336,12 +400,22 @@ export function GiveRationPage() {
                   >
                     <option value="">{t("close.choose")}</option>
                     {Array.from(
-                      new Map(result.data.cases.items.map((c) => [c.pseudonym_id, c])).values(),
-                    ).map((c) => (
-                      <option key={c.pseudonym_id} value={c.pseudonym_id}>
-                        {c.view === "named" && c.child_name
-                          ? `${c.child_name} (${c.pseudonym_id})`
-                          : c.pseudonym_id}
+                      new Map<string, string>([
+                        ...result.data.measurements.items.map((m) => [m.pseudonym_id, m.pseudonym_id] as const),
+                        ...result.data.cases.items.map((c) => [
+                          c.pseudonym_id,
+                          c.view === "named" && c.child_name
+                            ? `${c.child_name} (${c.pseudonym_id})`
+                            : c.pseudonym_id,
+                        ] as const),
+                        ...result.data.beneficiaries.items.map((b) => [
+                          b.pseudonym_id,
+                          b.child_name ? `${b.child_name} (${b.pseudonym_id})` : b.pseudonym_id,
+                        ] as const),
+                      ]).entries(),
+                    ).map(([pid, label]) => (
+                      <option key={pid} value={pid}>
+                        {label}
                       </option>
                     ))}
                   </select>
@@ -355,9 +429,18 @@ export function GiveRationPage() {
               />
               <NoQrReasonSelect value={noQrReason} onChange={setNoQrReason} />
               {effectivePseudonymId && (
-                <ChildQrReissueBox pseudonymId={effectivePseudonymId} awcId={effectiveAwcId} />
+                <ChildQrReissueBox
+                  key={effectivePseudonymId}
+                  pseudonymId={effectivePseudonymId}
+                  awcId={effectiveAwcId}
+                />
               )}
             </>
+          )}
+          {eligibilityError && (
+            <Notice tone="warn" icon="warning">
+              {eligibilityError}
+            </Notice>
           )}
 
           {hasQr !== null && (
@@ -411,7 +494,7 @@ export function GiveRationPage() {
                     <Tag tone={TONE[item.status]}>{t(`ration.${item.status}`)}</Tag>
                   </>
                 );
-                const badges = (item.stock_movement_record || item.beneficiary_ack_record) && (
+                const badges = item.beneficiary_ack_record && (
                   <span className="basis-full">
                     <RecordBadges item={item} />
                   </span>
@@ -444,7 +527,7 @@ export function GiveRationPage() {
   );
 }
 
-/** Step 2: confirm via Beneficiary 1-Tap SMS / Mother 4-digit OTP / Hold-to-mark / Offline Canvas (QR-only). */
+/** Step 2: sequential phone gate -> Phone confirmation (SMS/OTP) OR Offline Canvas / ASHA Co-Sign. */
 export function RationConfirmPage() {
   const { t } = useTranslation(["common", "errors"]);
   const { id = "" } = useParams();
@@ -453,7 +536,9 @@ export function RationConfirmPage() {
       otp?: string | null;
       ack?: string | null;
       handover?: HandoverEvent | null;
+      pseudonymId?: string | null;
       childQr?: string | null;
+      batchId?: string | null;
     } | null;
   };
   const principal = usePrincipal();
@@ -470,9 +555,9 @@ export function RationConfirmPage() {
   const [fetchedHandover, setFetchedHandover] = useState<HandoverEvent | null>(
     state?.handover ?? null,
   );
+  const [hasPhone, setHasPhone] = useState<"yes" | "no" | null>(null);
   const [otp, setOtp] = useState("");
   const [otpVerified, setOtpVerified] = useState(false);
-  const [noPhone, setNoPhone] = useState(false);
   const [heard, setHeard] = useState(false);
   const [signature, setSignature] = useState<string | null>(null);
   const [offline, setOffline] = useState<"verified" | "waiting" | null>(null);
@@ -504,11 +589,8 @@ export function RationConfirmPage() {
   }, [id, answered]);
 
   const activeHandover = fetchedHandover ?? state?.handover ?? null;
+  const boundPseudonymId = activeHandover?.pseudonym_id || state?.pseudonymId || "";
   const qrPresent = activeHandover ? activeHandover.child_qr_present : true;
-  const canOfflineCanvas = activeHandover
-    ? activeHandover.child_qr_present &&
-      activeHandover.allowed_verification_paths.includes("OFFLINE_CANVAS")
-    : true;
 
   const disputed = status === "DISPUTED";
 
@@ -532,8 +614,12 @@ export function RationConfirmPage() {
     void otpStep.run(async () => {
       const done = await apiClient.post<HandoverEvent>(`/api/v1/handovers/${encodeURIComponent(id)}/confirm-otp`, { otp });
       setOtpVerified(true);
-      setFetchedHandover(done);
+      setFetchedHandover({
+        ...done,
+        pseudonym_id: done.pseudonym_id || boundPseudonymId,
+      });
       setStatus(done.status ?? (qrPresent ? "VERIFIED_COMPLETED" : "FALLBACK_COMPLETED"));
+      toast("Ration handover confirmed");
     });
   };
 
@@ -544,17 +630,27 @@ export function RationConfirmPage() {
   };
 
   const saveOffline = () => {
-    if (!canOfflineCanvas) return;
     if (!heard) return offlineStep.setErrorKey("play_voice");
     if (!signature) return offlineStep.setErrorKey("signature");
+    const childQrPayload =
+      state?.childQr ??
+      (activeHandover as (typeof activeHandover & { child_qr_payload?: string | null }) | null)
+        ?.child_qr_payload ??
+      null;
+    if (!qrPresent || !childQrPayload) {
+      return offlineStep.setErrorKey("scan_child");
+    }
+    const batchIdentifier = state?.batchId ?? activeHandover?.batch_id ?? null;
     void offlineStep.run(async () => {
       const saved = await saveEvent(
         principal,
         "HANDOVER_OFFLINE_CONFIRM",
         {
           handover_id: id,
+          pseudonym_id: activeHandover?.pseudonym_id ?? null,
           child_qr_present: true,
-          child_qr_payload: state?.childQr ?? null,
+          child_qr_payload: childQrPayload,
+          batch_id: batchIdentifier,
           signature_payload_b64: signature,
           device_id: apiClient.getDeviceId(),
           audio_played_flag: true,
@@ -568,7 +664,7 @@ export function RationConfirmPage() {
   };
 
   const beneficiaryOk = RECEIVED.includes(status) || otpVerified || offline !== null;
-  const withoutPhone = noPhone || offline !== null;
+  const withoutPhone = hasPhone === "no" || offline !== null;
   const complete = offline !== null ? given !== null : beneficiaryOk;
 
   return (
@@ -577,7 +673,9 @@ export function RationConfirmPage() {
       <Main>
         <Steps step={complete ? 3 : 2} />
         <section className="card flex flex-wrap items-center gap-2 p-4">
-          <span className="min-w-0 flex-1 break-words font-bold">{id}</span>
+          <span className="min-w-0 flex-1 break-words font-bold">
+            {boundPseudonymId ? `${boundPseudonymId} · ${id}` : id}
+          </span>
           {!qrPresent && <Tag tone="warn">{t("ration.no_qr_tag")}</Tag>}
           <Tag tone={TONE[status]}>{t(`ration.${status}`)}</Tag>
           {activeHandover && (
@@ -601,6 +699,11 @@ export function RationConfirmPage() {
           <>
             <Notice tone="ok" icon="check">
               <p className="text-lg font-bold">{t("ration.both_done")}</p>
+              {boundPseudonymId && (
+                <p className="mt-1 text-sm font-normal">
+                  Child: {boundPseudonymId} · Handover: {id}
+                </p>
+              )}
             </Notice>
             <Link to="/ration" className="btn-primary">
               {t("ration.next_child")}
@@ -608,108 +711,115 @@ export function RationConfirmPage() {
           </>
         ) : (
           <>
-            {!qrPresent && activeHandover?.qr_reissue_recommended && (
-              <Notice tone="warn" icon="qr">
-                {t("ration.reissue_recommended")}
-              </Notice>
-            )}
-            {!qrPresent && activeHandover && (
-              <ChildQrReissueBox
-                pseudonymId={activeHandover.pseudonym_id}
-                awcId={activeHandover.awc_id}
-              />
-            )}
-
             <section className="card flex flex-col gap-3 p-4">
-              <h2 className="flex items-center gap-2 font-bold">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft">A</span>
-                {t("ration.family_side")}
-              </h2>
-              {status === "DISPUTED" ? (
-                <Notice tone="danger" icon="warning">
-                  {t("ration.family_said_no")}
-                </Notice>
-              ) : beneficiaryOk ? (
-                <Notice tone="ok" icon="check">
-                  {t(offline === "waiting" ? "result.saved_phone" : "ration.family_yes")}
-                </Notice>
-              ) : (
-                <>
-                  <p>{t(token ? "ration.family_scan" : "ration.family_sms")}</p>
-                  {token && (
-                    <>
-                      <QrImage text={link} alt={t("ration.family_scan")} />
-                      <a href={link} target="_blank" rel="noreferrer" className="btn-outline">
-                        <Icon name="phone" size={20} />
-                        {t("ration.open_family")}
-                      </a>
-                    </>
-                  )}
-                  <p className="flex items-center gap-2 text-sm text-muted" role="status">
-                    <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-warn" />
-                    {t("ration.waiting_family")}
-                  </p>
-                </>
-              )}
+              <p className="font-bold">Does the mother/guardian have a phone?</p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  aria-pressed={hasPhone === "yes"}
+                  className={`min-h-[48px] rounded-xl border-2 px-3 text-sm font-bold ${
+                    hasPhone === "yes" ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
+                  }`}
+                  onClick={() => setHasPhone("yes")}
+                >
+                  Yes — Has Phone
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={hasPhone === "no"}
+                  className={`min-h-[48px] rounded-xl border-2 px-3 text-sm font-bold ${
+                    hasPhone === "no" ? "border-brand-dark bg-brand-dark text-white" : "border-line bg-card"
+                  }`}
+                  onClick={() => setHasPhone("no")}
+                >
+                  No — No Phone
+                </button>
+              </div>
             </section>
 
-            {!beneficiaryOk && !disputed && (
-              <section className="card flex flex-col gap-3 p-4">
-                <h2 className="font-bold">{t("consent.tab_phone")}</h2>
-                <TextField
-                  label={t("ration.otp")}
-                  inputMode="numeric"
-                  maxLength={4}
-                  value={otp}
-                  onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))}
-                />
-                {state?.otp && (
-                  <p className="rounded-xl bg-warn-soft p-3 font-semibold text-warn">
-                    {t("reset.demo_otp", { otp: state.otp })}
-                  </p>
+            {hasPhone === "yes" && (
+              <>
+                <section className="card flex flex-col gap-3 p-4">
+                  <h2 className="flex items-center gap-2 font-bold">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft">A</span>
+                    {t("ration.family_side")}
+                  </h2>
+                  {status === "DISPUTED" ? (
+                    <Notice tone="danger" icon="warning">
+                      {t("ration.family_said_no")}
+                    </Notice>
+                  ) : beneficiaryOk ? (
+                    <Notice tone="ok" icon="check">
+                      {t("ration.family_yes")}
+                    </Notice>
+                  ) : (
+                    <>
+                      <p>{t(token ? "ration.family_scan" : "ration.family_sms")}</p>
+                      {token && (
+                        <a href={link} target="_blank" rel="noreferrer" className="btn-outline">
+                          <Icon name="phone" size={20} />
+                          {t("ration.open_family")}
+                        </a>
+                      )}
+                      <p className="flex items-center gap-2 text-sm text-muted" role="status">
+                        <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-warn" />
+                        {t("ration.waiting_family")}
+                      </p>
+                    </>
+                  )}
+                </section>
+
+                {!beneficiaryOk && !disputed && (
+                  <section className="card flex flex-col gap-3 p-4">
+                    <h2 className="font-bold">{t("consent.tab_phone")}</h2>
+                    <TextField
+                      label={t("ration.otp")}
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={otp}
+                      onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))}
+                    />
+                    {state?.otp && (
+                      <p className="rounded-xl bg-warn-soft p-3 font-semibold text-warn">
+                        {t("reset.demo_otp", { otp: state.otp })}
+                      </p>
+                    )}
+                    <FieldError id="otp-error">{otpStep.error}</FieldError>
+                    <button type="button" className="btn-primary" disabled={otpStep.busy} onClick={confirmOtp}>
+                      {t("ui.check")}
+                    </button>
+                  </section>
                 )}
-                <FieldError id="otp-error">{otpStep.error}</FieldError>
-                <button type="button" className="btn-primary" disabled={otpStep.busy} onClick={confirmOtp}>
-                  {t("ui.check")}
-                </button>
-              </section>
+              </>
             )}
 
             {withoutPhone && (
-            <section className="card flex flex-col gap-3 p-4">
-              <h2 className="flex items-center gap-2 font-bold">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft">B</span>
-                {t("ration.worker_side")}
-              </h2>
-              {disputed ? (
-                <Notice tone="danger" icon="lock">
-                  {t("ration.cannot_mark")}
-                </Notice>
-              ) : given ? (
-                <Notice tone="ok" icon="check">
-                  {t("ration.marked")}
-                </Notice>
-              ) : (
-                <HoldButton label={t("ration.given")} icon="box" onDone={markGiven} />
-              )}
-            </section>
-            )}
-
-            {!beneficiaryOk && !disputed && (
-              canOfflineCanvas ? (
+              <>
                 <section className="card flex flex-col gap-3 p-4">
-                  <button
-                    type="button"
-                    className="flex min-h-[48px] items-center justify-between font-semibold"
-                    aria-expanded={noPhone}
-                    onClick={() => setNoPhone(!noPhone)}
-                  >
-                    {t("ration.no_phone")}
-                    <Icon name={noPhone ? "close" : "down"} size={20} />
-                  </button>
-                  {noPhone && (
-                    <>
-                      <Tag tone="warn">{t("ration.low_assurance")}</Tag>
+                  <h2 className="flex items-center gap-2 font-bold">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft">B</span>
+                    {t("ration.worker_side")}
+                  </h2>
+                  {disputed ? (
+                    <Notice tone="danger" icon="lock">
+                      {t("ration.cannot_mark")}
+                    </Notice>
+                  ) : given ? (
+                    <Notice tone="ok" icon="check">
+                      {t("ration.marked")}
+                    </Notice>
+                  ) : (
+                    <HoldButton label={t("ration.given")} icon="box" onDone={markGiven} />
+                  )}
+                </section>
+
+                {!beneficiaryOk && !disputed && (
+                  qrPresent ? (
+                    <section className="card flex flex-col gap-3 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="font-bold">Offline Verification (Signature / ASHA Co-Sign)</h2>
+                        <Tag tone="warn">{t("ration.low_assurance")}</Tag>
+                      </div>
                       <p className="text-sm text-muted">{t("ration.no_phone_sub")}</p>
                       <button type="button" className="btn-outline" onClick={() => void play()}>
                         <Icon name={heard ? "check" : "speaker"} />
@@ -725,14 +835,23 @@ export function RationConfirmPage() {
                       >
                         {t(offlineStep.busy ? "ui.loading" : "ration.got")}
                       </button>
-                    </>
-                  )}
-                </section>
-              ) : (
-                <Notice tone="warn" icon="warning">
-                  {t("ration.offline_disabled_notice")}
-                </Notice>
-              )
+                    </section>
+                  ) : (
+                    <section className="card flex flex-col gap-3 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="font-bold">ASHA Co-Sign Verification Required</h2>
+                        <Tag tone="warn">No QR · No Phone</Tag>
+                      </div>
+                      <Notice tone="warn" icon="help">
+                        Without a Child QR card or guardian phone, ask the village ASHA to confirm this delivery on her phone under Ration Check (No QR option).
+                      </Notice>
+                      <Link to="/ration" className="btn-outline">
+                        Back to Ration Handovers
+                      </Link>
+                    </section>
+                  )
+                )}
+              </>
             )}
           </>
         )}
@@ -833,7 +952,13 @@ export function CosignPage() {
                     }}
                   />
                   {hasQr === "yes" ? (
-                    <QrInput kind="C" label={t("ration.step1")} value={childQr} onChange={setChildQr} />
+                    <QrInput
+                      kind="C"
+                      label={t("ration.step1")}
+                      value={childQr}
+                      allowPhoto={principal.role !== "ASHA"}
+                      onChange={setChildQr}
+                    />
                   ) : (
                     <>
                       <NoQrReasonSelect value={noQrReason} onChange={setNoQrReason} />

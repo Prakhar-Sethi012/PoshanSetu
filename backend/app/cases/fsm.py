@@ -78,6 +78,7 @@ ALLOWED_TRANSITIONS: dict[CaseStatus, frozenset[CaseStatus]] = {
             CaseStatus.IN_NRC_CARE,
             CaseStatus.CLOSED_RECOVERED,
             CaseStatus.CLOSED_WITH_PROOF,
+            CaseStatus.CLOSED_FALSE_POSITIVE,
             CaseStatus.CLOSED_MIGRATED_OUT,
             CaseStatus.CLOSED_DIED,
         }
@@ -88,6 +89,7 @@ ALLOWED_TRANSITIONS: dict[CaseStatus, frozenset[CaseStatus]] = {
             CaseStatus.IN_NRC_CARE,
             CaseStatus.CLOSED_RECOVERED,
             CaseStatus.CLOSED_WITH_PROOF,
+            CaseStatus.CLOSED_FALSE_POSITIVE,
             CaseStatus.CLOSED_MIGRATED_OUT,
             CaseStatus.CLOSED_DIED,
         }

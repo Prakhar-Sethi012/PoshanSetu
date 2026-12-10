@@ -81,7 +81,7 @@ async def get_counter_status(key: str) -> tuple[int, int]:
         return count, max(0, ttl)
     except Exception as exc:
         settings = get_settings()
-        if settings.env == "production":
+        if settings.env == "production" and settings.rate_limit_fail_closed:
             logger.error("Redis unavailable during rate-limit check in production: %s", exc)
             raise HTTPException(status_code=503, detail="Rate limiter service unavailable") from exc
         return _local_get_count(key)
@@ -98,7 +98,7 @@ async def increment_counter(key: str, window_seconds: int) -> tuple[int, int]:
         return count, ttl if ttl > 0 else window_seconds
     except Exception as exc:
         settings = get_settings()
-        if settings.env == "production":
+        if settings.env == "production" and settings.rate_limit_fail_closed:
             logger.error("Redis unavailable during rate-limit increment in production: %s", exc)
             raise HTTPException(status_code=503, detail="Rate limiter service unavailable") from exc
         return _local_incr(key, window_seconds)

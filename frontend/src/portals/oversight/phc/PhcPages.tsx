@@ -3,7 +3,9 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import { phase3Client } from "../../../api/phase3Client";
+import { listCdpoAwcs } from "../../../api/phase4Client";
 import type { CentreWorkerItem } from "../../../api/phase3Types";
+import type { AwcDirectoryItem } from "../../../api/phase4Types";
 import type {
   CaseDetail,
   CaseEscalationAckResponse,
@@ -374,10 +376,26 @@ function OfficerCase({
   const [worker, setWorker] = useState("");
   const [childPhoto, setChildPhoto] = useState<Photo | null>(null);
   const [workers, setWorkers] = useState<CentreWorkerItem[]>([]);
+  const [workersLoaded, setWorkersLoaded] = useState(false);
+  const [awcs, setAwcs] = useState<AwcDirectoryItem[]>([]);
 
   useEffect(() => {
-    void phase3Client.listCentreWorkers(item.awc_id).then(setWorkers).catch(() => setWorkers([]));
-  }, [item.awc_id]);
+    setWorkersLoaded(false);
+    void phase3Client
+      .listCentreWorkers(item.awc_id)
+      .then((list) => {
+        setWorkers(list);
+        if (list.length === 1) setWorker(list[0].user_id);
+      })
+      .catch(() => setWorkers([]))
+      .finally(() => setWorkersLoaded(true));
+    if (role === "CDPO") {
+      void listCdpoAwcs().then(setAwcs).catch(() => setAwcs([]));
+    }
+  }, [item.awc_id, role]);
+
+  const caseAwcName = awcs.find((a) => a.awc_id === item.awc_id)?.awc_name;
+  const readonlyCentreLabel = caseAwcName ? `${item.awc_id} — ${caseAwcName}` : item.awc_id;
 
   const assign = async () => {
     const chosen = workers.find((one) => one.user_id === worker);
@@ -495,7 +513,7 @@ function OfficerCase({
                 className={watchType === "NUDGE_SUPERVISOR" || watchType === "NUDGE_PHC" ? "btn-primary" : "btn-outline"}
                 onClick={() => setWatchType(watchType === "NUDGE_PHC" ? "NUDGE_SUPERVISOR" : "NUDGE_PHC")}
               >
-                Nudge Supervisor/PHC
+                Send Follow-Up Reminder
               </button>
               <button
                 type="button"
@@ -515,12 +533,22 @@ function OfficerCase({
       )}
       {(role === "CDPO" || role === "SUPERVISOR") && !closed && (
         <section className="card flex flex-col gap-3 p-4">
-          <h2 className="font-bold">Watch & Nudge Actions</h2>
-          <div className="grid grid-cols-3 gap-2">
+          <div>
+            <h2 className="font-bold">{role === "CDPO" ? "Take Action" : "Watch & Follow-Up Actions"}</h2>
+            <p className="mt-0.5 text-xs text-muted">
+              Monitor overdue follow-ups and send direct action reminders to AWWs/ASHAs
+            </p>
+          </div>
+          {role === "CDPO" && (
+            <div className="rounded-lg bg-surface px-3 py-2 text-xs text-muted">
+              Centre: <span className="font-semibold text-ink">{readonlyCentreLabel}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {(
               [
-                ["NUDGE_SUPERVISOR", "Nudge Sup"],
-                ["NUDGE_PHC", "Nudge PHC"],
+                ["NUDGE_SUPERVISOR", "Send Follow-Up Reminder · Sup"],
+                ["NUDGE_PHC", "Send Follow-Up Reminder · PHC"],
                 ["LOG_WATCH_ACTION", "Log Watch Action"],
               ] as const
             ).map(([val, label]) => (
@@ -597,24 +625,53 @@ function OfficerCase({
           )}
           {how === "assign" && (
             <>
-              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("note.to")}>
-                {workers.map((one) => (
-                  <button
-                    key={one.user_id}
-                    type="button"
-                    role="radio"
-                    aria-checked={worker === one.user_id}
-                    className={`flex min-h-[56px] flex-col items-start justify-center rounded-xl border-2 px-3 text-left ${
-                      worker === one.user_id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
-                    }`}
-                    onClick={() => setWorker(one.user_id)}
-                  >
-                    <span className="font-bold leading-tight">{one.full_name ?? one.user_id}</span>
-                    <span className="text-sm text-muted">{t(`roles.${one.role}`)}</span>
-                  </button>
-                ))}
-              </div>
-              <HoldButton label={t("check.assign_done")} icon="right" disabled={submit.busy || !worker} onDone={() => void assign()} />
+              <label className="flex flex-col gap-1.5 font-semibold">
+                <span>{t("note.to")}</span>
+                <select
+                  aria-label={t("note.to")}
+                  className="field"
+                  value={worker}
+                  onChange={(event) => setWorker(event.target.value)}
+                >
+                  <option value="">{workersLoaded ? t("close.choose") : t("ui.loading")}</option>
+                  {workers.map((one) => (
+                    <option key={one.user_id} value={one.user_id}>
+                      {one.full_name ?? one.user_id} ({t(`roles.${one.role}`)})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {workers.length > 0 && (
+                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("note.to")}>
+                  {workers.map((one) => (
+                    <button
+                      key={one.user_id}
+                      type="button"
+                      role="radio"
+                      aria-checked={worker === one.user_id}
+                      className={`flex min-h-[56px] flex-col items-start justify-center rounded-xl border-2 px-3 text-left ${
+                        worker === one.user_id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+                      }`}
+                      onClick={() => setWorker(one.user_id)}
+                    >
+                      <span className="font-bold leading-tight">{one.full_name ?? one.user_id}</span>
+                      <span className="text-sm text-muted">{t(`roles.${one.role}`)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {workersLoaded && workers.length === 0 && (
+                <p className="text-sm text-muted">No AWW or ASHA workers found for {item.awc_id}.</p>
+              )}
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={submit.busy || !worker}
+                onClick={() => void assign()}
+              >
+                <Icon name="right" />
+                {t(submit.busy ? "ui.loading" : "check.assign_done")}
+              </button>
             </>
           )}
         </section>

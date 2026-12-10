@@ -73,6 +73,8 @@ interface ChecksProps {
   options: Array<{ value: string; label: string }>;
   values: string[];
   onChange: (values: string[]) => void;
+  issueNote?: string;
+  onIssueNoteChange?: (note: string) => void;
 }
 
 export function Checks({ label, options, values, onChange }: ChecksProps) {
@@ -98,20 +100,35 @@ export function Checks({ label, options, values, onChange }: ChecksProps) {
 }
 
 /**
- * Danger signs in two steps: "No issues" (with a box for anything else, then Confirm) or
- * "There is an issue", which opens the list of signs to pick from.
+ * Danger signs in two steps:
+ * - "No issues": hides the description box and shows only a simple confirmation action.
+ * - "Issues found": opens symptom checkboxes + required issues description text box.
  */
-export function DangerSigns({ label, options, values, onChange }: ChecksProps) {
+export function DangerSigns({
+  label,
+  options,
+  values,
+  onChange,
+  issueNote,
+  onIssueNoteChange,
+}: ChecksProps) {
   const { t } = useTranslation("common");
   const [mode, setMode] = useState<"none" | "issue" | null>(values.length > 0 ? "issue" : null);
-  const [listOpen, setListOpen] = useState(values.length === 0);
-  const [other, setOther] = useState("");
+  const [listOpen, setListOpen] = useState(true);
+  const [localNote, setLocalNote] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  const currentNote = issueNote ?? localNote;
+  const setNote = onIssueNoteChange ?? setLocalNote;
+
   const choose = (next: "none" | "issue") => {
     setMode(next);
     setConfirmed(false);
-    if (next === "none") onChange([]);
-    else setListOpen(true);
+    if (next === "none") {
+      onChange([]);
+      setNote("");
+    } else {
+      setListOpen(true);
+    }
   };
   const picked = options.filter((option) => values.includes(option.value));
   return (
@@ -141,52 +158,61 @@ export function DangerSigns({ label, options, values, onChange }: ChecksProps) {
         (confirmed ? (
           <p className="flex items-center gap-2 font-semibold text-ok">
             <Icon name="check" size={18} />
-            {other.trim() ? t("danger.confirmed_note", { note: other.trim() }) : t("danger.confirmed")}
+            {t("danger.confirmed")}
           </p>
         ) : (
-          <>
-            <label className="flex flex-col gap-1.5">
-              <span className="font-semibold">{t("danger.other")}</span>
-              <textarea className="field min-h-[72px] py-3" maxLength={200} value={other} onChange={(event) => setOther(event.target.value)} />
-            </label>
-            <button type="button" className="btn-primary" onClick={() => setConfirmed(true)}>
-              <Icon name="check" />
-              {t("danger.confirm")}
-            </button>
-          </>
+          <button type="button" className="btn-primary" onClick={() => setConfirmed(true)}>
+            <Icon name="check" />
+            {t("danger.confirm")}
+          </button>
         ))}
       {mode === "issue" && (
-        <div className="rounded-xl border-2 border-line">
-          <button
-            type="button"
-            aria-expanded={listOpen}
-            className="flex min-h-[52px] w-full items-center justify-between gap-2 px-3 text-left font-semibold"
-            onClick={() => setListOpen(!listOpen)}
-          >
-            {picked.length ? t("danger.selected", { count: picked.length }) : t("danger.select")}
-            <Icon name="down" size={18} />
-          </button>
-          {listOpen && (
-            <div className="flex flex-col gap-2 border-t border-line p-2">
-              {options.map((option) => (
-                <CheckRow
-                  key={option.value}
-                  label={option.label}
-                  checked={values.includes(option.value)}
-                  onChange={(checked) =>
-                    onChange(checked ? [...values, option.value] : values.filter((item) => item !== option.value))
-                  }
-                />
-              ))}
-            </div>
-          )}
-          {!listOpen && picked.length > 0 && (
-            <p className="flex flex-wrap gap-1.5 border-t border-line p-2">
-              {picked.map((option) => (
-                <Tag key={option.value} tone="danger">{option.label}</Tag>
-              ))}
-            </p>
-          )}
+        <div className="flex flex-col gap-3 rounded-xl border-2 border-line p-3">
+          <div>
+            <button
+              type="button"
+              aria-expanded={listOpen}
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left font-semibold"
+              onClick={() => setListOpen(!listOpen)}
+            >
+              {picked.length ? t("danger.selected", { count: picked.length }) : t("danger.select")}
+              <Icon name="down" size={18} />
+            </button>
+            {listOpen && (
+              <div className="mt-2 flex flex-col gap-2 border-t border-line pt-2">
+                {options.map((option) => (
+                  <CheckRow
+                    key={option.value}
+                    label={option.label}
+                    checked={values.includes(option.value)}
+                    onChange={(checked) =>
+                      onChange(checked ? [...values, option.value] : values.filter((item) => item !== option.value))
+                    }
+                  />
+                ))}
+              </div>
+            )}
+            {!listOpen && picked.length > 0 && (
+              <p className="mt-2 flex flex-wrap gap-1.5 border-t border-line pt-2">
+                {picked.map((option) => (
+                  <Tag key={option.value} tone="danger">{option.label}</Tag>
+                ))}
+              </p>
+            )}
+          </div>
+          <label className="flex flex-col gap-1.5">
+            <span className="font-semibold">
+              Describe issues found <span className="text-danger">*</span>
+            </span>
+            <textarea
+              required
+              className="field min-h-[72px] py-3"
+              maxLength={300}
+              placeholder="Describe observed symptoms, fever, feeding difficulty, or warning signs..."
+              value={currentNote}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </label>
         </div>
       )}
     </fieldset>

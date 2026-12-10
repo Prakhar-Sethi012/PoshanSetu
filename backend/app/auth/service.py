@@ -1,8 +1,12 @@
+from __future__ import annotations
+
+import re
 import secrets
+from typing import Any
 from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import AuthSession, SyncProcessedEvent, User
@@ -22,6 +26,7 @@ from app.auth.schemas import (
     MobileUpdateInitiateRequest,
     MobileUpdateInitiateResponse,
     MobileUpdateVerifyRequest,
+    MeasurementRemeasurePayload,
     OfflineVerifierPayload,
     OutboxBatchResponse,
     OutboxEventItem,
@@ -108,15 +113,26 @@ def _user_to_principal_prefs(user: User) -> PrincipalWithPrefs:
 
 async def _find_user_by_identifier(db: AsyncSession, identifier: str) -> User | None:
     ident = identifier.strip()
-    user = await db.scalar(
-        select(User).where(
-            or_(
-                User.phone_or_login == ident,
-                User.user_id == ident,
-                User.mobile_phone == ident,
-            )
+    compact = re.sub(r"[\s-]", "", ident)
+    phone10: str | None = None
+    if re.fullmatch(r"(?:\+?91)?[6-9]\d{9}", compact):
+        phone10 = compact[-10:]
+
+    clauses = [
+        User.phone_or_login == ident,
+        func.lower(User.phone_or_login) == ident.lower(),
+        User.user_id == ident,
+        User.mobile_phone == ident,
+    ]
+    if phone10 is not None:
+        clauses.extend(
+            [
+                User.mobile_phone == phone10,
+                User.mobile_phone == f"+91{phone10}",
+                User.phone_or_login == phone10,
+            ]
         )
-    )
+    user = await db.scalar(select(User).where(or_(*clauses)))
     if user is None and ident == "demo-mo-01":
         user = await db.scalar(select(User).where(User.user_id == "demo-phc-01"))
     return user
@@ -425,6 +441,9 @@ class AuthService:
         )
         sessions_revoked = int(revoke_result.rowcount or 0)
         await self._otp_store.delete_pending_otp("reset_mpin", user.user_id, db=db)
+        for cand in {req.phone_or_login, user.phone_or_login, user.mobile_phone, user.user_id}:
+            if cand and cand.strip():
+                await reset_counter(f"rl:login:{cand.strip().lower()}:{client_ip}")
         await log_audit_event(
             db,
             actor_id=user.user_id,
@@ -789,6 +808,254 @@ class AuthService:
 
 
 class SyncOutboxService:
+    async def _record_remeasure_measurement(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        req: "MeasurementRemeasurePayload",
+        *,
+        captured_at_utc: Any = None,
+        client_event_id: Any = None,
+    ) -> str:
+        dto, _ = await self.record_remeasure_measurement_dto(
+            db,
+            principal,
+            req,
+            captured_at_utc=captured_at_utc,
+            client_event_id=client_event_id,
+        )
+        return f"Measurement {dto.measurement_id} ({dto.quality_status.value}) recorded"
+
+    async def record_remeasure_measurement_dto(
+        self,
+        db: AsyncSession,
+        principal: Principal,
+        req: "MeasurementRemeasurePayload",
+        *,
+        captured_at_utc: Any = None,
+        client_event_id: Any = None,
+    ) -> tuple[Any, str]:
+        import json
+        from sqlalchemy import text
+        from app.cases.intake import CaseIntakeService
+        from app.clinical.engine import (
+            ClinicalMeasurementRequest,
+            effective_local_today,
+            evaluate_clinical_measurement,
+        )
+        from app.clinical.protocol_2023 import normalize_oedema_grade
+        from app.identity.models import Beneficiary
+        from app.ingestion.priors import (
+            load_longitudinal_priors,
+            sync_tier2_ml_mode_from_db,
+        )
+        from app.ml_ranker.features import extract_features_from_history
+        from app.ml_ranker.scorer import enrich_evaluated_dto_with_ml, get_tier2_mode
+        from app.quality.validators import compute_age_months
+        from app.shared.enums import MeasurementSource, QualityStatus
+
+        pid = req.pseudonym_id.strip()
+        ben = await db.scalar(
+            select(Beneficiary).where(
+                Beneficiary.pseudonym_id == pid,
+                Beneficiary.deleted_at.is_(None),
+            )
+        )
+        if ben is None:
+            raise ValueError(f"Beneficiary {pid} not found or outside RLS scope")
+
+        now_utc = get_now()
+        m_date = (
+            req.measurement_date
+            or (captured_at_utc.date() if captured_at_utc else effective_local_today(now_utc))
+        )
+        measurement_id = f"MEAS-SYNC-{uuid4().hex[:8].upper()}"
+        oedema_norm = normalize_oedema_grade(req.oedema_grade)
+
+        await sync_tier2_ml_mode_from_db(db)
+        priors = await load_longitudinal_priors(
+            db,
+            pseudonym_id=ben.pseudonym_id,
+            awc_id=ben.awc_id,
+            before_date=m_date,
+        )
+
+        dto = evaluate_clinical_measurement(
+            ClinicalMeasurementRequest(
+                pseudonym_id=ben.pseudonym_id,
+                awc_id=ben.awc_id,
+                village_lgd_code=ben.village_lgd_code,
+                measurement_id=measurement_id,
+                sex=ben.sex,
+                dob=ben.dob,
+                measurement_date=m_date,
+                weight_kg=float(req.weight_kg),
+                height_cm=float(req.height_cm) if req.height_cm is not None else None,
+                posture=req.posture or "RECUMBENT",
+                muac_cm=float(req.muac_cm) if req.muac_cm is not None else None,
+                oedema_grade=oedema_norm,
+                feeding_difficulty_flag=bool(req.feeding_difficulty_flag),
+                source=MeasurementSource.REMEASURE,
+                danger_signs=list(req.danger_signs or []),
+                appetite_test_passed=req.appetite_test_passed,
+                temperature_c=float(req.temperature_c) if req.temperature_c is not None else None,
+                prior_visits=priors.prior_visits,
+                post_discharge=priors.post_discharge,
+            ),
+            reference_today=effective_local_today(now_utc),
+            ingested_at=now_utc,
+        )
+        if dto.quality_status == QualityStatus.VALID:
+            _, age_months = compute_age_months(ben.dob, m_date)
+            features = extract_features_from_history(
+                pseudonym_id=ben.pseudonym_id,
+                sex=ben.sex,
+                age_months=age_months,
+                measurement_date=m_date,
+                whz=dto.whz,
+                waz=dto.waz,
+                haz=dto.haz,
+                current_weight_kg=float(req.weight_kg),
+                prior_weights_and_whz=priors.prior_weights_and_whz,
+                prior_missed_followups=priors.prior_missed_followups,
+                prior_nrc_discharge_flag=priors.prior_nrc_discharge_flag,
+                birth_weight_kg=priors.birth_weight_kg,
+                maternal_hb_g_dl=priors.maternal_hb_g_dl,
+                migration_status=ben.migration_status,
+                awc_quality_score=priors.awc_quality_score,
+                village_lgd_code=ben.village_lgd_code,
+            )
+            dto = enrich_evaluated_dto_with_ml(dto, features)
+
+        await db.execute(
+            text(
+                """
+                INSERT INTO clinical_core.measurements (
+                    measurement_id, pseudonym_id, awc_id, measurement_date,
+                    ingested_at, weight_kg, height_cm, posture, muac_cm,
+                    oedema_grade, feeding_difficulty_flag, temperature_c,
+                    recorded_by_user_id, recorded_by_role,
+                    whz, waz, haz, baz, quality_status, source, client_event_id
+                ) VALUES (
+                    :measurement_id, :pseudonym_id, :awc_id, :measurement_date,
+                    :ingested_at, :weight_kg, :height_cm, :posture, :muac_cm,
+                    :oedema_grade, :feeding_difficulty_flag, :temperature_c,
+                    :recorded_by_user_id, :recorded_by_role,
+                    :whz, :waz, :haz, :baz, :quality_status, :source, :client_event_id
+                )
+                """
+            ),
+            {
+                "measurement_id": measurement_id,
+                "pseudonym_id": ben.pseudonym_id,
+                "awc_id": ben.awc_id,
+                "measurement_date": m_date,
+                "ingested_at": now_utc,
+                "weight_kg": float(req.weight_kg),
+                "height_cm": float(req.height_cm) if req.height_cm is not None else None,
+                "posture": req.posture or "RECUMBENT",
+                "muac_cm": float(req.muac_cm) if req.muac_cm is not None else None,
+                "oedema_grade": oedema_norm,
+                "feeding_difficulty_flag": bool(req.feeding_difficulty_flag),
+                "temperature_c": float(req.temperature_c) if req.temperature_c is not None else None,
+                "recorded_by_user_id": principal.user_id,
+                "recorded_by_role": principal.role.value,
+                "whz": dto.whz,
+                "waz": dto.waz,
+                "haz": dto.haz,
+                "baz": dto.baz,
+                "quality_status": dto.quality_status.value,
+                "source": MeasurementSource.REMEASURE.value,
+                "client_event_id": client_event_id,
+            },
+        )
+        if dto.quality_status != QualityStatus.VALID:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO clinical_core.quality_flags (
+                        flag_id, measurement_id, validation_error_codes_json,
+                        biv_root_cause, created_at
+                    ) VALUES (
+                        :flag_id, :measurement_id, CAST(:codes AS jsonb),
+                        :biv_root_cause, :created_at
+                    )
+                    """
+                ),
+                {
+                    "flag_id": f"QF-{measurement_id}",
+                    "measurement_id": measurement_id,
+                    "codes": json.dumps(dto.validation_error_codes),
+                    "biv_root_cause": dto.biv_root_cause.value if dto.biv_root_cause else None,
+                    "created_at": now_utc,
+                },
+            )
+        else:
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO clinical_core.clinical_evaluations (
+                        eval_id, measurement_id, pseudonym_id, tier1_flags_json,
+                        care_level, danger_signs_json, appetite_test_passed,
+                        requires_express_lane, evaluated_at
+                    ) VALUES (
+                        :eval_id, :measurement_id, :pseudonym_id, CAST(:flags AS jsonb),
+                        :care_level, CAST(:danger_signs AS jsonb), :appetite_test_passed,
+                        :requires_express_lane, :evaluated_at
+                    )
+                    """
+                ),
+                {
+                    "eval_id": f"EVAL-{measurement_id}",
+                    "measurement_id": measurement_id,
+                    "pseudonym_id": ben.pseudonym_id,
+                    "flags": json.dumps([f.value for f in dto.tier1_flags]),
+                    "care_level": dto.care_level.value,
+                    "danger_signs": json.dumps(dto.danger_signs),
+                    "appetite_test_passed": dto.appetite_test_passed,
+                    "requires_express_lane": dto.requires_express_lane,
+                    "evaluated_at": now_utc,
+                },
+            )
+            if dto.ml_priority_score is not None:
+                await db.execute(
+                    text(
+                        """
+                        INSERT INTO clinical_core.ml_risk_scores (
+                            score_id, pseudonym_id, priority_rank_score,
+                            referral_dropout_prob, shap_reasons_json,
+                            model_version, mode, scored_at
+                        ) VALUES (
+                            :score_id, :pseudonym_id, :priority_rank_score,
+                            :referral_dropout_prob, CAST(:shap_reasons AS jsonb),
+                            'lgbm-gadchiroli-v1', :ml_mode, :scored_at
+                        )
+                        """
+                    ),
+                    {
+                        "score_id": f"ML-{measurement_id}",
+                        "pseudonym_id": ben.pseudonym_id,
+                        "priority_rank_score": dto.ml_priority_score,
+                        "referral_dropout_prob": dto.referral_dropout_prob or 0.0,
+                        "shap_reasons": json.dumps(dto.shap_reasons),
+                        "ml_mode": get_tier2_mode(),
+                        "scored_at": now_utc,
+                    },
+                )
+
+        await CaseIntakeService().process_evaluation(db, dto, auto_commit=False)
+        await log_audit_event(
+            db,
+            actor_id=principal.user_id,
+            action="SYNC_MEASUREMENT_REMEASURE",
+            target_id=pid,
+            payload={
+                "measurement_id": measurement_id,
+                "quality_status": dto.quality_status.value,
+            },
+        )
+        return dto, measurement_id
+
     async def _dispatch_event(
         self, db: AsyncSession, principal: Principal, item: OutboxEventItem
     ) -> str:
@@ -839,247 +1106,19 @@ class SyncOutboxService:
             return "Handover confirmation staged"
 
         if item.event_type == "MEASUREMENT_REMEASURE":
-            from datetime import date
-            import json
-            from sqlalchemy import text
-            from app.cases.intake import CaseIntakeService
-            from app.clinical.engine import (
-                ClinicalMeasurementRequest,
-                evaluate_clinical_measurement,
-            )
-            from app.identity.models import Beneficiary
-            from app.ingestion.priors import (
-                load_longitudinal_priors,
-                sync_tier2_ml_mode_from_db,
-            )
-            from app.ml_ranker.features import extract_features_from_history
-            from app.ml_ranker.scorer import enrich_evaluated_dto_with_ml, get_tier2_mode
-            from app.quality.validators import compute_age_months
-            from app.shared.enums import MeasurementSource, QualityStatus
+            from app.auth.schemas import MeasurementRemeasurePayload
 
             pid = str(item.payload.get("pseudonym_id") or "").strip()
             if not pid or item.payload.get("weight_kg") is None:
                 raise ValueError("MEASUREMENT_REMEASURE requires pseudonym_id and weight_kg")
-
-            ben = await db.scalar(
-                select(Beneficiary).where(Beneficiary.pseudonym_id == pid)
-            )
-            if ben is None:
-                raise ValueError(f"Beneficiary {pid} not found or outside RLS scope")
-
-            raw_mdate = item.payload.get("measurement_date")
-            m_date = (
-                date.fromisoformat(str(raw_mdate)[:10])
-                if raw_mdate
-                else item.captured_at_device_utc.date()
-            )
-            now_utc = get_now()
-            measurement_id = f"MEAS-SYNC-{uuid4().hex[:8].upper()}"
-            temp_c = (
-                float(item.payload["temperature_c"])
-                if item.payload.get("temperature_c") is not None
-                else None
-            )
-
-            await sync_tier2_ml_mode_from_db(db)
-            priors = await load_longitudinal_priors(
+            req_meas = MeasurementRemeasurePayload.model_validate(item.payload)
+            return await self._record_remeasure_measurement(
                 db,
-                pseudonym_id=ben.pseudonym_id,
-                awc_id=ben.awc_id,
-                before_date=m_date,
+                principal,
+                req_meas,
+                captured_at_utc=item.captured_at_device_utc,
+                client_event_id=item.client_event_id,
             )
-
-            dto = evaluate_clinical_measurement(
-                ClinicalMeasurementRequest(
-                    pseudonym_id=ben.pseudonym_id,
-                    awc_id=ben.awc_id,
-                    village_lgd_code=ben.village_lgd_code,
-                    measurement_id=measurement_id,
-                    sex=ben.sex,
-                    dob=ben.dob,
-                    measurement_date=m_date,
-                    weight_kg=float(item.payload["weight_kg"]),
-                    height_cm=(
-                        float(item.payload["height_cm"])
-                        if item.payload.get("height_cm") is not None
-                        else None
-                    ),
-                    posture=item.payload.get("posture") or "RECUMBENT",
-                    muac_cm=(
-                        float(item.payload["muac_cm"])
-                        if item.payload.get("muac_cm") is not None
-                        else None
-                    ),
-                    oedema_grade=str(item.payload.get("oedema_grade") or "NONE"),
-                    feeding_difficulty_flag=bool(item.payload.get("feeding_difficulty_flag", False)),
-                    source=MeasurementSource.REMEASURE,
-                    danger_signs=list(item.payload.get("danger_signs") or []),
-                    appetite_test_passed=item.payload.get("appetite_test_passed"),
-                    temperature_c=temp_c,
-                    prior_visits=priors.prior_visits,
-                    post_discharge=priors.post_discharge,
-                ),
-                reference_today=now_utc.date(),
-                ingested_at=now_utc,
-            )
-            if dto.quality_status == QualityStatus.VALID:
-                _, age_months = compute_age_months(ben.dob, m_date)
-                features = extract_features_from_history(
-                    pseudonym_id=ben.pseudonym_id,
-                    sex=ben.sex,
-                    age_months=age_months,
-                    measurement_date=m_date,
-                    whz=dto.whz,
-                    waz=dto.waz,
-                    haz=dto.haz,
-                    current_weight_kg=float(item.payload["weight_kg"]),
-                    prior_weights_and_whz=priors.prior_weights_and_whz,
-                    prior_missed_followups=priors.prior_missed_followups,
-                    prior_nrc_discharge_flag=priors.prior_nrc_discharge_flag,
-                    birth_weight_kg=priors.birth_weight_kg,
-                    maternal_hb_g_dl=priors.maternal_hb_g_dl,
-                    migration_status=ben.migration_status,
-                    awc_quality_score=priors.awc_quality_score,
-                    village_lgd_code=ben.village_lgd_code,
-                )
-                dto = enrich_evaluated_dto_with_ml(dto, features)
-
-            await db.execute(
-                text(
-                    """
-                    INSERT INTO clinical_core.measurements (
-                        measurement_id, pseudonym_id, awc_id, measurement_date,
-                        ingested_at, weight_kg, height_cm, posture, muac_cm,
-                        oedema_grade, feeding_difficulty_flag, temperature_c,
-                        recorded_by_user_id, recorded_by_role,
-                        whz, waz, haz, baz, quality_status, source, client_event_id
-                    ) VALUES (
-                        :measurement_id, :pseudonym_id, :awc_id, :measurement_date,
-                        :ingested_at, :weight_kg, :height_cm, :posture, :muac_cm,
-                        :oedema_grade, :feeding_difficulty_flag, :temperature_c,
-                        :recorded_by_user_id, :recorded_by_role,
-                        :whz, :waz, :haz, :baz, :quality_status, :source, :client_event_id
-                    )
-                    """
-                ),
-                {
-                    "measurement_id": measurement_id,
-                    "pseudonym_id": ben.pseudonym_id,
-                    "awc_id": ben.awc_id,
-                    "measurement_date": m_date,
-                    "ingested_at": now_utc,
-                    "weight_kg": float(item.payload["weight_kg"]),
-                    "height_cm": (
-                        float(item.payload["height_cm"])
-                        if item.payload.get("height_cm") is not None
-                        else None
-                    ),
-                    "posture": item.payload.get("posture") or "RECUMBENT",
-                    "muac_cm": (
-                        float(item.payload["muac_cm"])
-                        if item.payload.get("muac_cm") is not None
-                        else None
-                    ),
-                    "oedema_grade": str(item.payload.get("oedema_grade") or "NONE"),
-                    "feeding_difficulty_flag": bool(item.payload.get("feeding_difficulty_flag", False)),
-                    "temperature_c": temp_c,
-                    "recorded_by_user_id": principal.user_id,
-                    "recorded_by_role": principal.role.value,
-                    "whz": dto.whz,
-                    "waz": dto.waz,
-                    "haz": dto.haz,
-                    "baz": dto.baz,
-                    "quality_status": dto.quality_status.value,
-                    "source": MeasurementSource.REMEASURE.value,
-                    "client_event_id": item.client_event_id,
-                },
-            )
-            if dto.quality_status != QualityStatus.VALID:
-                await db.execute(
-                    text(
-                        """
-                        INSERT INTO clinical_core.quality_flags (
-                            flag_id, measurement_id, validation_error_codes_json,
-                            biv_root_cause, created_at
-                        ) VALUES (
-                            :flag_id, :measurement_id, CAST(:codes AS jsonb),
-                            :biv_root_cause, :created_at
-                        )
-                        """
-                    ),
-                    {
-                        "flag_id": f"QF-{measurement_id}",
-                        "measurement_id": measurement_id,
-                        "codes": json.dumps(dto.validation_error_codes),
-                        "biv_root_cause": dto.biv_root_cause.value if dto.biv_root_cause else None,
-                        "created_at": now_utc,
-                    },
-                )
-            else:
-                await db.execute(
-                    text(
-                        """
-                        INSERT INTO clinical_core.clinical_evaluations (
-                            eval_id, measurement_id, pseudonym_id, tier1_flags_json,
-                            care_level, danger_signs_json, appetite_test_passed,
-                            requires_express_lane, evaluated_at
-                        ) VALUES (
-                            :eval_id, :measurement_id, :pseudonym_id, CAST(:flags AS jsonb),
-                            :care_level, CAST(:danger_signs AS jsonb), :appetite_test_passed,
-                            :requires_express_lane, :evaluated_at
-                        )
-                        """
-                    ),
-                    {
-                        "eval_id": f"EVAL-{measurement_id}",
-                        "measurement_id": measurement_id,
-                        "pseudonym_id": ben.pseudonym_id,
-                        "flags": json.dumps([f.value for f in dto.tier1_flags]),
-                        "care_level": dto.care_level.value,
-                        "danger_signs": json.dumps(dto.danger_signs),
-                        "appetite_test_passed": dto.appetite_test_passed,
-                        "requires_express_lane": dto.requires_express_lane,
-                        "evaluated_at": now_utc,
-                    },
-                )
-                if dto.ml_priority_score is not None:
-                    await db.execute(
-                        text(
-                            """
-                            INSERT INTO clinical_core.ml_risk_scores (
-                                score_id, pseudonym_id, priority_rank_score,
-                                referral_dropout_prob, shap_reasons_json,
-                                model_version, mode, scored_at
-                            ) VALUES (
-                                :score_id, :pseudonym_id, :priority_rank_score,
-                                :referral_dropout_prob, CAST(:shap_reasons AS jsonb),
-                                'lgbm-gadchiroli-v1', :ml_mode, :scored_at
-                            )
-                            """
-                        ),
-                        {
-                            "score_id": f"ML-{measurement_id}",
-                            "pseudonym_id": ben.pseudonym_id,
-                            "priority_rank_score": dto.ml_priority_score,
-                            "referral_dropout_prob": dto.referral_dropout_prob or 0.0,
-                            "shap_reasons": json.dumps(dto.shap_reasons),
-                            "ml_mode": get_tier2_mode(),
-                            "scored_at": now_utc,
-                        },
-                    )
-
-            await CaseIntakeService().process_evaluation(db, dto, auto_commit=False)
-            await log_audit_event(
-                db,
-                actor_id=principal.user_id,
-                action="SYNC_MEASUREMENT_REMEASURE",
-                target_id=pid,
-                payload={
-                    "measurement_id": measurement_id,
-                    "quality_status": dto.quality_status.value,
-                },
-            )
-            return f"Measurement {measurement_id} ({dto.quality_status.value}) recorded"
 
         if item.event_type == "CASE_CLOSURE_PROOF":
             from app.cases.schemas import CaseCloseRequest

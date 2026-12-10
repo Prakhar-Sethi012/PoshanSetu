@@ -45,6 +45,25 @@ from app.shared.enums import CaseStatus, QrPayloadType, Role
 from app.shared.pagination import decode_keyset_cursor, encode_keyset_cursor
 
 
+def _case_scope_filters(principal: Principal) -> list[Any]:
+    """Explicit tenant scope filters mirroring PostgreSQL RLS (defense-in-depth)."""
+    if principal.role == Role.AWW:
+        return [CaseRecord.awc_id == (principal.awc_id or "")]
+    if principal.role == Role.ASHA:
+        if principal.village_lgd_code:
+            return [CaseRecord.village_lgd_code == principal.village_lgd_code]
+        return [CaseRecord.awc_id == (principal.awc_id or "")]
+    if principal.role == Role.SUPERVISOR:
+        return [CaseRecord.sector_id == (principal.sector_id or "")]
+    if principal.role == Role.PHC_MO:
+        return [CaseRecord.phc_id == (principal.phc_id or "")]
+    if principal.role == Role.CDPO:
+        return [CaseRecord.block_id == (principal.block_id or "")]
+    if principal.role == Role.DPO and principal.district_id:
+        return [CaseRecord.district_id == principal.district_id]
+    return []
+
+
 def _build_case_cursor_filter(cur: dict[str, Any]):
     try:
         cur_e = bool(cur["e"])
@@ -156,7 +175,7 @@ class CaseQueryService:
                 ),
             )
         await apply_rls_context(db, principal)
-        filters = []
+        filters = _case_scope_filters(principal)
         if status is not None:
             filters.append(CaseRecord.status == status.value)
         if is_express_lane is not None:
@@ -338,7 +357,7 @@ class CaseQueryService:
         cases = (
             await db.scalars(
                 select(CaseRecord)
-                .where(CaseRecord.status.notin_(terminal_vals))
+                .where(CaseRecord.status.notin_(terminal_vals), *_case_scope_filters(principal))
                 .order_by(CaseRecord.is_express_lane.desc(), CaseRecord.sla_due_at.asc())
             )
         ).all()

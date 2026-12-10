@@ -8,6 +8,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.schemas import MeasurementRemeasurePayload
+from app.auth.service import SyncOutboxService
 from app.consent.service import get_active_phc_consent_map
 from app.ingestion.fingerprints import DEFAULT_FINGERPRINT_REGISTRY
 from app.ingestion.parsers import (
@@ -29,6 +31,7 @@ from app.ingestion.schemas import (
 )
 from app.shared.auth_stub import (
     ClinicalCarePrincipal,
+    FieldAndPhcMoPrincipal,
     IngestReadPrincipal,
     IngestWritePrincipal,
     LinkageOversightPrincipal,
@@ -36,6 +39,7 @@ from app.shared.auth_stub import (
     apply_rls_context,
     set_system_rls_context,
 )
+from app.shared.clinical_dto import EvaluatedMeasurementDTO
 from app.shared.db import get_db
 from app.shared.enums import QualityStatus, Role
 from app.shared.pagination import decode_keyset_cursor, encode_keyset_cursor
@@ -52,6 +56,23 @@ async def ingest_status() -> dict[str, str]:
 @measurements_router.get("/status", dependencies=[RequireAnyAuthenticated])
 async def measurements_status() -> dict[str, str]:
     return {"status": "ok", "module": "measurements"}
+
+
+@measurements_router.post("", status_code=201, response_model=EvaluatedMeasurementDTO)
+async def record_measurement(
+    payload: MeasurementRemeasurePayload,
+    principal: FieldAndPhcMoPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> EvaluatedMeasurementDTO:
+    await apply_rls_context(db, principal)
+    try:
+        dto, _ = await SyncOutboxService().record_remeasure_measurement_dto(
+            db, principal, payload
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await db.commit()
+    return dto
 
 
 @measurements_router.get("", response_model=MeasurementListResponse)
@@ -83,6 +104,30 @@ async def list_measurements(
     await apply_rls_context(db, principal)
     base_clauses: list[str] = ["b.deleted_at IS NULL"]
     params: dict[str, Any] = {"fetch_limit": limit + 1}
+    if principal.role == Role.AWW:
+        base_clauses.append("m.awc_id = :scope_awc")
+        params["scope_awc"] = principal.awc_id or ""
+    elif principal.role == Role.ASHA:
+        if principal.village_lgd_code:
+            base_clauses.append("b.village_lgd_code = :scope_lgd")
+            params["scope_lgd"] = principal.village_lgd_code
+        else:
+            base_clauses.append("m.awc_id = :scope_awc")
+            params["scope_awc"] = principal.awc_id or ""
+    elif principal.role == Role.SUPERVISOR:
+        base_clauses.append("b.sector_id = :scope_sector")
+        params["scope_sector"] = principal.sector_id or ""
+    elif principal.role == Role.CDPO:
+        base_clauses.append("b.block_id = :scope_block")
+        params["scope_block"] = principal.block_id or ""
+    elif principal.role == Role.PHC_MO:
+        base_clauses.append(
+            "EXISTS (SELECT 1 FROM clinical_core.cases c WHERE c.pseudonym_id = b.pseudonym_id AND c.phc_id = :scope_phc)"
+        )
+        params["scope_phc"] = principal.phc_id or ""
+    elif principal.role == Role.DPO and principal.district_id:
+        base_clauses.append("b.district_id = :scope_district")
+        params["scope_district"] = principal.district_id
     if pseudonym_id:
         base_clauses.append("m.pseudonym_id = :pseudonym_id")
         params["pseudonym_id"] = pseudonym_id.strip()

@@ -5,6 +5,8 @@ import { apiClient } from "../../../api/client";
 import { phase3Client } from "../../../api/phase3Client";
 import type {
   CentreScorecardItem,
+  CentreWorkerItem,
+  FraudAlertItem,
   GrievanceTicketResponse,
 } from "../../../api/phase3Types";
 import type {
@@ -37,7 +39,7 @@ import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
 import { useToast } from "../../../core/ui/Toast";
 import { useDateText, useDateTimeText } from "../../frontline/ChildPages";
 import { dueState, flagTone, matchesTab, personName } from "../../frontline/people";
-import { centreWorkers, newId, readNotes, saveNotes } from "./supervisorStore";
+import { centreWorkers } from "./supervisorStore";
 import { readJson, writeJson } from "../../../core/storage";
 import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
 import { RecordBadges } from "../../frontline/RationPages";
@@ -78,13 +80,26 @@ const SUP_GROUPS: Array<{ key: string; icon: IconName; tiles: Tile[] }> = [
   },
 ];
 
+const HOSPITAL_CARED_STATUSES = new Set([
+  "IN_NRC_CARE",
+  "ADMITTED_NRC",
+  "SENT_TO_HOSPITAL",
+  "POST_DISCHARGE_FOLLOWUP",
+]);
+
 export function SupervisorHome() {
   const { t } = useTranslation("common");
   const principal = usePrincipal();
   const toast = useToast();
   const [grievanceNote, setGrievanceNote] = useState<Record<string, string>>({});
+  const [grievanceVerify, setGrievanceVerify] = useState<Record<string, "GENUINE" | "UNFOUNDED">>({});
+  const [grievanceAssignee, setGrievanceAssignee] = useState<Record<string, string>>({});
+  const [grievanceConfirm, setGrievanceConfirm] = useState<
+    Record<string, "GENUINE" | "UNFOUNDED" | "RESOLVE" | null>
+  >({});
+  const [grievanceErr, setGrievanceErr] = useState<Record<string, string>>({});
   const [result, reload] = useLoad(principal.user_id, async () => {
-    const [inbox, scores, same, cases, kpi, scorecards, grievances] = await Promise.all([
+    const [inbox, scores, same, cases, kpi, scorecards, grievances, workers] = await Promise.all([
       apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
       apiClient.get<QualityScoreRow[]>("/api/v1/quality/awc-scores"),
       apiClient.get<SplinkQueueResponse>("/api/v1/splink/queue?status=PENDING"),
@@ -92,8 +107,9 @@ export function SupervisorHome() {
       apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
       phase3Client.getCentreScorecards().catch(() => [] as CentreScorecardItem[]),
       phase3Client.listOversightGrievances().catch(() => [] as GrievanceTicketResponse[]),
+      phase3Client.listCentreWorkers().catch(() => [] as CentreWorkerItem[]),
     ]);
-    return { inbox, scores, same, cases, kpi, scorecards, grievances };
+    return { inbox, scores, same, cases, kpi, scorecards, grievances, workers };
   });
   return (
     <Screen nav>
@@ -105,9 +121,14 @@ export function SupervisorHome() {
       />
       <Main>
         <LoadView result={result} reload={reload}>
-          {({ inbox, scores, same, cases, grievances }) => {
-            // Every open express-lane case in the sector.
-            const emergency = cases.items.filter((item) => item.is_express_lane && matchesTab(item, "all"));
+          {({ inbox, scores, same, cases, grievances, workers }) => {
+            // Emergency cases awaiting action (exclude already hospitalized / NRC care cases).
+            const emergency = cases.items.filter(
+              (item) =>
+                item.is_express_lane &&
+                matchesTab(item, "all") &&
+                !HOSPITAL_CARED_STATUSES.has(item.status),
+            );
             const openGrievances = grievances.filter((g) => g.status !== "RESOLVED");
             const casesHandled = cases.items.filter(
               (item) => item.acknowledged_at !== null || item.status.startsWith("CLOSED_"),
@@ -166,7 +187,33 @@ export function SupervisorHome() {
                   <Empty>No citizen grievances reported.</Empty>
                 ) : (
                   <div className="flex flex-col gap-2">
-                    {grievances.slice(0, 6).map((g) => (
+                    {grievances.slice(0, 6).map((g) => {
+                      const awcWorkers = workers.filter((w) => !w.awc_id || w.awc_id === g.awc_id);
+                      const fallbackWorkers = centreWorkers(g.awc_id).map((w) => ({
+                        user_id: w.id,
+                        full_name: w.name,
+                        role: w.role,
+                      }));
+                      const staffList = awcWorkers.length > 0 ? awcWorkers : fallbackWorkers;
+                      const currentVerify = grievanceVerify[g.ticket_id];
+                      const currentAssignee = grievanceAssignee[g.ticket_id] ?? g.assigned_to_user_id ?? "";
+                      const buildNotes = (fallback: string) => {
+                        const rawNote = (grievanceNote[g.ticket_id] ?? "").trim();
+                        const prefix =
+                          currentVerify === "GENUINE"
+                            ? "[Verified: Genuine]"
+                            : currentVerify === "UNFOUNDED"
+                              ? "[Verified: Unfounded]"
+                              : "";
+                        return [prefix, rawNote || fallback].filter(Boolean).join(" ").trim() || undefined;
+                      };
+                      const verifiedTag =
+                        g.resolution_notes?.includes("[Verified: Genuine]")
+                          ? "Verified: Genuine"
+                          : g.resolution_notes?.includes("[Verified: Unfounded]")
+                            ? "Verified: Unfounded"
+                            : null;
+                      return (
                       <div key={g.ticket_id} className="card flex flex-col gap-2 p-3">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-bold">{g.category}</span>
@@ -175,51 +222,221 @@ export function SupervisorHome() {
                           </Tag>
                         </div>
                         <p className="text-sm text-muted">{g.awc_id} · {g.description}</p>
+                        {(verifiedTag || g.assigned_to_user_id) && (
+                          <div className="flex flex-wrap gap-1.5 text-xs">
+                            {verifiedTag && (
+                              <Tag tone={verifiedTag.includes("Genuine") ? "danger" : "grey"}>{verifiedTag}</Tag>
+                            )}
+                            {g.assigned_to_user_id && (
+                              <Tag tone="ok">Follow-up: {g.assigned_to_user_id}</Tag>
+                            )}
+                          </div>
+                        )}
                         {g.status !== "RESOLVED" && (
                           <div className="flex flex-col gap-2 pt-1">
                             <input
                               type="text"
                               className="min-h-[40px] rounded-lg border border-line px-3 text-sm"
-                              placeholder="Resolution note..."
+                              placeholder="Verification / resolution note (min 5 chars)..."
                               value={grievanceNote[g.ticket_id] ?? ""}
-                              onChange={(e) =>
-                                setGrievanceNote((prev) => ({ ...prev, [g.ticket_id]: e.target.value }))
-                              }
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setGrievanceNote((prev) => ({ ...prev, [g.ticket_id]: val }));
+                                if (val.trim().length >= 5 && grievanceErr[g.ticket_id]) {
+                                  setGrievanceErr((prev) => ({ ...prev, [g.ticket_id]: "" }));
+                                }
+                              }}
                             />
-                            <div className="flex gap-2">
-                              {g.status === "OPEN" && (
-                                <button
-                                  type="button"
-                                  className="min-h-[36px] flex-1 rounded-lg border border-brand-dark px-2 text-sm font-bold"
-                                  onClick={() =>
-                                    void phase3Client
-                                      .updateOversightGrievance(g.ticket_id, {
-                                        status: "IN_PROGRESS",
-                                        resolution_notes: grievanceNote[g.ticket_id] || undefined,
-                                      })
-                                      .then(() => {
-                                        toast("Marked In Progress");
-                                        reload();
-                                      })
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                aria-pressed={currentVerify === "GENUINE"}
+                                className={`min-h-[36px] rounded-lg border px-2 text-xs font-bold ${
+                                  currentVerify === "GENUINE"
+                                    ? "border-danger bg-danger-soft text-danger"
+                                    : "border-line bg-card text-ink"
+                                }`}
+                                onClick={() => {
+                                  const raw = (grievanceNote[g.ticket_id] ?? "").trim();
+                                  setGrievanceVerify((prev) => ({ ...prev, [g.ticket_id]: "GENUINE" }));
+                                  if (raw.length < 5) {
+                                    setGrievanceErr((prev) => ({
+                                      ...prev,
+                                      [g.ticket_id]: "Enter a verification note (at least 5 characters) before verifying.",
+                                    }));
+                                    return;
                                   }
-                                >
-                                  In Progress
-                                </button>
-                              )}
+                                  setGrievanceErr((prev) => ({ ...prev, [g.ticket_id]: "" }));
+                                  setGrievanceConfirm((prev) => ({ ...prev, [g.ticket_id]: "GENUINE" }));
+                                }}
+                              >
+                                Verify — Genuine
+                              </button>
+                              <button
+                                type="button"
+                                aria-pressed={currentVerify === "UNFOUNDED"}
+                                className={`min-h-[36px] rounded-lg border px-2 text-xs font-bold ${
+                                  currentVerify === "UNFOUNDED"
+                                    ? "border-brand-dark bg-brand-soft text-brand-dark"
+                                    : "border-line bg-card text-ink"
+                                }`}
+                                onClick={() => {
+                                  const raw = (grievanceNote[g.ticket_id] ?? "").trim();
+                                  setGrievanceVerify((prev) => ({ ...prev, [g.ticket_id]: "UNFOUNDED" }));
+                                  if (raw.length < 5) {
+                                    setGrievanceErr((prev) => ({
+                                      ...prev,
+                                      [g.ticket_id]: "Enter a verification note (at least 5 characters) before verifying.",
+                                    }));
+                                    return;
+                                  }
+                                  setGrievanceErr((prev) => ({ ...prev, [g.ticket_id]: "" }));
+                                  setGrievanceConfirm((prev) => ({ ...prev, [g.ticket_id]: "UNFOUNDED" }));
+                                }}
+                              >
+                                Verify — Unfounded
+                              </button>
+                            </div>
+                            {grievanceConfirm[g.ticket_id] && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn bg-warn-soft p-2 text-xs">
+                                <span className="font-semibold text-ink">
+                                  {grievanceConfirm[g.ticket_id] === "RESOLVE"
+                                    ? "Confirm resolving this grievance?"
+                                    : `Confirm marking verification as ${grievanceConfirm[g.ticket_id] === "GENUINE" ? "Genuine" : "Unfounded"}?`}
+                                </span>
+                                <div className="flex gap-1.5">
+                                  <button
+                                    type="button"
+                                    className="rounded-md bg-brand-dark px-2.5 py-1 font-bold text-white"
+                                    onClick={() => {
+                                      const action = grievanceConfirm[g.ticket_id];
+                                      const raw = (grievanceNote[g.ticket_id] ?? "").trim();
+                                      if (raw.length < 5) {
+                                        setGrievanceErr((prev) => ({
+                                          ...prev,
+                                          [g.ticket_id]: "Enter a verification note (at least 5 characters).",
+                                        }));
+                                        return;
+                                      }
+                                      const nextStatus =
+                                        action === "RESOLVE"
+                                          ? "RESOLVED"
+                                          : g.status === "OPEN"
+                                            ? "IN_PROGRESS"
+                                            : (g.status as "OPEN" | "IN_PROGRESS" | "RESOLVED");
+                                      void phase3Client
+                                        .updateOversightGrievance(g.ticket_id, {
+                                          status: nextStatus,
+                                          assigned_to_user_id: currentAssignee || undefined,
+                                          resolution_notes: buildNotes(""),
+                                        })
+                                        .then(() => {
+                                          setGrievanceConfirm((prev) => ({ ...prev, [g.ticket_id]: null }));
+                                          setGrievanceErr((prev) => ({ ...prev, [g.ticket_id]: "" }));
+                                          toast(
+                                            action === "RESOLVE"
+                                              ? "Grievance Resolved"
+                                              : "Verification saved",
+                                          );
+                                          reload();
+                                        });
+                                    }}
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="rounded-md border border-line bg-card px-2.5 py-1 font-semibold"
+                                    onClick={() =>
+                                      setGrievanceConfirm((prev) => ({ ...prev, [g.ticket_id]: null }))
+                                    }
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                            <label className="flex flex-col gap-1 text-xs font-semibold text-muted">
+                              <span>Assign Follow-Up</span>
+                              <select
+                                aria-label={`Assign Follow-Up ${g.ticket_id}`}
+                                className="min-h-[40px] rounded-lg border border-line bg-card px-2 text-sm text-ink"
+                                value={currentAssignee}
+                                onChange={(e) => {
+                                  const nextUser = e.target.value;
+                                  setGrievanceAssignee((prev) => ({ ...prev, [g.ticket_id]: nextUser }));
+                                }}
+                              >
+                                <option value="">Select staff for follow-up...</option>
+                                {staffList.map((w) => (
+                                  <option key={w.user_id} value={w.user_id}>
+                                    {w.full_name ?? w.user_id} ({w.role})
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            {grievanceErr[g.ticket_id] && (
+                              <p role="alert" className="text-xs font-semibold text-danger">
+                                {grievanceErr[g.ticket_id]}
+                              </p>
+                            )}
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                className="min-h-[36px] flex-1 rounded-lg border border-brand-dark px-2 text-sm font-bold"
+                                onClick={() => {
+                                  const raw = (grievanceNote[g.ticket_id] ?? "").trim();
+                                  if (!currentVerify && !verifiedTag && !currentAssignee) {
+                                    setGrievanceErr((prev) => ({
+                                      ...prev,
+                                      [g.ticket_id]: "Select Verify — Genuine / Unfounded or assign follow-up staff first.",
+                                    }));
+                                    return;
+                                  }
+                                  if (raw.length < 5) {
+                                    setGrievanceErr((prev) => ({
+                                      ...prev,
+                                      [g.ticket_id]: "Enter a verification note (at least 5 characters).",
+                                    }));
+                                    return;
+                                  }
+                                  setGrievanceErr((prev) => ({ ...prev, [g.ticket_id]: "" }));
+                                  void phase3Client
+                                    .updateOversightGrievance(g.ticket_id, {
+                                      status: g.status === "OPEN" ? "IN_PROGRESS" : (g.status as "OPEN" | "IN_PROGRESS" | "RESOLVED"),
+                                      assigned_to_user_id: currentAssignee || undefined,
+                                      resolution_notes: buildNotes(""),
+                                    })
+                                    .then(() => {
+                                      toast("Verification & follow-up saved");
+                                      reload();
+                                    });
+                                }}
+                              >
+                                In Progress / Save
+                              </button>
                               <button
                                 type="button"
                                 className="min-h-[36px] flex-1 rounded-lg bg-brand-dark px-2 text-sm font-bold text-white"
-                                onClick={() =>
-                                  void phase3Client
-                                    .updateOversightGrievance(g.ticket_id, {
-                                      status: "RESOLVED",
-                                      resolution_notes: grievanceNote[g.ticket_id] || "Resolved by supervisor",
-                                    })
-                                    .then(() => {
-                                      toast("Grievance Resolved");
-                                      reload();
-                                    })
-                                }
+                                onClick={() => {
+                                  const raw = (grievanceNote[g.ticket_id] ?? "").trim();
+                                  if (!currentVerify && !verifiedTag) {
+                                    setGrievanceErr((prev) => ({
+                                      ...prev,
+                                      [g.ticket_id]: "Choose Verify — Genuine or Verify — Unfounded first.",
+                                    }));
+                                    return;
+                                  }
+                                  if (raw.length < 5) {
+                                    setGrievanceErr((prev) => ({
+                                      ...prev,
+                                      [g.ticket_id]: "Enter a verification note (at least 5 characters) before resolving.",
+                                    }));
+                                    return;
+                                  }
+                                  setGrievanceErr((prev) => ({ ...prev, [g.ticket_id]: "" }));
+                                  setGrievanceConfirm((prev) => ({ ...prev, [g.ticket_id]: "RESOLVE" }));
+                                }}
                               >
                                 Resolve
                               </button>
@@ -227,7 +444,8 @@ export function SupervisorHome() {
                           </div>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </>
@@ -239,64 +457,91 @@ export function SupervisorHome() {
   );
 }
 
-/** Every open emergency case in the sector, grouped by centre, most overdue first. */
+/** Every open emergency case in the sector, separating urgent action-needed from cases already in hospital care. */
 export function EmergencyCasesPage() {
   const { t } = useTranslation("common");
   const { user_id } = usePrincipal();
   const dateTimeText = useDateTimeText();
+  const [viewTab, setViewTab] = useState<"action" | "hospital">("action");
   const [result, reload] = useLoad(`emergency:${user_id}`, () => apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"));
   return (
     <OfficerScreen title={t("glance.emergency")} backTo="/home">
       <LoadView result={result} reload={reload}>
         {(data) => {
           const now = new Date();
-          const open = data.items
+          const expressAll = data.items
             .filter((item) => item.is_express_lane && matchesTab(item, "all"))
             .sort((a, b) => (a.sla_due_at ?? "9").localeCompare(b.sla_due_at ?? "9"));
-          const centres = [...new Set(open.map((item) => item.awc_id))].sort();
-          if (open.length === 0) return <Empty>{t("emerg.none")}</Empty>;
+          const actionNeeded = expressAll.filter((item) => !HOSPITAL_CARED_STATUSES.has(item.status));
+          const inHospital = expressAll.filter((item) => HOSPITAL_CARED_STATUSES.has(item.status));
+          const shown = viewTab === "action" ? actionNeeded : inHospital;
+          const centres = [...new Set(shown.map((item) => item.awc_id))].sort();
           return (
             <>
-              <Notice tone="danger" icon="warning">
-                {t("emerg.summary", { count: open.length, centres: centres.length })}
-              </Notice>
-              {centres.map((awc) => {
-                const items = open.filter((item) => item.awc_id === awc);
-                return (
-                  <section key={awc} className="flex flex-col gap-2">
-                    <SectionTitle icon="home">{`${awc} (${items.length})`}</SectionTitle>
-                    {items.map((item) => {
-                      const due = dueState(item.sla_due_at, now);
-                      return (
-                        <Link
-                          key={item.case_id}
-                          to={`/cases/${encodeURIComponent(item.case_id)}`}
-                          className="card flex min-h-[64px] items-center gap-3 border-l-4 border-l-red-700 p-3"
-                        >
-                          <span className="min-w-0 flex-1">
-                            <span className="mb-1 flex flex-wrap gap-1.5">
-                              <Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>
-                              {item.acknowledged_at ? (
-                                <Tag tone="ok">{t("inbox.seen")}</Tag>
-                              ) : (
-                                due !== "none" && due !== "later" && <Tag tone="danger">{t(`work.due_${due}`)}</Tag>
+              <Choices
+                label="Emergency queue filter"
+                value={viewTab}
+                options={[
+                  { value: "action", label: `Emergency — Action Needed (${actionNeeded.length})` },
+                  { value: "hospital", label: `In Hospital / Monitoring (${inHospital.length})` },
+                ]}
+                onChange={setViewTab}
+              />
+              {viewTab === "action" && actionNeeded.length > 0 && (
+                <Notice tone="danger" icon="warning">
+                  {t("emerg.summary", { count: actionNeeded.length, centres: centres.length })}
+                </Notice>
+              )}
+              {viewTab === "hospital" && (
+                <Notice tone="ok" icon="heart">
+                  Children already admitted to hospital / NRC care or in post-discharge monitoring are tracked here separately from the urgent queue.
+                </Notice>
+              )}
+              {shown.length === 0 ? (
+                <Empty>{viewTab === "action" ? t("emerg.none") : "No children currently in hospital / NRC monitoring."}</Empty>
+              ) : (
+                centres.map((awc) => {
+                  const items = shown.filter((item) => item.awc_id === awc);
+                  return (
+                    <section key={awc} className="flex flex-col gap-2">
+                      <SectionTitle icon="home">{`${awc} (${items.length})`}</SectionTitle>
+                      {items.map((item) => {
+                        const due = dueState(item.sla_due_at, now);
+                        return (
+                          <Link
+                            key={item.case_id}
+                            to={`/cases/${encodeURIComponent(item.case_id)}`}
+                            className={`card flex min-h-[64px] items-center gap-3 border-l-4 p-3 ${
+                              viewTab === "hospital" ? "border-l-teal-700" : "border-l-red-700"
+                            }`}
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="mb-1 flex flex-wrap gap-1.5">
+                                <Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>
+                                {viewTab === "hospital" ? (
+                                  <Tag tone="ok">{t(`status.${item.status}`, { defaultValue: item.status })}</Tag>
+                                ) : item.acknowledged_at ? (
+                                  <Tag tone="ok">{t("inbox.seen")}</Tag>
+                                ) : (
+                                  due !== "none" && due !== "later" && <Tag tone="danger">{t(`work.due_${due}`)}</Tag>
+                                )}
+                              </span>
+                              <span className="block break-words font-bold">{personName(item)}</span>
+                              {item.sla_due_at && (
+                                <span className="mt-0.5 block text-xs text-muted">
+                                  Do before: {dateTimeText(item.sla_due_at)}
+                                  {due === "overdue" && viewTab === "action" ? " (Overdue)" : ""}
+                                </span>
                               )}
                             </span>
-                            <span className="block break-words font-bold">{personName(item)}</span>
-                            {item.sla_due_at && (
-                              <span className="mt-0.5 block text-xs text-muted">
-                                Do before: {dateTimeText(item.sla_due_at)}
-                                {due === "overdue" ? " (Overdue)" : ""}
-                              </span>
-                            )}
-                          </span>
-                          <Icon name="right" size={20} />
-                        </Link>
-                      );
-                    })}
-                  </section>
-                );
-              })}
+                            <Icon name="right" size={20} />
+                          </Link>
+                        );
+                      })}
+                    </section>
+                  );
+                })
+              )}
             </>
           );
         }}
@@ -305,14 +550,21 @@ export function EmergencyCasesPage() {
   );
 }
 
-type RiskCheck = { how: "verify" | "assign"; at: string; note: string; worker?: string };
+type RiskResolutionAction = "AUDIT_STOCK" | "CALL_BENEFICIARY" | "ESCALATE_CDPO" | "MARK_RESOLVED";
+const RISK_RESOLUTION_ACTIONS: Array<{ value: RiskResolutionAction; label: string; icon: IconName }> = [
+  { value: "AUDIT_STOCK", label: "Schedule Physical Stock Audit", icon: "box" },
+  { value: "CALL_BENEFICIARY", label: "Call Beneficiary to Verify", icon: "phone" },
+  { value: "ESCALATE_CDPO", label: "Escalate to CDPO", icon: "warning" },
+  { value: "MARK_RESOLVED", label: "Mark Resolved (with audit note)", icon: "check" },
+];
+type RiskCheck = { how: RiskResolutionAction | "verify"; label?: string; at: string; note: string };
 const RISK_KEY = "ps:shared:risk-checks";
 const riskKey = (item: AntiCollusionIndicator) => `${item.indicator}:${item.subject_id ?? ""}`;
 const readRiskChecks = () => readJson<Record<string, RiskCheck>>(RISK_KEY, {});
 
 /**
- * One fraud risk warning: what was found, the beneficiary's ration records, and the supervisor
- * either checks it in person (photo and note) or hands it to a worker of that centre.
+ * One fraud risk / ration discrepancy warning: anti-malpractice governance actions only
+ * (never "Assign / Give to Worker" which creates a conflict of interest).
  */
 export function RiskCheckPage() {
   const { t } = useTranslation("common");
@@ -320,17 +572,18 @@ export function RiskCheckPage() {
   const { user_id } = usePrincipal();
   const toast = useToast();
   const dateText = useDateText();
-  const [how, setHow] = useState<"verify" | "assign" | null>(null);
+  const [action, setAction] = useState<RiskResolutionAction | null>(null);
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [note, setNote] = useState("");
-  const [worker, setWorker] = useState("");
+  const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<RiskCheck | null>(() => readRiskChecks()[key] ?? null);
   const [result, reload] = useLoad(`${user_id}:risk`, async () => {
-    const [kpi, list] = await Promise.all([
+    const [kpi, list, fraudAlerts] = await Promise.all([
       apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
       apiClient.get<HandoverListResponse>("/api/v1/handovers?limit=200"),
+      phase3Client.listFraudAlerts("OPEN").catch(() => [] as FraudAlertItem[]),
     ]);
-    return { kpi, list };
+    return { kpi, list, fraudAlerts };
   });
   const save = (check: RiskCheck) => {
     if (!writeJson(RISK_KEY, { ...readRiskChecks(), [key]: check })) return;
@@ -339,13 +592,41 @@ export function RiskCheckPage() {
   return (
     <OfficerScreen title={t("riskc.title")} backTo="/ration-report">
       <LoadView result={result} reload={reload}>
-        {({ kpi, list }) => {
+        {({ kpi, list, fraudAlerts }) => {
           const item = (kpi.anti_collusion_indicators ?? []).find((one) => riskKey(one) === key);
           if (!item) return <Empty>{t("riskc.gone")}</Empty>;
           const subject = item.subject_id ?? "";
           const records = list.items.filter((one) => one.pseudonym_id === subject || subject.includes(one.aww_user_id));
           const awc = records[0]?.awc_id ?? "AWC-GDC-001";
-          const workers = centreWorkers(awc);
+          const matchedAlert = fraudAlerts.find(
+            (a) =>
+              a.indicator_code === item.indicator &&
+              (!subject || a.pseudonym_id === subject || a.aww_user_id === subject),
+          );
+          const chosenMeta = RISK_RESOLUTION_ACTIONS.find((a) => a.value === action) ?? null;
+          const submitAction = async () => {
+            if (!chosenMeta || note.trim().length < 3) return;
+            setBusy(true);
+            try {
+              if (matchedAlert) {
+                await phase3Client
+                  .resolveFraudAlert(matchedAlert.alert_id, {
+                    resolution_how: "VERIFIED_IN_PERSON",
+                    resolution_note: `[${chosenMeta.label}] ${note.trim()}`,
+                  })
+                  .catch(() => null);
+              }
+              save({
+                how: chosenMeta.value,
+                label: chosenMeta.label,
+                at: new Date().toISOString(),
+                note: note.trim(),
+              });
+              toast(`${chosenMeta.label} recorded`);
+            } finally {
+              setBusy(false);
+            }
+          };
           return (
             <>
               <section className={`card flex flex-col gap-2 border-l-4 p-4 ${item.severity === "HIGH" ? "border-l-red-700" : "border-l-amber-500"}`}>
@@ -377,84 +658,54 @@ export function RiskCheckPage() {
               )}
 
               {done ? (
-                <Notice tone="ok" icon="check">
-                  {done.how === "verify"
-                    ? t("riskc.solved_on", { date: dateText(done.at) })
-                    : t("riskc.assigned_on", { name: done.worker ?? "", date: dateText(done.at) })}
+                <Notice tone={done.how === "ESCALATE_CDPO" ? "warn" : "ok"} icon="check">
+                  {done.label ?? "Action recorded"} · {dateText(done.at)}
                   {done.note && <span className="mt-1 block font-normal">{done.note}</span>}
                 </Notice>
               ) : (
                 <section className="card flex flex-col gap-3 p-4">
-                  <h2 className="font-bold">{t("riskc.what")}</h2>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(["verify", "assign"] as const).map((value) => (
+                  <div>
+                    <h2 className="font-bold">Supervisor Governance Action</h2>
+                    <p className="mt-0.5 text-xs text-muted">
+                      Worker self-assignment is disabled for ration discrepancy & collusion safeguards.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {RISK_RESOLUTION_ACTIONS.map((opt) => (
                       <button
-                        key={value}
+                        key={opt.value}
                         type="button"
-                        aria-pressed={how === value}
-                        className={`flex min-h-[56px] items-center justify-center gap-2 rounded-xl border-2 px-2 font-semibold ${
-                          how === value ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+                        aria-pressed={action === opt.value}
+                        className={`flex min-h-[52px] items-center gap-2 rounded-xl border-2 px-3 py-2 text-left text-sm font-semibold ${
+                          action === opt.value ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
                         }`}
-                        onClick={() => setHow(value)}
+                        onClick={() => setAction(opt.value)}
                       >
-                        <Icon name={value === "verify" ? "check" : "user"} size={20} />
-                        {t(value === "verify" ? "riskc.verify" : "check.assign")}
+                        <Icon name={opt.icon} size={18} />
+                        <span>{opt.label}</span>
                       </button>
                     ))}
                   </div>
-                  {how === "verify" && (
+                  {action && (
                     <>
-                      <PhotoProof label={t("riskc.photo")} value={photo} onChange={setPhoto} />
+                      {(action === "AUDIT_STOCK" || action === "MARK_RESOLVED") && (
+                        <PhotoProof label="Optional verification photo" value={photo} onChange={setPhoto} />
+                      )}
                       <label className="flex flex-col gap-1.5">
-                        <span className="font-semibold">{t("riskc.finding")}</span>
-                        <textarea className="field min-h-[80px] py-3" maxLength={300} value={note} onChange={(event) => setNote(event.target.value)} />
+                        <span className="font-semibold">Audit / verification note (required)</span>
+                        <textarea
+                          className="field min-h-[80px] py-3"
+                          maxLength={300}
+                          placeholder="Record verification findings, beneficiary call summary, or escalation details..."
+                          value={note}
+                          onChange={(event) => setNote(event.target.value)}
+                        />
                       </label>
                       <HoldButton
-                        label={t("riskc.verify_done")}
+                        label={chosenMeta?.label ?? "Submit Action"}
                         icon="check"
-                        disabled={!photo || note.trim().length < 3}
-                        onDone={() => {
-                          save({ how: "verify", at: new Date().toISOString(), note: note.trim() });
-                          toast(t("riskc.solved_toast"));
-                        }}
-                      />
-                    </>
-                  )}
-                  {how === "assign" && (
-                    <>
-                      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("note.to")}>
-                        {workers.map((one) => (
-                          <button
-                            key={one.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={worker === one.id}
-                            className={`flex min-h-[56px] flex-col items-start justify-center rounded-xl border-2 px-3 text-left ${
-                              worker === one.id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
-                            }`}
-                            onClick={() => setWorker(one.id)}
-                          >
-                            <span className="font-bold leading-tight">{one.name}</span>
-                            <span className="text-sm text-muted">{t(`roles.${one.role}`)}</span>
-                          </button>
-                        ))}
-                      </div>
-                      <label className="flex flex-col gap-1.5">
-                        <span className="font-semibold">{t("note.text")}</span>
-                        <textarea className="field min-h-[80px] py-3" maxLength={300} value={note} placeholder={t("riskc.task_example")} onChange={(event) => setNote(event.target.value)} />
-                      </label>
-                      <HoldButton
-                        label={t("riskc.assign_done")}
-                        icon="right"
-                        disabled={!worker}
-                        onDone={() => {
-                          const chosen = workers.find((one) => one.id === worker);
-                          if (!chosen) return;
-                          const text = note.trim() || t("riskc.task_default", { what: t(`risk.${item.indicator}`), subject });
-                          if (!saveNotes([{ id: newId("NOTE"), awc, text, due: null, at: new Date().toISOString(), from: user_id, done: false, to: chosen.id, toName: chosen.name }, ...readNotes()])) return;
-                          save({ how: "assign", at: new Date().toISOString(), note: text, worker: chosen.name });
-                          toast(t("riskc.assigned_toast", { name: chosen.name }));
-                        }}
+                        disabled={busy || note.trim().length < 3}
+                        onDone={() => void submitAction()}
                       />
                     </>
                   )}
@@ -1016,16 +1267,55 @@ const STATUS_TONE: Record<HandoverStatus, Tone> = {
 export function RationReportPage() {
   const { t } = useTranslation("common");
   const { user_id } = usePrincipal();
+  const toast = useToast();
   const [searchParams] = useSearchParams();
   const dateText = useDateText();
   const initialStatus = (searchParams.get("status") ?? "") as HandoverStatus | "";
   const [status, setStatus] = useState<HandoverStatus | "">(initialStatus);
+  const [openHandoverId, setOpenHandoverId] = useState<string | null>(null);
+  const [handoverAction, setHandoverAction] = useState<RiskResolutionAction>("AUDIT_STOCK");
+  const [handoverNote, setHandoverNote] = useState("");
+  const [savedChecks, setSavedChecks] = useState<Record<string, RiskCheck>>(() => readRiskChecks());
   const [kpi, reloadKpi] = useLoad(user_id, () =>
     apiClient.get<HandoverKpiResponse>("/api/v1/handovers/kpi"),
   );
   const [list, reloadList] = useLoad(`${user_id}:${status}`, () =>
     apiClient.get<HandoverListResponse>(`/api/v1/handovers?limit=50${status ? `&status=${status}` : ""}`),
   );
+  const [alertsRes] = useLoad(`${user_id}:fraud-alerts`, () =>
+    phase3Client.listFraudAlerts("OPEN").catch(() => [] as FraudAlertItem[]),
+  );
+  const openAlerts = alertsRes.state === "ok" ? alertsRes.data : [];
+
+  const saveHandoverAction = async (handoverId: string) => {
+    const trimmed = handoverNote.trim();
+    if (trimmed.length < 3) return;
+    const meta = RISK_RESOLUTION_ACTIONS.find((a) => a.value === handoverAction);
+    const label = meta?.label ?? handoverAction;
+    const matched = openAlerts.find((a) => a.handover_id === handoverId);
+    if (matched) {
+      await phase3Client
+        .resolveFraudAlert(matched.alert_id, {
+          resolution_how: "VERIFIED_IN_PERSON",
+          resolution_note: `[${label}] ${trimmed}`,
+        })
+        .catch(() => null);
+    }
+    const next = {
+      ...readRiskChecks(),
+      [`handover:${handoverId}`]: {
+        how: handoverAction,
+        label,
+        at: new Date().toISOString(),
+        note: trimmed,
+      },
+    };
+    if (!writeJson(RISK_KEY, next)) return;
+    setSavedChecks(next);
+    setOpenHandoverId(null);
+    setHandoverNote("");
+    toast(`${label} saved`);
+  };
 
   return (
     <OfficerScreen title={t("report.title")} backTo="/home">
@@ -1082,7 +1372,7 @@ export function RationReportPage() {
             ) : (
               (data.anti_collusion_indicators ?? []).map((item) => {
                 const key = riskKey(item);
-                const done = readRiskChecks()[key];
+                const done = savedChecks[key];
                 return (
                   <Link
                     key={key}
@@ -1092,7 +1382,7 @@ export function RationReportPage() {
                     <span className="flex items-center justify-between gap-2">
                       <span className="font-bold">{t(`risk.${item.indicator}`)}</span>
                       {done ? (
-                        <Tag tone="ok">{t(done.how === "verify" ? "riskc.solved" : "riskc.assigned_tag")}</Tag>
+                        <Tag tone="ok">{done.label ?? "Action recorded"}</Tag>
                       ) : (
                         <Tag tone={item.severity === "HIGH" ? "danger" : "warn"}>{t(`risk.${item.severity}`)}</Tag>
                       )}
@@ -1115,7 +1405,11 @@ export function RationReportPage() {
         {(data) => (
           <>
             {data.items.length === 0 && <Empty>{t("ration.none")}</Empty>}
-            {data.items.map((item) => (
+            {data.items.map((item) => {
+              const isDiscrepancy = item.status === "DISPUTED" || item.status === "FLAGGED_FOR_REVIEW";
+              const resolved = savedChecks[`handover:${item.handover_id}`];
+              const expanded = openHandoverId === item.handover_id;
+              return (
               <div key={item.handover_id} className="card flex min-h-[68px] flex-wrap items-center gap-2 px-4 py-2">
                 <span className="min-w-0 flex-1">
                   <span className="block break-words font-bold">{item.awc_id}</span>
@@ -1128,8 +1422,71 @@ export function RationReportPage() {
                 <span className="basis-full">
                   <RecordBadges item={item} />
                 </span>
+                {isDiscrepancy && (
+                  <div className="basis-full border-t border-line pt-2">
+                    {resolved ? (
+                      <p className="text-xs font-semibold text-ok">
+                        {resolved.label ?? "Resolved"}: {resolved.note}
+                      </p>
+                    ) : !expanded ? (
+                      <button
+                        type="button"
+                        className="btn-outline w-full text-sm"
+                        onClick={() => {
+                          setOpenHandoverId(item.handover_id);
+                          setHandoverAction("AUDIT_STOCK");
+                          setHandoverNote("");
+                        }}
+                      >
+                        Resolve Discrepancy
+                      </button>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        <label className="flex flex-col gap-1 text-xs font-semibold">
+                          <span>Supervisor Action</span>
+                          <select
+                            className="field text-sm"
+                            value={handoverAction}
+                            onChange={(e) => setHandoverAction(e.target.value as RiskResolutionAction)}
+                          >
+                            {RISK_RESOLUTION_ACTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <input
+                          type="text"
+                          className="field text-sm"
+                          placeholder="Audit note (required, min 3 chars)..."
+                          value={handoverNote}
+                          onChange={(e) => setHandoverNote(e.target.value)}
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            className="btn-outline flex-1 text-sm"
+                            onClick={() => setOpenHandoverId(null)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-primary flex-1 text-sm"
+                            disabled={handoverNote.trim().length < 3}
+                            onClick={() => void saveHandoverAction(item.handover_id)}
+                          >
+                            Save Action
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-            ))}
+              );
+            })}
           </>
         )}
       </LoadView>

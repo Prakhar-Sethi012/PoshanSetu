@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocalName } from "../../../i18n/names";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import avatar from "../../../assets/art/avatar-worker.jpg";
+import { apiClient } from "../../../api/client";
+import type { Principal } from "../../../api/types";
 import { homePathForRole, useAuth, usePrincipal } from "../../../core/auth/AuthContext";
 import { readJson, scopedKey, writeJson } from "../../../core/storage";
 import { TextField } from "../../../core/ui/forms";
@@ -22,7 +24,14 @@ interface Profile {
   photo: Photo | null;
 }
 
-type Owner = { role: string; user_id: string };
+type Owner = {
+  role: string;
+  user_id: string;
+  full_name?: string | null;
+  mobile_phone?: string | null;
+  address?: string | null;
+  abha_masked?: string | null;
+};
 
 function profileKey(owner: Owner) {
   return scopedKey(owner, "profile");
@@ -40,16 +49,26 @@ const NAMES: Record<string, string> = {
 
 /** The worker's own details, kept on this phone. */
 function readProfile(owner: Owner, address: string): Profile {
+  const stored = readJson<Partial<Profile>>(profileKey(owner), {});
+  const serverMobile = owner.mobile_phone?.replace(/\D/g, "").slice(-10) ?? "";
   const defaults: Profile = {
-    name: NAMES[owner.role] ?? owner.user_id,
-    mobile: "9876543210",
-    address,
-    abha: "",
+    name: owner.full_name || NAMES[owner.role] || owner.user_id,
+    mobile: serverMobile || (apiClient.getMode() === "live" ? "" : "9876543210"),
+    address: owner.address || address,
+    abha: owner.abha_masked || "",
     aadhaarLast4: "4821",
     photo: null,
   };
-  // Other pages may save only one part (the mobile number, say); the rest keeps its value.
-  return { ...defaults, ...readJson<Partial<Profile>>(profileKey(owner), {}) };
+  return {
+    ...defaults,
+    ...stored,
+    // Prefer live authenticated user's mobile & name over any older default fallback.
+    mobile:
+      apiClient.getMode() === "live"
+        ? serverMobile || defaults.mobile
+        : serverMobile || stored.mobile || defaults.mobile,
+    name: owner.full_name || stored.name || defaults.name,
+  };
 }
 
 function showMobile(mobile: string) {
@@ -70,15 +89,29 @@ const PLACE_KEY: Record<string, string> = {
   DPO: "district",
 };
 
-/** Details with their own update page (copied from the Stitch project "EXTRA"). */
-const UPDATE_PAGE: Record<string, string> = { mobile: "/profile/mobile", address: "/profile/address" };
+const LOCKED_STAFF_ROLES = new Set(["AWW", "ASHA", "SUPERVISOR", "PHC_MO", "CDPO", "DPO"]);
 
 export default function ProfilePage() {
   const local = useLocalName();
   const { t } = useTranslation("common");
   const principal = usePrincipal();
   const { logout } = useAuth();
-  const profile = readProfile(principal, t("profile.demo_address"));
+  const [liveMe, setLiveMe] = useState<Principal | null>(null);
+  useEffect(() => {
+    if (apiClient.getMode() !== "live") return;
+    let active = true;
+    void apiClient
+      .get<Principal>("/api/v1/auth/me")
+      .then((me) => {
+        if (active) setLiveMe(me);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [principal.user_id]);
+  const effectivePrincipal = liveMe ?? principal;
+  const profile = readProfile(effectivePrincipal, t("profile.demo_address"));
   const frontline = principal.role === "AWW" || principal.role === "ASHA";
   const place = [principal.awc_id ?? principal.phc_id ?? principal.sector_id ?? principal.block_id, principal.district_id]
     .filter(Boolean)
@@ -123,16 +156,11 @@ export default function ProfilePage() {
               <span className="min-w-0 flex-1">
                 <span className="block text-sm text-muted">{t(`profile.${item.key}`)}</span>
                 <span className="block break-words font-bold">{item.value}</span>
+                {LOCKED_STAFF_ROLES.has(principal.role) &&
+                  (item.key === "mobile" || item.key === "address") && (
+                    <span className="block text-xs text-muted">Managed by CDPO / Block Admin</span>
+                  )}
               </span>
-              {UPDATE_PAGE[item.key] && (
-                <Link
-                  to={UPDATE_PAGE[item.key]}
-                  className="tap shrink-0 font-semibold underline"
-                  aria-label={`${t("profile.update")}: ${t(`profile.${item.key}`)}`}
-                >
-                  {t("profile.update")}
-                </Link>
-              )}
             </div>
           ))}
         </div>
@@ -192,7 +220,22 @@ export function ProfileEditPage() {
   const principal = usePrincipal();
   const navigate = useNavigate();
   const toast = useToast();
-  const saved = readProfile(principal, t("profile.demo_address"));
+  const [liveMe, setLiveMe] = useState<Principal | null>(null);
+  useEffect(() => {
+    if (apiClient.getMode() !== "live") return;
+    let active = true;
+    void apiClient
+      .get<Principal>("/api/v1/auth/me")
+      .then((me) => {
+        if (active) setLiveMe(me);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [principal.user_id]);
+  const effectivePrincipal = liveMe ?? principal;
+  const saved = readProfile(effectivePrincipal, t("profile.demo_address"));
   const [photo, setPhoto] = useState<Photo | null>(saved.photo);
   const [name, setName] = useState(saved.name);
   const [abha, setAbha] = useState(saved.abha);
@@ -228,22 +271,19 @@ export function ProfileEditPage() {
         </section>
         <section className="card flex flex-col gap-4 p-4">
           <TextField label={`${t("profile.name")} *`} value={name} maxLength={80} error={err("name")} onChange={(event) => setName(event.target.value)} />
-          {/* Mobile (with an OTP) and address change only on their own pages. */}
+          {/* Registered Mobile Number & Assigned Centre/Address are managed centrally for staff. */}
           {(["mobile", "address"] as const).map((key) => (
-            <div key={key} className="flex items-center gap-3 rounded-xl border border-line px-3 py-2">
+            <div key={key} className="flex items-center gap-3 rounded-xl border border-line bg-base/40 px-3 py-2.5">
               <span className="min-w-0 flex-1">
                 <span className="block text-sm text-muted">{t(`profile.${key}`)}</span>
                 <span className="block break-words font-bold">
                   {key === "mobile" ? showMobile(saved.mobile) : saved.address || "—"}
                 </span>
+                <span className="mt-0.5 flex items-center gap-1 text-xs text-muted">
+                  <Icon name="lock" size={14} />
+                  Managed by CDPO / Block Admin
+                </span>
               </span>
-              <Link
-                to={UPDATE_PAGE[key]}
-                className="tap shrink-0 font-semibold underline"
-                aria-label={`${t("profile.update")}: ${t(`profile.${key}`)}`}
-              >
-                {t("profile.update")}
-              </Link>
             </div>
           ))}
           {frontline && (

@@ -192,6 +192,7 @@ export default function AshaCosignPage() {
                             kind="C"
                             label={t("ration.step1")}
                             value={childQr}
+                            allowPhoto={false}
                             onChange={(val) => {
                               setChildQr(val);
                               if (!selectedId) setSelectedId(activeItem.handover_id);

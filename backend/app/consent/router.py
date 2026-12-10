@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Body, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.consent.schemas import (
     ConsentGrantResponse,
     ConsentHistoryResponse,
+    ConsentRevokeRequest,
     InitiateOtpRequest,
     InitiateOtpResponse,
     OfflineWitnessConsentRequest,
@@ -53,13 +54,23 @@ async def offline_witness(
     return await _consent_service.record_offline_witness(db, principal, payload)
 
 
+@router.post("/{consent_id}/revoke/initiate-otp", response_model=InitiateOtpResponse)
+async def initiate_revoke_otp(
+    consent_id: str,
+    principal: ConsentAccessPrincipal,
+    db: AsyncSession = Depends(get_db),
+) -> InitiateOtpResponse:
+    return await _consent_service.initiate_revoke_otp(db, principal, consent_id)
+
+
 @router.post("/{consent_id}/revoke", response_model=ConsentGrantResponse)
 async def revoke_consent(
     consent_id: str,
     principal: ConsentAccessPrincipal,
+    payload: ConsentRevokeRequest | None = Body(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> ConsentGrantResponse:
-    return await _consent_service.revoke_consent(db, principal, consent_id)
+    return await _consent_service.revoke_consent(db, principal, consent_id, payload)
 
 
 @router.post("/{consent_id}/renew", response_model=ConsentGrantResponse)

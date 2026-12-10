@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
-import { getAccountabilityKpis, getCdpoBlockSummary } from "../../../api/phase4Client";
+import { getAccountabilityKpis, getCdpoBlockSummary, listCdpoAwcs } from "../../../api/phase4Client";
 import { phase3Client } from "../../../api/phase3Client";
+import type { AwcDirectoryItem } from "../../../api/phase4Types";
 import type { StockItemType, StockSummaryResponse } from "../../../api/phase3Types";
 import type {
   BlockSupplyForecast,
@@ -567,17 +568,41 @@ function resolveRowItems(
 export function StockPage() {
   const { t } = useTranslation("common");
   const { role, user_id } = usePrincipal();
+  const [awcs, setAwcs] = useState<AwcDirectoryItem[]>([]);
+  const [selectedAwc, setSelectedAwc] = useState("");
+  useEffect(() => {
+    if (role !== "CDPO") return;
+    void listCdpoAwcs().then(setAwcs).catch(() => setAwcs([]));
+  }, [role]);
   const url =
     role === "SUPERVISOR" ? "/api/v1/analytics/supply-forecast" : "/api/v1/analytics/supply-forecast/suppressed";
-  const [result, reload] = useLoad(user_id, async () => {
+  const [result, reload] = useLoad(`${user_id}:stock:${selectedAwc || "block"}`, async () => {
     const [rows, summary] = await Promise.all([
       apiClient.get<Forecast[]>(url),
-      phase3Client.getStockSummary().catch(() => null as StockSummaryResponse | null),
+      phase3Client.getStockSummary(selectedAwc || undefined).catch(() => null as StockSummaryResponse | null),
     ]);
     return { rows, summary };
   });
   return (
     <OfficerScreen title={t("stock.title")} backTo="/home">
+      {role === "CDPO" && (
+        <label className="card flex flex-col gap-1.5 p-4 text-sm font-semibold">
+          <span>Centre</span>
+          <select
+            aria-label="Centre"
+            className="field"
+            value={selectedAwc}
+            onChange={(e) => setSelectedAwc(e.target.value)}
+          >
+            <option value="">All block centres (Block store)</option>
+            {awcs.map((awc) => (
+              <option key={awc.awc_id} value={awc.awc_id}>
+                {awc.awc_id} — {awc.awc_name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <LoadView result={result} reload={reload}>
         {({ rows, summary }) => {
           const resolvedBlocks = rows.map((row, idx) => ({
@@ -652,6 +677,7 @@ export function StockPage() {
                             recommendedOrder={snap.recommended_order_qty}
                             need={snap.target_stock}
                             summary={summary}
+                            selectedAwc={selectedAwc || undefined}
                             onUpdated={reload}
                           />
                         )}
@@ -715,6 +741,7 @@ function StockFlow({
   recommendedOrder,
   need,
   summary,
+  selectedAwc,
   onUpdated,
 }: {
   itemType: StockItemType;
@@ -723,6 +750,7 @@ function StockFlow({
   recommendedOrder: SuppressedCount;
   need: SuppressedCount;
   summary: StockSummaryResponse | null;
+  selectedAwc?: string;
   onUpdated: () => void;
 }) {
   const { t } = useTranslation("common");
@@ -744,7 +772,11 @@ function StockFlow({
     if (!Number.isFinite(qty) || qty < 0) return;
     setBusy(true);
     try {
-      const res = await phase3Client.recordStockCount({ item_type: itemType, counted_qty: qty });
+      const res = await phase3Client.recordStockCount({
+        item_type: itemType,
+        counted_qty: qty,
+        awc_id: selectedAwc,
+      });
       toast(res.warning ?? t("stock.counted", { count: qty }));
       setCount("");
       onUpdated();
@@ -759,7 +791,11 @@ function StockFlow({
     if (orderQty <= 0) return;
     setBusy(true);
     try {
-      await phase3Client.createStockOrder({ item_type: itemType, requested_qty: orderQty });
+      await phase3Client.createStockOrder({
+        item_type: itemType,
+        requested_qty: orderQty,
+        awc_id: selectedAwc,
+      });
       toast(t("stock.ordered", { count: orderQty }));
       onUpdated();
     } catch {

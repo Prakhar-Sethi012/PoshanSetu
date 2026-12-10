@@ -1,0 +1,69 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-poshan}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-poshan_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-poshan_setu}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-poshan} -d ${POSTGRES_DB:-poshan_setu}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ENV: development
+      DATABASE_URL: postgresql+asyncpg://poshan:poshan_dev@postgres:5432/poshan_setu
+      APP_DATABASE_URL: postgresql+asyncpg://poshansetu_app:poshan_app_dev@postgres:5432/poshan_setu
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET_KEY: local-docker-poshansetu-jwt-secret-key-2026-x9k2
+      PII_ENCRYPTION_KEY: uPGWawUnzkxLqQE2n_X3mfxGe5nVb86mBgQh_Moi1m4=
+      QR_HMAC_SECRET: local-docker-qr-hmac-secret-key-2026-p4m8n2
+      ABHA_HMAC_SALT: local-docker-abha-hmac-salt-key-2026-t7v3k9
+      OTP_HMAC_SECRET: local-docker-otp-hmac-secret-key-2026-w5z1r6
+      PSEUDONYM_HMAC_SECRET: local-docker-pseudonym-hmac-secret-2026-q8y4
+      CORS_ORIGINS: http://localhost:3000,http://localhost:5173
+      AUTH_STUB_MODE: "false"
+      DEMO_TIME_WARP: "false"
+      MOCK_SMS: "false"
+      STAGING_MASTER_OTP: "123456"
+      AUTO_SEED_SANDBOXES: "true"
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_USE_MOCKS: "false"
+        VITE_API_BASE_URL: ""
+        VITE_API_MODE: live
+        VITE_ENV: development
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+
+volumes:
+  postgres_data:

@@ -1,8 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { MEMBER_ART } from "./familyArt";
 import { useLocalName } from "../../i18n/names";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
+import { apiClient } from "../../api/client";
+import { phase3Client } from "../../api/phase3Client";
 import infantArt from "../../assets/art/cat-infant.jpg";
 import pregnantArt from "../../assets/art/cat-pregnant.jpg";
 import lactatingArt from "../../assets/art/cat-lactating.jpg";
@@ -202,10 +204,30 @@ export function FamilyProfilePage() {
   const local = useLocalName();
   const { t } = useTranslation("common");
   const { navigate, toast } = useStitch();
-  const phone = familyPhone()?.replace(/^\+?91/, "") ?? "";
+  const [livePhone, setLivePhone] = useState<string | null>(null);
+  useEffect(() => {
+    if (apiClient.getMode() !== "live") return;
+    let active = true;
+    void phase3Client
+      .getBeneficiaryMe()
+      .then((me) => {
+        if (active && me.mobile_phone) setLivePhone(me.mobile_phone);
+        else if (active && me.phone_last4) setLivePhone(`XXXXXX${me.phone_last4}`);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, []);
+  const phone = (livePhone ?? familyPhone() ?? "").replace(/^\+?91/, "");
   const children = FAMILY_MEMBERS.map((member) => ({ pid: member.pid, name: member.name }));
+  const formattedPhone = phone
+    ? phone.length === 10
+      ? `+91 ${phone.slice(0, 5)} ${phone.slice(5)}`
+      : `+91 ${phone}`
+    : "—";
   const details: Array<{ key: string; icon: IconName; label: string; value: string; update?: string }> = [
-    { key: "mobile", icon: "phone", label: t("profile.mobile"), value: phone ? `+91 ${phone.slice(0, 5)} ${phone.slice(5)}` : "—", update: "/family/mobile" },
+    { key: "mobile", icon: "phone", label: t("profile.mobile"), value: formattedPhone, update: "/family/mobile" },
   ];
   const row = "flex min-h-[64px] items-center gap-3 px-4 font-semibold";
   return (

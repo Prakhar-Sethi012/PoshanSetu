@@ -30,6 +30,15 @@ class VerifyOtpRequest(BaseModel):
     otp: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
+class ConsentRevokeRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+    verification_mode: Literal["OTP", "OFFLINE_WITNESS", "BENEFICIARY_SELF"] | None = None
+    otp: str | None = Field(default=None, min_length=6, max_length=6, pattern=r"^\d{6}$")
+    guardian_present: bool | None = None
+    signature_payload_b64: str | None = Field(default=None, max_length=200_000)
+    signature_hash: str | None = Field(default=None, max_length=128)
+
+
 class OfflineWitnessConsentRequest(BaseModel):
     pseudonym_id: str = Field(min_length=4, max_length=64, pattern=_ID_PATTERN)
     phc_referral_sharing: bool = False

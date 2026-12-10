@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { SyncReminder } from "../MorePages";
 import { useTranslation } from "react-i18next";
 import beneficiaryArt from "../../../assets/art/role-beneficiary.jpg";
@@ -37,6 +37,7 @@ import {
 import { HoldButton, PhotoProof, type Photo } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
 import { intlLocale } from "../../../i18n/languages";
+import { namesOf } from "../people";
 import { TRACK_KINDS } from "./dailyTrack";
 import { summarizeWork, type WorkSummary } from "./dashboardSummary";
 import { fromDateKey, toDateKey } from "./dates";
@@ -69,6 +70,7 @@ export default function DashboardPage() {
   const [pendingRegs, setPendingRegs] = useState<AwwRegistrationRequestItem[]>([]);
   const [dueVaccines, setDueVaccines] = useState<DueImmunizationItem[]>([]);
   const [dueVaccineError, setDueVaccineError] = useState("");
+  const [childNames, setChildNames] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let active = true;
@@ -103,6 +105,13 @@ export default function DashboardPage() {
       setOpened(centreStatus);
       setDailyTrack(track);
       setPendingRegs(regs);
+      const nameMap: Record<string, string> = {};
+      for (const c of cases.items) {
+        if (c.pseudonym_id) {
+          nameMap[c.pseudonym_id] = namesOf(c).name;
+        }
+      }
+      setChildNames(nameMap);
       setLoad({ state: "ok", work: summarizeWork(cases, kpi, measured, today.slice(0, 7)) });
     } catch (error) {
       setLoad({ state: "error", key: errorKey(error) });
@@ -111,6 +120,9 @@ export default function DashboardPage() {
 
   useEffect(() => {
     void fetchWork();
+    const onSync = () => void fetchWork();
+    window.addEventListener("poshan:outbox-synced", onSync);
+    return () => window.removeEventListener("poshan:outbox-synced", onSync);
   }, [fetchWork]);
 
   const chooseOpen = async (value: boolean) => {
@@ -218,18 +230,30 @@ export default function DashboardPage() {
             <span className="rounded-full bg-brand-soft px-3 py-1 text-sm">{dueVaccines.length}</span>
           </h2>
           {dueVaccineError && <p role="alert" className="text-sm text-danger">{dueVaccineError}</p>}
-          {dueVaccines.slice(0, 5).map((item) => (
-            <Link key={item.immunization_id} to={`/child/${encodeURIComponent(item.pseudonym_id)}`}
-              className="flex min-h-[48px] items-center justify-between gap-2 border-t border-line pt-2 text-sm">
-              <span className="min-w-0">
-                <span className="block font-bold">{item.vaccine_code} · {item.awc_id}</span>
-                <span className="text-muted">{item.due_date} · {item.pseudonym_id}</span>
-              </span>
-              <span className={`shrink-0 rounded-full px-2 py-1 text-xs font-bold ${item.is_overdue ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900"}`}>
-                {item.is_overdue ? "Overdue" : item.status}
-              </span>
-            </Link>
-          ))}
+          {dueVaccines.slice(0, 5).map((item) => {
+            const displayName = childNames[item.pseudonym_id] ?? item.pseudonym_id;
+            return (
+              <Link
+                key={item.immunization_id}
+                to={`/children/${encodeURIComponent(item.pseudonym_id)}/immunizations`}
+                className="flex min-h-[52px] items-center justify-between gap-2 border-t border-line pt-2 text-sm"
+              >
+                <span className="min-w-0">
+                  <span className="block font-bold text-ink">{displayName}</span>
+                  <span className="block text-xs text-muted">
+                    {item.vaccine_code} · Due {item.due_date}
+                  </span>
+                </span>
+                <span
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${
+                    item.is_overdue ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900"
+                  }`}
+                >
+                  {item.is_overdue ? "Overdue" : "Due Soon"}
+                </span>
+              </Link>
+            );
+          })}
           {dueVaccines.length === 0 && !dueVaccineError && <p className="text-sm text-muted">No vaccines are due in this period.</p>}
         </section>
 
@@ -306,8 +330,6 @@ export default function DashboardPage() {
           })}
         </div>
 
-        <SectionTitle icon="home">{t("dash.field")}</SectionTitle>
-        {load.state === "loading" && <p role="status">{t("ui.loading")}</p>}
         {load.state === "error" && (
           <div role="alert" className="card flex flex-col gap-3 p-4">
             <p className="font-semibold text-danger">{t(load.key, { ns: "errors" })}</p>
@@ -316,70 +338,30 @@ export default function DashboardPage() {
             </button>
           </div>
         )}
-        {load.state === "ok" && (
-          <>
-            <WorkRow
-              icon="heart"
-              title={t("dash.visits")}
-              subtitle={t("dash.visits_sub", { count: load.work.followUps })}
-              badge={load.work.followUps > 0 && t("dash.due_badge", { count: load.work.followUps })}
-              to="/visits"
-            />
-            <WorkRow
-              icon="scale"
-              title={t("dash.growth")}
-              subtitle={t("dash.growth_sub", { count: load.work.measured })}
-              badge={load.work.sam > 0 && t("dash.sam_badge", { count: load.work.sam })}
-              to="/growth"
-            />
-            <WorkRow
-              icon="box"
-              title={t("dash.ration")}
-              subtitle={t("dash.ration_sub", {
-                verified: load.work.verified,
-                pending: load.work.pending,
-              })}
-              badge={false}
-              to="/ration"
-            />
-          </>
-        )}
       </Main>
     </Screen>
   );
 }
 
-interface WorkRowProps {
-  icon: IconName;
-  title: string;
-  subtitle: string;
-  badge: ReactNode;
-  to: string;
+function resolveTaskRoute(item: WorkerTaskResponse): string {
+  if (item.case_id) return `/cases/${encodeURIComponent(item.case_id)}`;
+  const text = item.note_text.toLowerCase();
+  if (/ration|thr|stock|sachet/.test(text)) return "/ration";
+  if (/measur|weigh|growth|height|muac/.test(text)) return "/growth";
+  if (/visit|home|follow/.test(text)) return "/visits";
+  if (/daily|snack|meal|attendance/.test(text)) return "/daily-track";
+  if (/immun|vaccin/.test(text)) return "/beneficiaries";
+  return "/worklist";
 }
 
-function WorkRow({ icon, title, subtitle, badge, to }: WorkRowProps) {
-  return (
-    <Link to={to} className="card flex min-h-[76px] items-center gap-3 p-3">
-      <span className="rounded-xl bg-brand-soft p-3">
-        <Icon name={icon} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block font-bold">{title}</span>
-        <span className="block text-sm text-muted">{subtitle}</span>
-      </span>
-      {badge && (
-        <span className="rounded-lg bg-coral px-2 py-1 text-sm font-bold text-white">{badge}</span>
-      )}
-      <Icon name="right" size={20} />
-    </Link>
-  );
-}
-
-/** Notes and tasks the supervisor sent to this centre; the worker ticks them off when done. */
+/** Notes and tasks the supervisor sent to this centre; the worker confirms with a note when done. */
 function SupervisorNotes() {
   const { t } = useTranslation("common");
   const toast = useToast();
   const [notes, setNotes] = useState<WorkerTaskResponse[]>([]);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [completionNote, setCompletionNote] = useState("");
+  const [savingId, setSavingId] = useState<string | null>(null);
 
   useEffect(() => {
     void phase3Client
@@ -391,36 +373,92 @@ function SupervisorNotes() {
   if (notes.length === 0) return null;
 
   const done = async (id: string) => {
+    if (completionNote.trim().length < 3) {
+      toast("Please enter a short completion note (at least 3 characters)");
+      return;
+    }
+    setSavingId(id);
     try {
       await phase3Client.markWorkerTaskDone(id);
       setNotes((prev) => prev.filter((item) => item.task_id !== id));
+      setConfirmingId(null);
+      setCompletionNote("");
       toast(t("note.marked_done"));
     } catch {
       toast(t("note.marked_done"));
+    } finally {
+      setSavingId(null);
     }
   };
 
   return (
-    <section className="card flex flex-col gap-2 border-l-4 border-l-brand-dark p-4">
+    <section className="card flex flex-col gap-3 border-l-4 border-l-brand-dark p-4">
       <h2 className="flex items-center gap-2 font-bold">
         <Icon name="list" size={20} />
         {t("note.from_supervisor")}
       </h2>
       {notes.map((item) => (
-        <div key={item.task_id} className="flex items-start gap-3 border-t border-line pt-2">
-          <span className="min-w-0 flex-1">
-            <span className="block break-words">{item.note_text}</span>
-            {item.due_date && (
-              <span className="text-sm text-muted">{t("note.by_date", { date: item.due_date })}</span>
-            )}
-          </span>
-          <button
-            type="button"
-            className="min-h-[40px] shrink-0 rounded-lg border-2 border-brand-dark px-3 text-sm font-bold"
-            onClick={() => void done(item.task_id)}
-          >
-            {t("note.mark_done")}
-          </button>
+        <div key={item.task_id} className="flex flex-col gap-2 border-t border-line pt-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="break-words font-semibold text-ink">{item.note_text}</p>
+              <p className="mt-0.5 text-xs font-semibold text-muted">
+                {item.due_date ? t("note.by_date", { date: item.due_date }) : "Due: Today"}
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-col items-end gap-1.5 sm:flex-row">
+              <Link
+                to={resolveTaskRoute(item)}
+                className="flex min-h-[38px] items-center gap-1 rounded-lg bg-brand-soft px-3 text-xs font-bold text-brand-dark"
+              >
+                Open Task →
+              </Link>
+              <button
+                type="button"
+                className="min-h-[38px] rounded-lg border-2 border-brand-dark px-3 text-xs font-bold text-ink"
+                onClick={() => {
+                  setConfirmingId(confirmingId === item.task_id ? null : item.task_id);
+                  setCompletionNote("");
+                }}
+              >
+                {t("note.mark_done")}
+              </button>
+            </div>
+          </div>
+          {confirmingId === item.task_id && (
+            <div className="flex flex-col gap-2 rounded-xl border border-line bg-base/50 p-3">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-ink">
+                Completion confirmation note (required)
+                <input
+                  type="text"
+                  className="field min-h-[40px]"
+                  placeholder="e.g. Home visit completed and weight logged"
+                  value={completionNote}
+                  onChange={(e) => setCompletionNote(e.target.value)}
+                />
+              </label>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={savingId === item.task_id || completionNote.trim().length < 3}
+                  className="min-h-[38px] flex-1 rounded-lg bg-brand-dark px-3 text-xs font-bold text-white disabled:opacity-50"
+                  onClick={() => void done(item.task_id)}
+                >
+                  Confirm Done
+                </button>
+                <button
+                  type="button"
+                  className="min-h-[38px] rounded-lg border border-line bg-card px-3 text-xs font-semibold"
+                  onClick={() => {
+                    setConfirmingId(null);
+                    setCompletionNote("");
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       ))}
     </section>

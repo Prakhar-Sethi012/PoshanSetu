@@ -1,0 +1,9 @@
+.venv/
+venv/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.log
+data/media_store/
+.env
+.env.*

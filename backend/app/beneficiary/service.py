@@ -14,6 +14,7 @@ from app.auth.models import OtpChallenge
 from app.auth.otp_store import (
     AuthOtpStore,
     hash_auth_otp,
+    hash_phone_identifier,
     is_staging_master_otp_match,
     send_otp_sms,
     verify_auth_otp_hash,
@@ -33,10 +34,12 @@ from app.beneficiary.schemas import (
     BeneficiaryAuthResponse,
     BeneficiaryDashboardResponse,
     BeneficiaryDpdpEraseRequest,
+    BeneficiaryForgotMpinInitiateRequest,
     BeneficiaryLoginRequest,
     BeneficiaryProfileResponse,
     BeneficiaryProfileUpdateRequest,
     BeneficiaryRegisterAccountRequest,
+    BeneficiaryResetMpinRequest,
     FamilyRegistrationCreateRequest,
     FamilyRegistrationResponse,
     FrsEnrollRequest,
@@ -91,6 +94,17 @@ def _normalize_phone(raw: str) -> str:
 def _hmac_phone(phone10: str) -> str:
     secret = get_settings().pseudonym_hmac_secret.encode("utf-8")
     return hmac.new(secret, f"phone:{phone10}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _safe_decrypt_phone(enc: bytes | str | None, last4: str) -> str | None:
+    if not enc:
+        return None
+    try:
+        raw = decrypt_pii(enc)
+        digits = re.sub(r"\D", "", raw)
+        return digits[-10:] if len(digits) >= 10 else raw
+    except Exception:
+        return f"XXXXXX{last4}" if last4 else None
 
 
 def _should_show_debug_otp() -> bool:
@@ -229,10 +243,95 @@ class BeneficiaryService:
             expires_in=expires_in,
             account_id=account.account_id,
             phone_last4=account.phone_last4,
+            mobile_phone=_safe_decrypt_phone(account.phone_enc, account.phone_last4) or phone10,
             preferred_locale=account.preferred_locale,
             sms_prefs=dict(account.sms_prefs_json or {}),
             members=members,
         )
+
+    async def initiate_forgot_mpin(
+        self, db: AsyncSession, req: BeneficiaryForgotMpinInitiateRequest
+    ) -> OtpChallengeResponse:
+        phone10 = _normalize_phone(req.phone)
+        phone_hmac = _hmac_phone(phone10)
+        await set_system_rls_context(db)
+        account = await db.scalar(
+            select(BeneficiaryAuthAccount).where(
+                BeneficiaryAuthAccount.phone_hmac == phone_hmac,
+                BeneficiaryAuthAccount.is_active.is_(True),
+            )
+        )
+        if account is None:
+            return OtpChallengeResponse(otp_sent=True, debug_otp=None)
+
+        await self._otp_store.assert_and_mark_cooldown("ben_reset_mpin", phone10)
+        otp = f"{secrets.randbelow(900000) + 100000}"
+        await self._otp_store.set_pending_otp(
+            "ben_reset_mpin",
+            phone10,
+            {"otp_hash": hash_auth_otp("ben_reset_mpin", phone10, otp), "account_id": account.account_id},
+            target_phone=phone10,
+            db=db,
+        )
+        await send_otp_sms(phone10, otp, "PASSWORD_RESET")
+        await log_audit_event(
+            db,
+            actor_id=account.account_id,
+            action="BENEFICIARY_MPIN_RESET_OTP_SENT",
+            target_id=account.account_id,
+            payload={"phone_last4": account.phone_last4},
+        )
+        await db.commit()
+        return OtpChallengeResponse(
+            otp_sent=True,
+            debug_otp=otp if _should_show_debug_otp() else None,
+        )
+
+    async def reset_mpin(
+        self, db: AsyncSession, req: BeneficiaryResetMpinRequest
+    ) -> dict[str, str]:
+        phone10 = _normalize_phone(req.phone)
+        phone_hmac = _hmac_phone(phone10)
+        await set_system_rls_context(db)
+        account = await db.scalar(
+            select(BeneficiaryAuthAccount).where(
+                BeneficiaryAuthAccount.phone_hmac == phone_hmac,
+                BeneficiaryAuthAccount.is_active.is_(True),
+            )
+        )
+        master_ok = is_staging_master_otp_match(req.otp)
+        pending = await self._otp_store.get_pending_otp("ben_reset_mpin", phone10, db=db)
+        if account is None or (
+            not master_ok
+            and (
+                not pending
+                or not verify_auth_otp_hash(
+                    "ben_reset_mpin", phone10, req.otp, str(pending.get("otp_hash", ""))
+                )
+            )
+        ):
+            attempts = await self._otp_store.record_failed_attempt("ben_reset_mpin", phone10, db=db)
+            if attempts >= 5:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many invalid MPIN reset OTP attempts; request a new OTP",
+                )
+            raise HTTPException(status_code=400, detail="Invalid or expired MPIN reset OTP")
+
+        new_hash, new_salt = hash_mpin(req.new_mpin)
+        account.mpin_hash = new_hash
+        account.mpin_salt = new_salt
+        account.updated_at = get_now()
+        await self._otp_store.delete_pending_otp("ben_reset_mpin", phone10, db=db)
+        await log_audit_event(
+            db,
+            actor_id=account.account_id,
+            action="BENEFICIARY_MPIN_RESET",
+            target_id=account.account_id,
+            payload={"phone_last4": account.phone_last4},
+        )
+        await db.commit()
+        return {"account_id": account.account_id, "status": "reset"}
 
     async def initiate_register_otp(self, phone: str) -> OtpChallengeResponse:
         phone10 = _normalize_phone(phone)
@@ -345,6 +444,7 @@ class BeneficiaryService:
             expires_in=expires_in,
             account_id=account.account_id,
             phone_last4=account.phone_last4,
+            mobile_phone=phone10,
             preferred_locale=account.preferred_locale,
             sms_prefs=dict(account.sms_prefs_json or {}),
             members=members,
@@ -365,6 +465,7 @@ class BeneficiaryService:
         return BeneficiaryProfileResponse(
             account_id=account.account_id,
             phone_last4=account.phone_last4,
+            mobile_phone=_safe_decrypt_phone(account.phone_enc, account.phone_last4),
             preferred_locale=account.preferred_locale,
             sms_prefs=dict(account.sms_prefs_json or {}),
             members=members,
@@ -428,9 +529,13 @@ class BeneficiaryService:
     ) -> BeneficiaryProfileResponse:
         phone10 = _normalize_phone(req.new_phone)
         key = f"{principal.user_id}:{phone10}"
+        master_ok = is_staging_master_otp_match(req.otp)
         pending = await self._otp_store.get_pending_otp("ben_mob", key, db=db)
-        if not pending or not verify_auth_otp_hash(
-            "ben_mob", key, req.otp, str(pending.get("otp_hash", ""))
+        if not master_ok and (
+            not pending
+            or not verify_auth_otp_hash(
+                "ben_mob", key, req.otp, str(pending.get("otp_hash", ""))
+            )
         ):
             raise HTTPException(status_code=401, detail="Invalid or expired OTP")
         await self._otp_store.delete_pending_otp("ben_mob", key, db=db)
@@ -1102,11 +1207,20 @@ class BeneficiaryService:
                 )
             ).all()
         )
+        phone_hmacs: set[str] = set()
+        if account is not None:
+            if account.phone_hmac:
+                phone_hmacs.add(account.phone_hmac)
+            decrypted_phone = _safe_decrypt_phone(account.phone_enc, "")
+            normalized_hmac = hash_phone_identifier(decrypted_phone)
+            if normalized_hmac:
+                phone_hmacs.add(normalized_hmac)
+
         scope_clauses = []
         if member_pids:
             scope_clauses.append(OtpChallenge.beneficiary_id.in_(member_pids))
-        if account is not None and account.phone_hmac:
-            scope_clauses.append(OtpChallenge.target_phone == account.phone_hmac)
+        if phone_hmacs:
+            scope_clauses.append(OtpChallenge.target_phone.in_(tuple(phone_hmacs)))
         if not scope_clauses:
             return []
 
@@ -1118,12 +1232,21 @@ class BeneficiaryService:
                     OtpChallenge.consumed_at.is_(None),
                     OtpChallenge.expires_at > now,
                     OtpChallenge.code.is_not(None),
-                    OtpChallenge.purpose.in_(("DPDP_CONSENT", "HANDOVER_CONFIRM")),
+                    OtpChallenge.purpose.in_(
+                        ("DPDP_CONSENT", "DPDP_REVOKE", "HANDOVER_CONFIRM")
+                    ),
                     or_(*scope_clauses),
                 )
                 .order_by(OtpChallenge.created_at.desc())
             )
         ).all()
+        member_pid_set = set(member_pids)
+        filtered = [
+            row
+            for row in rows
+            if (row.beneficiary_id and row.beneficiary_id in member_pid_set)
+            or (row.target_phone and row.target_phone in phone_hmacs)
+        ]
         return [
             ActiveOtpItem(
                 purpose=row.purpose,
@@ -1131,5 +1254,5 @@ class BeneficiaryService:
                 requested_by=row.requested_by_awc or "Anganwadi Centre",
                 expires_at=row.expires_at,
             )
-            for row in rows
+            for row in filtered
         ]

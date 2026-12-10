@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -16,6 +16,14 @@ from app.quality.validators import MeasurementInput, compute_age_months
 from app.shared.clinical_dto import EvaluatedMeasurementDTO
 from app.shared.clock import get_now
 from app.shared.enums import CareLevel, ClinicalFlag, EvaluationSourceType, QualityStatus
+
+_IST_OFFSET = timedelta(hours=5, minutes=30)
+
+
+def effective_local_today(now_utc: datetime | None = None) -> date:
+    """Return today's date allowing IST (+05:30) client dates during UTC evening overlap."""
+    ref = now_utc or get_now()
+    return max(ref.date(), (ref + _IST_OFFSET).date())
 
 _ID_PATTERN = r"^[A-Za-z0-9_.:-]+$"
 
@@ -55,7 +63,7 @@ class ClinicalEvaluateApiRequest(ClinicalMeasurementRequest):
 
     @model_validator(mode="after")
     def _validate_clinical_dates_and_age(self) -> "ClinicalEvaluateApiRequest":
-        today = get_now().date()
+        today = effective_local_today()
         if self.measurement_date > today:
             raise ValueError("measurement_date cannot be in the future")
         if self.dob > self.measurement_date:

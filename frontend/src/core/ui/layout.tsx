@@ -102,7 +102,10 @@ export function LanguageSelect({ onHeader = true }: { onHeader?: boolean }) {
   const toast = useToast();
   const pill = onHeader ? "border-white text-white" : "border-line text-ink";
   return (
-    <span className={`relative flex h-10 min-w-[64px] items-center justify-center gap-1 rounded-full border px-3 font-bold ${pill}`}>
+    <span
+      data-no-translate="true"
+      className={`relative flex h-10 min-w-[64px] items-center justify-center gap-1 rounded-full border px-3 font-bold ${pill}`}
+    >
       <Icon name="translate" size={18} />
       <span aria-hidden="true">{shortName(language)}</span>
       <select

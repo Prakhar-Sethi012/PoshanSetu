@@ -55,6 +55,7 @@ function DaySheet({ date, today, onDate }: DaySheetProps) {
   const [verified, setVerified] = useState<Record<string, VerifyState>>({});
   const [open, setOpen] = useState<string | null>(null);
   const [code, setCode] = useState("");
+  const [parentConfirmed, setParentConfirmed] = useState(false);
 
   const loadDay = useCallback(async () => {
     setLoading(true);
@@ -263,6 +264,9 @@ function DaySheet({ date, today, onDate }: DaySheetProps) {
         </div>
       </Header>
       <Main>
+        <Notice tone="grey" icon="help">
+          Showing children aged 3–6 years enrolled for daily preschool snacks &amp; hot meals (under-3s receive Take-Home Ration).
+        </Notice>
         <div className="grid grid-cols-3 gap-2" role="tablist">
           {TRACK_KINDS.map((item) => {
             const itemSum = countFor(item);
@@ -359,6 +363,7 @@ function DaySheet({ date, today, onDate }: DaySheetProps) {
                                 open === child.pseudonym_id ? null : child.pseudonym_id,
                               );
                               setCode("");
+                              setParentConfirmed(false);
                             }}
                           >
                             <Icon name="id" size={16} />
@@ -390,10 +395,23 @@ function DaySheet({ date, today, onDate }: DaySheetProps) {
                         {t("daily.card_ok")}
                       </button>
                       <p className="text-center text-sm text-muted">{t("daily.or")}</p>
+                      <label className="flex items-start gap-2 rounded-xl border border-line bg-base/40 p-2.5 text-sm font-semibold">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 h-5 w-5"
+                          checked={parentConfirmed}
+                          onChange={(e) => setParentConfirmed(e.target.checked)}
+                        />
+                        <span>Confirm parent or guardian is physically present with {child.child_name}</span>
+                      </label>
                       <HoldButton
                         label={t("daily.parent_ok")}
                         icon="people"
-                        onDone={() => verify(child.pseudonym_id, "PARENT")}
+                        disabled={!parentConfirmed}
+                        onDone={() => {
+                          setParentConfirmed(false);
+                          verify(child.pseudonym_id, "PARENT");
+                        }}
                       />
                     </div>
                   )}
@@ -407,8 +425,8 @@ function DaySheet({ date, today, onDate }: DaySheetProps) {
           <div className="sticky bottom-[60px] -mx-4 border-t border-line bg-card p-4">
             <button
               type="button"
-              className="btn-primary"
-              disabled={saving}
+              className="btn-primary disabled:opacity-50"
+              disabled={saving || !dirty}
               onClick={() => void save()}
             >
               {t("daily.save")}

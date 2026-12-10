@@ -42,6 +42,7 @@ import SettingsPage from "./portals/frontline/aww/SettingsPage";
 import WomanPage from "./portals/frontline/aww/WomanPage";
 import { CasePage, CloseCasePage, ReferralPage, VisitPage } from "./portals/frontline/CasePages";
 import { ChildCardPage, ChildProfilePage, FindAbhaPage, VerifyPage } from "./portals/frontline/ChildPages";
+import { UipSchedulePage } from "./portals/frontline/UipSchedulePage";
 import ConsentPage from "./portals/frontline/ConsentPage";
 import { GrowthChildPage, GrowthPage } from "./portals/frontline/GrowthPages";
 import { NewbornPage, PregnantPage } from "./portals/frontline/MaternalPages";
@@ -173,6 +174,7 @@ export default function App() {
         <Route path="/family/qr" element={<FamilyOnly><FamilyQrPage /></FamilyOnly>} />
         <Route path="/family/verify" element={<FamilyOnly><FamilyVerifyPage /></FamilyOnly>} />
         <Route path="/family/consent" element={<FamilyOnly><FamilyConsentPage /></FamilyOnly>} />
+        <Route path="/family/children/:pid/immunizations" element={<FamilyOnly><UipSchedulePage /></FamilyOnly>} />
         <Route path="/family/profile" element={<FamilyOnly><FamilyProfilePage /></FamilyOnly>} />
         <Route path="/family/mobile" element={<FamilyOnly><UpdateMobilePage /></FamilyOnly>} />
         <Route path="/family/help" element={<FamilyHelpPage />} />
@@ -211,14 +213,14 @@ export default function App() {
           <Route path="/same-child/:reviewId" element={<SameChildCheckPage />} />
           <Route path="/upload" element={<UploadPage />} />
           <Route path="/ration-report" element={<RationReportPage />} />
-          <Route path="/centre-report" element={<CentreReportListPage />} />
-          <Route path="/centre-report/:awc" element={<CentreReportPage />} />
-          <Route path="/centre-visit/:awc" element={<CentreVisitPage />} />
-          <Route path="/centre-compare" element={<CompareCentresPage />} />
         </Route>
         <Route element={<RoleOnly roles={["SUPERVISOR", "CDPO", "DPO"]} />}>
           <Route path="/quality" element={<QualityPage />} />
           <Route path="/stock" element={<StockPage />} />
+          <Route path="/centre-report" element={<CentreReportListPage />} />
+          <Route path="/centre-report/:awc" element={<CentreReportPage />} />
+          <Route path="/centre-visit/:awc" element={<CentreVisitPage />} />
+          <Route path="/centre-compare" element={<CompareCentresPage />} />
         </Route>
         <Route element={<RoleOnly roles={["CDPO"]} />}>
           <Route path="/summary" element={<OversightPage />} />
@@ -233,6 +235,8 @@ export default function App() {
         </Route>
         <Route element={<RoleOnly roles={FRONTLINE} />}>
           <Route path="/child/:pid" element={<ChildProfilePage />} />
+          <Route path="/child/:pid/immunizations" element={<UipSchedulePage />} />
+          <Route path="/children/:pid/immunizations" element={<UipSchedulePage />} />
           <Route path="/child/:pid/card" element={<ChildCardPage />} />
           <Route path="/child/:pid/consent" element={<ConsentPage />} />
           <Route path="/child/:pid/verify" element={<VerifyPage />} />

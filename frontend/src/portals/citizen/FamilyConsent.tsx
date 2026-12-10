@@ -1,10 +1,10 @@
-import { useWords } from "../../core/ui/stitch";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiClient } from "../../api/client";
 import { phase3Client } from "../../api/phase3Client";
 import type { HouseholdMemberSummary } from "../../api/phase3Types";
 import type { ConsentGrantsPayload, ConsentHistoryResponse, InitiateOtpResponse } from "../../api/types";
+import { ActiveOtpCard } from "../../components/ActiveOtpCard";
 import { useSettings } from "../../core/settings/SettingsContext";
 import { Notice, Tag } from "../../core/ui/forms";
 import { Icon } from "../../core/ui/Icon";
@@ -47,6 +47,7 @@ export function FamilyConsentPage() {
     <Screen>
       <Header title={t("fconsent.title")} backTo="/family/services" action={<LanguageSelect />} />
       <Main>
+        <ActiveOtpCard />
         <Notice tone="grey" icon="shield">
           <p>{t("fconsent.you_decide")}</p>
           <p className="mt-1 font-normal">{t("fconsent.core")}</p>
@@ -101,7 +102,6 @@ function ChildConsent({ pid }: { pid: string }) {
           ) : (
             <History items={data.history} />
           )}
-          <DpdpWithdrawSection grant={data.active_consent} onDone={reload} />
         </>
       )}
     </LoadView>
@@ -195,12 +195,14 @@ function Change({ pid, current, reload }: { pid: string; current: ConsentGrantsP
           guardian_phone: phone ? `+91${phone}` : null,
         }),
       );
+      window.dispatchEvent(new CustomEvent("poshan:active-otp-changed"));
     });
 
   const confirm = () => {
     if (!/^\d{6}$/.test(otp)) return step.setErrorKey("otp");
     void step.run(async () => {
       await apiClient.post("/api/v1/consent/verify", { pseudonym_id: pid, otp });
+      window.dispatchEvent(new CustomEvent("poshan:active-otp-changed"));
       toast(t("consent.saved"));
       setSent(null);
       setOtp("");
@@ -294,66 +296,5 @@ function History({ items }: { items: ConsentGrantsPayload[] }) {
         </div>
       ))}
     </div>
-  );
-}
-
-/** Under DPDP the family takes back consent straight away: no request, no waiting for approval. */
-function DpdpWithdrawSection({ grant, onDone }: { grant: ConsentGrantsPayload | null; onDone: () => void }) {
-  const toast = useToast();
-  const x = useWords();
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const withdraw = async () => {
-    if (!grant) return;
-    setBusy(true);
-    try {
-      await apiClient.post(`/api/v1/consent/${encodeURIComponent(grant.consent_id)}/revoke`);
-      toast(x("Consent taken back."));
-      setConfirming(false);
-      onDone();
-    } catch {
-      toast(x("Could not take back consent. Please try again."));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <section className="card flex flex-col gap-3 border-l-4 border-l-danger p-4">
-      <h3 className="font-bold text-danger">{x("Take back consent (DPDP)")}</h3>
-      {!grant ? (
-        <p className="text-sm text-muted">{x("No consent is given now.")}</p>
-      ) : !confirming ? (
-        <button
-          type="button"
-          className="min-h-[44px] rounded-xl border border-danger px-3 text-sm font-bold text-danger"
-          onClick={() => setConfirming(true)}
-        >
-          {x("Take back consent now")}
-        </button>
-      ) : (
-        <div className="flex flex-col gap-2">
-          <p className="text-sm text-muted">{x("Your child's information will stop being shared right away. Food, weighing and check-ups continue.")}</p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="min-h-[44px] flex-1 rounded-lg border border-line px-3 text-sm font-bold"
-              onClick={() => setConfirming(false)}
-            >
-              {x("Cancel")}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              className="min-h-[44px] flex-1 rounded-lg bg-danger px-3 text-sm font-bold text-white disabled:opacity-50"
-              onClick={() => void withdraw()}
-            >
-              {x("Yes, take back")}
-            </button>
-          </div>
-        </div>
-      )}
-    </section>
   );
 }

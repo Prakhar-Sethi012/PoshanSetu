@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { apiClient, ApiError } from "../../api/client";
 import type {
   BeneficiaryDetailNamedResponse,
@@ -8,11 +8,12 @@ import type {
   QualityEvaluationResult,
 } from "../../api/types";
 import { usePrincipal } from "../../core/auth/AuthContext";
-import { newEventId, saveEvent, type OutboxState } from "../../core/outbox";
+import { discardOutboxItem, newEventId, saveEventOutcome, type OutboxState } from "../../core/outbox";
 import { CheckRow, DangerSigns, Choices, Notice, PersonCard, readNumber, Row, Tag, TextField } from "../../core/ui/forms";
 import { Icon, type IconName } from "../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
+import { useToast } from "../../core/ui/Toast";
 import { PhotoProof, type Photo } from "../../core/ui/proof";
 import { ageInMonths, toDateKey } from "./aww/dates";
 import { fetchChild, useChildId } from "./ChildPages";
@@ -54,13 +55,19 @@ export function useSigns() {
 export function MeasurePage() {
   const { t } = useTranslation("common");
   const { pid, path } = useChildId();
+  const [searchParams] = useSearchParams();
+  const caseId = searchParams.get("case") ?? "";
   const [result, reload] = useLoad(pid, () => fetchChild(path));
   return (
     <Screen nav>
-      <Header title={t("measure.title")} backTo={`/child/${path}`} action={<LanguageSelect />} />
+      <Header
+        title={t("measure.title")}
+        backTo={caseId ? `/cases/${encodeURIComponent(caseId)}` : `/child/${path}`}
+        action={<LanguageSelect />}
+      />
       <Main>
         <LoadView result={result} reload={reload}>
-          {(child) => <MeasureForm key={child.pseudonym_id} child={child} path={path} />}
+          {(child) => <MeasureForm key={child.pseudonym_id} child={child} path={path} caseId={caseId} />}
         </LoadView>
       </Main>
     </Screen>
@@ -71,15 +78,25 @@ type Outcome =
   | { kind: "flagged"; cause: string | null; save: () => Promise<void> }
   | { kind: "done"; evaluation: EvaluatedMeasurement | null; saved: OutboxState };
 
-function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; path: string }) {
+function MeasureForm({
+  child,
+  path,
+  caseId,
+}: {
+  child: BeneficiaryDetailNamedResponse;
+  path: string;
+  caseId: string;
+}) {
   const { t } = useTranslation(["common", "errors"]);
   const principal = usePrincipal();
+  const toast = useToast();
   const { state } = useLocation() as { state: { prefill?: Prefill } | null };
   const pre = state?.prefill ?? {};
   const today = toDateKey(new Date());
   const months = ageInMonths(child.dob, today);
   const { signs, oedema, yesNo } = useSigns();
   const submit = useSubmit();
+  const [serverReject, setServerReject] = useState<string | null>(null);
 
   const [weight, setWeight] = useState(text(pre.weight_kg));
   const [height, setHeight] = useState(text(pre.height_cm));
@@ -133,14 +150,32 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
       feeding_difficulty_flag: feeding === "yes",
     };
     const save = async () => {
-      const result = await saveEvent(
+      setServerReject(null);
+      const outcome = await saveEventOutcome(
         principal,
         "MEASUREMENT_REMEASURE",
-        { ...common, danger_signs: danger, appetite_test_passed: appetitePassed },
+        {
+          ...common,
+          temperature_c: temperatureC,
+          danger_signs: danger,
+          appetite_test_passed: appetitePassed,
+        },
         name,
       );
-      if (result === null) submit.setErrorKey("storage");
-      return result;
+      if (outcome === null) {
+        submit.setErrorKey("storage");
+        return null;
+      }
+      if (outcome.state === "problem") {
+        // Server 4xx/validation refusal must stay visible inline instead of landing in Saved on phone.
+        discardOutboxItem(principal, outcome.client_event_id);
+        setServerReject(outcome.errorDetail || t("result.not_accepted"));
+        return null;
+      }
+      if (outcome.state === "sent" || outcome.state === "already") {
+        toast("Measurement saved");
+      }
+      return outcome.state;
     };
     const { awc_id, village_lgd_code, sex, dob } = child;
 
@@ -212,7 +247,7 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
   }
 
   if (outcome?.kind === "done") {
-    return <MeasureResult name={name} path={path} outcome={outcome} />;
+    return <MeasureResult name={name} path={path} caseId={caseId} outcome={outcome} />;
   }
 
   const fieldError = (field: string) =>
@@ -285,7 +320,22 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
                 }`}
                 onClick={() => setPosture(value)}
               >
-                <span aria-hidden="true" className={`block h-2 rounded-full bg-current ${value === "RECUMBENT" ? "w-10" : "h-8 w-2"}`} />
+                {value === "RECUMBENT" ? (
+                  <svg aria-hidden="true" viewBox="0 0 64 24" className="h-7 w-14 fill-current">
+                    <circle cx="11" cy="11" r="4.5" />
+                    <rect x="17" y="8" width="24" height="6" rx="3" />
+                    <rect x="42" y="9" width="14" height="4" rx="2" />
+                    <line x1="6" y1="19" x2="58" y2="19" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
+                ) : (
+                  <svg aria-hidden="true" viewBox="0 0 32 40" className="h-9 w-8 fill-current">
+                    <circle cx="16" cy="6" r="4" />
+                    <rect x="13" y="11" width="6" height="13" rx="2.5" />
+                    <rect x="12" y="25" width="3.2" height="11" rx="1.5" />
+                    <rect x="16.8" y="25" width="3.2" height="11" rx="1.5" />
+                    <line x1="7" y1="38" x2="25" y2="38" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
+                )}
                 {t(value === "RECUMBENT" ? "measure.lying" : "measure.standing")}
               </button>
             ))}
@@ -367,7 +417,7 @@ function MeasureForm({ child, path }: { child: BeneficiaryDetailNamedResponse; p
         </fieldset>
       </section>
 
-      <FieldError id="measure-error">{submit.error}</FieldError>
+      <FieldError id="measure-error">{serverReject ?? submit.error}</FieldError>
       <button type="submit" className="btn-primary" disabled={submit.busy || !photo || !bodyDone || !healthDone || appetite === null}>
         <Icon name="check" />
         {t(submit.busy ? "ui.loading" : "add.save")}
@@ -389,10 +439,12 @@ function Locked({ text }: { text: string }) {
 function MeasureResult({
   name,
   path,
+  caseId,
   outcome,
 }: {
   name: string;
   path: string;
+  caseId: string;
   outcome: Extract<Outcome, { kind: "done" }>;
 }) {
   const { t } = useTranslation("common");
@@ -431,9 +483,20 @@ function MeasureResult({
           )}
         </>
       )}
-      <Link to={`/child/${path}`} className="btn-primary">
-        {t("person.open")}
-      </Link>
+      {caseId ? (
+        <>
+          <Link to={`/cases/${encodeURIComponent(caseId)}`} className="btn-primary">
+            Back to Case
+          </Link>
+          <Link to={`/child/${path}`} className="btn-outline">
+            {t("person.open")}
+          </Link>
+        </>
+      ) : (
+        <Link to={`/child/${path}`} className="btn-primary">
+          {t("person.open")}
+        </Link>
+      )}
       {saved === "waiting" && (
         <Link to="/outbox" className="btn-outline">
           {t("outbox.title")}

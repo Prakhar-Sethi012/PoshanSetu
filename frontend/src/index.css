@@ -100,6 +100,10 @@ body {
   .field {
     @apply min-h-[56px] w-full rounded-xl border border-line bg-card px-4 text-lg text-ink;
   }
+  input[type="password"]::-ms-reveal,
+  input[type="password"]::-ms-clear {
+    display: none;
+  }
   .tap {
     @apply flex min-h-[48px] min-w-[48px] items-center justify-center;
   }

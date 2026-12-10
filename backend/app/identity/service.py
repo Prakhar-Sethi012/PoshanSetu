@@ -5,8 +5,10 @@ import re
 from typing import Literal
 from uuid import uuid4
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, exists, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.cases.models import CaseRecord
 
 from app.consent.service import active_consent_filters, get_active_phc_consent_map
 from app.core.config import get_settings
@@ -430,6 +432,28 @@ class IdentityService:
     ) -> BeneficiaryListResponse:
         await apply_rls_context(db, principal)
         filters = [Beneficiary.merged_into_pseudonym_id.is_(None)]
+        if principal.role == Role.AWW:
+            filters.append(Beneficiary.awc_id == (principal.awc_id or ""))
+        elif principal.role == Role.ASHA:
+            if principal.village_lgd_code:
+                filters.append(Beneficiary.village_lgd_code == principal.village_lgd_code)
+            else:
+                filters.append(Beneficiary.awc_id == (principal.awc_id or ""))
+        elif principal.role == Role.SUPERVISOR:
+            filters.append(Beneficiary.sector_id == (principal.sector_id or ""))
+        elif principal.role == Role.CDPO:
+            filters.append(Beneficiary.block_id == (principal.block_id or ""))
+        elif principal.role == Role.PHC_MO:
+            filters.append(
+                exists(
+                    select(CaseRecord.case_id).where(
+                        CaseRecord.pseudonym_id == Beneficiary.pseudonym_id,
+                        CaseRecord.phc_id == (principal.phc_id or ""),
+                    )
+                )
+            )
+        elif principal.role == Role.DPO and principal.district_id:
+            filters.append(Beneficiary.district_id == principal.district_id)
         if not include_deleted:
             filters.append(Beneficiary.deleted_at.is_(None))
         if awc_id:

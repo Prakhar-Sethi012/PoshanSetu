@@ -21,6 +21,7 @@ from app.shared.enums import (
     CareLevel,
     CaseStatus,
     ClinicalFlag,
+    ClosureOutcome,
     HBNC_VISIT_DAYS,
     QualityStatus,
     Role,
@@ -352,14 +353,75 @@ class CaseIntakeService:
                 routed_to_express_lane=False,
             )
 
-        # 3. NORMAL / No clinical flags
+        # 3. Resolve any open PENDING_REMEASURE gate once a VALID measurement arrives
+        pending_remeasure_cases = (
+            await db.scalars(
+                select(CaseRecord).where(
+                    CaseRecord.pseudonym_id == dto.pseudonym_id,
+                    CaseRecord.status == CaseStatus.PENDING_REMEASURE.value,
+                )
+            )
+        ).all()
+
+        # 3a. NORMAL / No clinical flags
         flags = set(dto.tier1_flags)
         non_normal_flags = flags - {ClinicalFlag.NORMAL}
         if not non_normal_flags and (dto.oedema_grade or "").upper() not in _OEDEMA_POSITIVE:
+            for rem_case in pending_remeasure_cases:
+                rem_case.status = CaseStatus.CLOSED_FALSE_POSITIVE.value
+                rem_case.closure_outcome = ClosureOutcome.FALSE_POSITIVE_REMEASURED.value
+                rem_case.closed_at = dto.ingested_at
+                rem_case.is_express_lane = False
+                rem_case.is_overflow_queue = False
+                db.add(
+                    CaseEvent(
+                        event_id=f"ce-{uuid4().hex[:12]}",
+                        case_id=rem_case.case_id,
+                        from_status=CaseStatus.PENDING_REMEASURE.value,
+                        to_status=CaseStatus.CLOSED_FALSE_POSITIVE.value,
+                        actor_id="system-intake",
+                        notes="Valid remeasurement confirmed NORMAL; cleared from remeasure queue",
+                        metadata_json={"source_record_id": dto.source_record_id},
+                        transition_key=f"remeasure-clear-{dto.source_record_id}-{rem_case.case_id}",
+                    )
+                )
+                await log_audit_event(
+                    db,
+                    actor_id="system-intake",
+                    action="REMEASURE_CLEARED_NORMAL",
+                    target_id=rem_case.case_id,
+                    payload={"pseudonym_id": dto.pseudonym_id},
+                )
+            if pending_remeasure_cases:
+                if auto_commit:
+                    await db.commit()
+                else:
+                    await db.flush()
             return CaseIntakeResultDTO(
-                case_id=None,
-                resulting_status=None,
+                case_id=pending_remeasure_cases[0].case_id if pending_remeasure_cases else None,
+                resulting_status=(
+                    CaseStatus.CLOSED_FALSE_POSITIVE if pending_remeasure_cases else None
+                ),
                 routed_to_express_lane=False,
+            )
+
+        for rem_case in pending_remeasure_cases:
+            rem_case.status = CaseStatus.CLOSED_FALSE_POSITIVE.value
+            rem_case.closure_outcome = ClosureOutcome.FALSE_POSITIVE_REMEASURED.value
+            rem_case.closed_at = dto.ingested_at
+            rem_case.is_express_lane = False
+            rem_case.is_overflow_queue = False
+            db.add(
+                CaseEvent(
+                    event_id=f"ce-{uuid4().hex[:12]}",
+                    case_id=rem_case.case_id,
+                    from_status=CaseStatus.PENDING_REMEASURE.value,
+                    to_status=CaseStatus.CLOSED_FALSE_POSITIVE.value,
+                    actor_id="system-intake",
+                    notes="Superseded by valid clinical remeasurement",
+                    metadata_json={"source_record_id": dto.source_record_id},
+                    transition_key=f"remeasure-superseded-{dto.source_record_id}-{rem_case.case_id}",
+                )
             )
 
         primary_flag = (

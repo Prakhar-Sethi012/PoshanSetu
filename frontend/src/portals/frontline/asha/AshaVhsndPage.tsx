@@ -10,13 +10,11 @@ import {
 import type {
   CaseListResponse,
   CommunityMuacApi,
-  CrossPortalConvergenceResponse,
   FrontlineFlagApi,
   VhsndItemApi,
 } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { newEventId } from "../../../core/outbox";
-import { readJson, scopedKey, writeJson } from "../../../core/storage";
 import { Choices, Notice, readNumber, Tag, TextField } from "../../../core/ui/forms";
 import { FieldError, Header, LanguageSelect, Main, Screen, SectionTitle } from "../../../core/ui/layout";
 import { LoadView, useLoad, useSubmit } from "../../../core/ui/request";
@@ -54,32 +52,21 @@ export default function AshaVhsndPage() {
   const [muacCm, setMuacCm] = useState("");
   const [muacErr, setMuacErr] = useState<string | null>(null);
 
-  // What the ASHA did for each silent drop-off, kept on this phone.
-  type DropAction = "visit" | "away" | "relink";
-  const dropKey = scopedKey(principal, "dropoff_actions");
-  const [dropDone, setDropDone] = useState<Record<string, DropAction>>(() => readJson(dropKey, {}));
-  const markDrop = (pid: string, action: DropAction) => {
-    const next = { ...dropDone, [pid]: action };
-    if (!writeJson(dropKey, next)) return toast(t("storage", { ns: "errors" }));
-    setDropDone(next);
-    toast(t(`asha.dropoff_${action}_done`));
-  };
+  const [mobilizedOverrides, setMobilizedOverrides] = useState<Record<string, boolean>>({});
+  const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const [result, reload] = useLoad("asha-vhsnd", async () => {
-    const [casesRes, convergence, vhsndItems, flagsList] = await Promise.all([
+    const [casesRes, vhsndItems, flagsList] = await Promise.all([
       apiClient.get<CaseListResponse>("/api/v1/cases?limit=200").catch(() => ({
         items: [],
         total: 0,
         limit: 50,
         offset: 0,
       })),
-      apiClient
-        .get<CrossPortalConvergenceResponse>("/api/v1/analytics/cross-portal-dropoffs")
-        .catch(() => null),
       apiClient.get<VhsndItemApi[]>("/api/v1/asha/vhsnd").catch(() => []),
       apiClient.get<FrontlineFlagApi[]>("/api/v1/asha/flags").catch(() => []),
     ]);
-    return { cases: casesRes.items, convergence, vhsndItems, flagsList };
+    return { cases: casesRes.items, vhsndItems, flagsList };
   });
 
   const parsedMuac = readNumber(muacCm, 5, 30);
@@ -203,8 +190,8 @@ export default function AshaVhsndPage() {
         </div>
 
         <LoadView result={result} reload={reload}>
-          {({ cases, convergence, vhsndItems }) => {
-            const vhsndRows =
+          {({ cases, vhsndItems }) => {
+            const baseRows =
               vhsndItems.length > 0
                 ? vhsndItems.map((v) => ({
                     id: v.mobilization_id,
@@ -214,9 +201,49 @@ export default function AshaVhsndPage() {
                     pseudonym_id: v.pseudonym_id,
                     awc_id: v.awc_id,
                     detail: v.due_detail ?? v.due_category,
-                    mobilized: v.mobilized,
+                    mobilized:
+                      v.mobilization_id in mobilizedOverrides
+                        ? mobilizedOverrides[v.mobilization_id]
+                        : v.mobilized,
                   }))
-                : portal.vhsndDue;
+                : portal.vhsndDue.map((v) => ({
+                    ...v,
+                    mobilized:
+                      v.id in mobilizedOverrides ? mobilizedOverrides[v.id] : v.mobilized,
+                  }));
+            const mobilizedCount = baseRows.filter((row) => row.mobilized).length;
+            const pendingCount = baseRows.length - mobilizedCount;
+
+            const handleToggleMobilize = async (id: string, currentlyMobilized: boolean) => {
+              const optimisticNext = !currentlyMobilized;
+              setTogglingId(id);
+              setMobilizedOverrides((prev) => ({ ...prev, [id]: optimisticNext }));
+              toggleVhsndMobilized(id, optimisticNext);
+              try {
+                const updated = await apiClient.post<VhsndItemApi>(
+                  `/api/v1/asha/vhsnd/${encodeURIComponent(id)}/toggle`,
+                  {},
+                );
+                if (typeof updated?.mobilized === "boolean") {
+                  setMobilizedOverrides((prev) => ({ ...prev, [id]: updated.mobilized }));
+                  toggleVhsndMobilized(id, updated.mobilized);
+                  toast(updated.mobilized ? "Marked mobilized" : "Marked pending");
+                }
+                if (apiClient.getMode() === "live") {
+                  reload();
+                }
+              } catch (err) {
+                if (apiClient.getMode() === "live") {
+                  // Revert optimistic state in live mode so UI never pretends unpersisted changes succeeded.
+                  setMobilizedOverrides((prev) => ({ ...prev, [id]: currentlyMobilized }));
+                  toggleVhsndMobilized(id, currentlyMobilized);
+                  toast(err instanceof Error && err.message ? err.message : "Could not update mobilization status");
+                }
+              } finally {
+                setTogglingId(null);
+              }
+            };
+
             const selectedChild = cases.find((c) => c.pseudonym_id === muacPid);
             const selectedName =
               selectedChild && "child_name" in selectedChild && selectedChild.child_name
@@ -226,11 +253,28 @@ export default function AshaVhsndPage() {
             if (tab === "due") {
               return (
                 <>
+                  <section className="card grid grid-cols-2 gap-2 p-3 text-center">
+                    <div className="rounded-xl bg-ok-soft p-2">
+                      <span className="block text-xl font-bold text-ok" data-testid="vhsnd-mobilized-count">
+                        {mobilizedCount} / {baseRows.length}
+                      </span>
+                      <span className="text-xs font-semibold text-ok">Mobilized</span>
+                    </div>
+                    <div className="rounded-xl bg-warn-soft p-2">
+                      <span className="block text-xl font-bold text-warn">{pendingCount}</span>
+                      <span className="text-xs font-semibold text-warn">Due / Pending</span>
+                    </div>
+                  </section>
                   <SectionTitle icon="calendar">{t("asha.vhsnd_due")}</SectionTitle>
-                  {vhsndRows.map((row) => (
+                  {baseRows.map((row) => (
                     <article key={row.id} className="card flex items-center justify-between gap-3 p-4">
                       <div className="min-w-0">
-                        <p className="font-bold">{row.name}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-bold">{row.name}</p>
+                          <Tag tone={row.mobilized ? "ok" : "warn"}>
+                            {row.mobilized ? "Mobilized" : "Pending"}
+                          </Tag>
+                        </div>
                         <p className="text-sm text-muted">
                           {row.pseudonym_id} · {row.awc_id}
                         </p>
@@ -238,50 +282,14 @@ export default function AshaVhsndPage() {
                       </div>
                       <button
                         type="button"
-                        className={row.mobilized ? "btn-outline w-auto text-xs" : "btn-primary w-auto text-xs"}
-                        onClick={() => {
-                          void submit.run(async () => {
-                            await apiClient.post(`/api/v1/asha/vhsnd/${encodeURIComponent(row.id)}/toggle`, {});
-                            toggleVhsndMobilized(row.id);
-                            reload();
-                          });
-                        }}
+                        disabled={togglingId === row.id}
+                        className={row.mobilized ? "btn-outline w-auto shrink-0 text-xs" : "btn-primary w-auto shrink-0 text-xs"}
+                        onClick={() => void handleToggleMobilize(row.id, row.mobilized)}
                       >
                         {t(row.mobilized ? "asha.mobilized_done" : "asha.mark_mobilized")}
                       </button>
                     </article>
                   ))}
-
-                  {convergence && convergence.alerts.length > 0 && (
-                    <>
-                      <SectionTitle icon="warning">{t("asha.cross_portal_gaps")}</SectionTitle>
-                      {convergence.alerts.map((alert) => (
-                        <article key={alert.pseudonym_id} className="card flex flex-col gap-1.5 p-4">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold">{alert.pseudonym_id}</span>
-                            <Tag tone="danger">{alert.days_since_rch_event}d overdue</Tag>
-                          </div>
-                          <p className="text-sm text-muted">{alert.assigned_frontline_workflow}</p>
-                          {dropDone[alert.pseudonym_id] ? (
-                            <Tag tone="ok">{t(`asha.dropoff_${dropDone[alert.pseudonym_id]}_done`)}</Tag>
-                          ) : (
-                            <div className="mt-1 grid gap-2">
-                              {(["visit", "away", "relink"] as const).map((action) => (
-                                <button
-                                  key={action}
-                                  type="button"
-                                  className="btn-outline min-h-[44px] text-sm"
-                                  onClick={() => markDrop(alert.pseudonym_id, action)}
-                                >
-                                  {t(`asha.dropoff_${action}`)}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </article>
-                      ))}
-                    </>
-                  )}
                 </>
               );
             }

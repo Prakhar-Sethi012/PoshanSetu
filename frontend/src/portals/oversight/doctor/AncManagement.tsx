@@ -56,10 +56,18 @@ function normalizeAncStatus(raw: string): NormalizedStage {
   return "REFERRED";
 }
 
-/** Reads "154/98" into numbers, or null when it is not a blood pressure. */
+/** Reads "154/98" into physiological numbers (60..260 / 30..160, sys > dia), or null if invalid. */
 function readBp(text: string): { sys: number; dia: number } | null {
   const match = /^\s*(\d{2,3})\s*\/\s*(\d{2,3})\s*$/.exec(text);
-  return match ? { sys: Number(match[1]), dia: Number(match[2]) } : null;
+  if (!match) return null;
+  const sys = Number(match[1]);
+  const dia = Number(match[2]);
+  if (sys < 60 || sys > 260 || dia < 30 || dia > 160 || sys <= dia) return null;
+  return { sys, dia };
+}
+
+function isValidHb(hb: number | null): hb is number {
+  return hb !== null && Number.isFinite(hb) && hb >= 2.0 && hb <= 25.0;
 }
 
 /** Condition-matched Stage 1 actions when an ANC alert is newly Referred. */
@@ -146,11 +154,13 @@ export function clearanceProblems(
   }
   if (status === "STABILIZED" || status === "CLEARED") {
     if (input.criticalVitals) problems.push("critical_fru");
-    if (hb === null || Number.isNaN(hb) || hb <= 0 || hb > 20) problems.push("hb");
+    if (!isValidHb(hb)) problems.push("hb");
     if (!bp) problems.push("bp");
     if (!notesOk) problems.push("notes");
   }
   if (status === "FRU_REFERRED") {
+    if (input.hb.trim() !== "" && !isValidHb(hb)) problems.push("hb");
+    if (input.bp.trim() !== "" && !bp) problems.push("bp");
     if (!notesOk) problems.push("notes");
     if (input.reason.trim().length < 5) problems.push("reason");
   }
@@ -501,9 +511,19 @@ export function AncManagementList() {
                                 ? `${t("doctor.anc_hb_now")} (optional)`
                                 : t("doctor.anc_hb_now")
                             }
+                            type="number"
+                            min={2}
+                            max={25}
+                            step="0.1"
                             inputMode="decimal"
                             placeholder={row.hb_g_dl !== null ? String(row.hb_g_dl) : ""}
                             value={hbNow}
+                            error={
+                              hbNow.trim() !== "" &&
+                              !isValidHb(Number(hbNow))
+                                ? "Hb must be 2.0–25.0 g/dL"
+                                : null
+                            }
                             onChange={(e) => handleVitalsChange(row, e.target.value, bpNow)}
                           />
                           <TextField
@@ -514,6 +534,11 @@ export function AncManagementList() {
                             }
                             placeholder={row.bp_mmhg ?? "120/80"}
                             value={bpNow}
+                            error={
+                              bpNow.trim() !== "" && !readBp(bpNow)
+                                ? "Enter valid BP (60–260 / 30–160, sys > dia)"
+                                : null
+                            }
                             onChange={(e) => handleVitalsChange(row, hbNow, e.target.value)}
                           />
                         </div>

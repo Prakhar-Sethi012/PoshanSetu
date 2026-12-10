@@ -8,13 +8,12 @@ import { Tag, TextField } from "../../../core/ui/forms";
 import { Icon } from "../../../core/ui/Icon";
 import { Header, LanguageSelect, Main, Screen, Empty } from "../../../core/ui/layout";
 import { LoadView, useLoad } from "../../../core/ui/request";
-import { HoldButton } from "../../../core/ui/proof";
 import { useToast } from "../../../core/ui/Toast";
 import { flagTone, matchesTab, namesOf } from "../people";
 import { fetchChild } from "../ChildPages";
 import { CATEGORIES } from "./categories";
 import { childCategory, toDateKey } from "./dates";
-import { ageYears, readWomen, writeWomen, type Woman } from "./women";
+import { ageYears, readWomen } from "./women";
 
 const CHILD = ["infant", "toddler", "preschool"];
 
@@ -140,26 +139,26 @@ function ChildList({ category }: { category: string }) {
 function OtherList({ category }: { category: string }) {
   const { t } = useTranslation(["common", "errors"]);
   const principal = usePrincipal();
-  const toast = useToast();
   const today = toDateKey(new Date());
-  const [all, setAll] = useState(() => readWomen(principal));
-  const [moving, setMoving] = useState<string | null>(null);
-  const [babyDob, setBabyDob] = useState("");
-  const [bad, setBad] = useState(false);
-  const rows = all.filter((item) => item.category === category);
-
-  const move = (woman: Woman) => {
-    if (!babyDob || babyDob > today) return setBad(true);
-    const next = all.map((item) => (item.id === woman.id ? { ...item, category: "lactating" as const, babyDob } : item));
-    if (!writeWomen(principal, next)) return toast(t("storage", { ns: "errors" }));
-    setAll(next);
-    setMoving(null);
-    setBabyDob("");
-    toast(t("ben.moved", { name: woman.name }));
-  };
+  const all = readWomen(principal);
+  const [search, setSearch] = useState("");
+  const needle = search.trim().toLowerCase();
+  const rows = all.filter((item) => {
+    if (item.category !== category) return false;
+    if (!needle) return true;
+    return [item.name, item.id, item.relative, item.phone].some((v) =>
+      String(v ?? "").toLowerCase().includes(needle),
+    );
+  });
 
   return (
     <>
+      <TextField
+        label={t("list.search")}
+        type="search"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+      />
       {rows.length === 0 && <Empty>{t("list.empty")}</Empty>}
       {rows.map((woman) => {
         const years = ageYears(woman.dob, today);
@@ -184,34 +183,13 @@ function OtherList({ category }: { category: string }) {
                   <Icon name="heart" size={18} />
                   {t("preg.title")}
                 </Link>
-                <button
-                  type="button"
+                <Link
+                  to={`/move-to-lactating?woman=${encodeURIComponent(woman.id)}`}
                   className="btn-outline min-h-[48px] px-2 text-sm"
-                  aria-expanded={moving === woman.id}
-                  onClick={() => {
-                    setMoving(moving === woman.id ? null : woman.id);
-                    setBad(false);
-                  }}
                 >
                   <Icon name="right" size={18} />
                   {t("ben.move_lactating")}
-                </button>
-              </div>
-            )}
-            {moving === woman.id && (
-              <div className="flex flex-col gap-3 border-t border-line pt-3">
-                <TextField
-                  label={t("birth.date")}
-                  type="date"
-                  max={today}
-                  value={babyDob}
-                  error={bad ? t("date", { ns: "errors" }) : null}
-                  onChange={(event) => {
-                    setBabyDob(event.target.value);
-                    setBad(false);
-                  }}
-                />
-                <HoldButton label={t("ben.move_lactating")} icon="check" onDone={() => move(woman)} />
+                </Link>
               </div>
             )}
           </div>

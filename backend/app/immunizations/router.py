@@ -9,7 +9,7 @@ from app.shared.enums import Role
 
 router = APIRouter(tags=["immunizations"])
 
-_STAFF_ROLES = (Role.AWW, Role.ASHA, Role.PHC_MO, Role.SUPERVISOR)
+_STAFF_ROLES = (Role.AWW, Role.ASHA, Role.PHC_MO, Role.SUPERVISOR, Role.CDPO)
 _READ_ROLES = (*_STAFF_ROLES, Role.BENEFICIARY)
 
 
