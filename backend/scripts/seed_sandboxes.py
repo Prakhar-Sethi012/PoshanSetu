@@ -118,6 +118,7 @@ async def _cleanup_sandbox(db: AsyncSession, sb: str) -> None:
     awc_prefix = f"AWC-{sb}-%"
     blk_id = f"BLK-{sb}"
     acc_id = f"ACC-{sb}-FAM"
+    acc_prefix = f"ACC-{sb}-%"
     case_prefix = f"CASE-{sb}-%"
 
     # 1. Auth/Notification logs & OTP challenges
@@ -301,13 +302,16 @@ async def _cleanup_sandbox(db: AsyncSession, sb: str) -> None:
     await db.execute(
         text(
             "DELETE FROM clinical_core.grievance_tickets "
-            "WHERE awc_id LIKE :awc_p OR account_id = :acc OR pseudonym_id LIKE :pid_p"
+            "WHERE awc_id LIKE :awc_p OR account_id = :acc OR account_id LIKE :acc_p OR pseudonym_id LIKE :pid_p"
         ),
-        {"awc_p": awc_prefix, "acc": acc_id, "pid_p": pid_prefix},
+        {"awc_p": awc_prefix, "acc": acc_id, "acc_p": acc_prefix, "pid_p": pid_prefix},
     )
     await db.execute(
-        text("DELETE FROM clinical_core.family_registration_requests WHERE awc_id LIKE :awc_p OR account_id = :acc"),
-        {"awc_p": awc_prefix, "acc": acc_id},
+        text(
+            "DELETE FROM clinical_core.family_registration_requests "
+            "WHERE awc_id LIKE :awc_p OR account_id = :acc OR account_id LIKE :acc_p"
+        ),
+        {"awc_p": awc_prefix, "acc": acc_id, "acc_p": acc_prefix},
     )
     await db.execute(
         text("DELETE FROM clinical_core.stock_orders WHERE scope_id = :blk OR scope_id LIKE :awc_p"),
@@ -337,21 +341,30 @@ async def _cleanup_sandbox(db: AsyncSession, sb: str) -> None:
         {"blk": blk_id},
     )
     await db.execute(
-        text("DELETE FROM clinical_core.household_members WHERE account_id = :acc OR pseudonym_id LIKE :pid_p"),
-        {"acc": acc_id, "pid_p": pid_prefix},
+        text(
+            "DELETE FROM clinical_core.household_members "
+            "WHERE account_id = :acc OR account_id LIKE :acc_p OR pseudonym_id LIKE :pid_p"
+        ),
+        {"acc": acc_id, "acc_p": acc_prefix, "pid_p": pid_prefix},
     )
 
     # 6. PII Vault & Root Entities (beneficiaries, awc_directory, users)
     await db.execute(
-        text("DELETE FROM pii_vault.beneficiary_kyc_frs WHERE account_id = :acc OR pseudonym_id LIKE :pid_p"),
-        {"acc": acc_id, "pid_p": pid_prefix},
+        text(
+            "DELETE FROM pii_vault.beneficiary_kyc_frs "
+            "WHERE account_id = :acc OR account_id LIKE :acc_p OR pseudonym_id LIKE :pid_p"
+        ),
+        {"acc": acc_id, "acc_p": acc_prefix, "pid_p": pid_prefix},
     )
     await db.execute(
-        text("DELETE FROM pii_vault.authorized_nominees WHERE account_id = :acc OR pseudonym_id LIKE :pid_p"),
-        {"acc": acc_id, "pid_p": pid_prefix},
+        text(
+            "DELETE FROM pii_vault.authorized_nominees "
+            "WHERE account_id = :acc OR account_id LIKE :acc_p OR pseudonym_id LIKE :pid_p"
+        ),
+        {"acc": acc_id, "acc_p": acc_prefix, "pid_p": pid_prefix},
     )
     await db.execute(
-        delete(BeneficiaryAuthAccount).where(BeneficiaryAuthAccount.account_id == acc_id)
+        delete(BeneficiaryAuthAccount).where(BeneficiaryAuthAccount.account_id.like(acc_prefix))
     )
     await db.execute(
         text("DELETE FROM pii_vault.consent_grants WHERE pseudonym_id LIKE :pid_p"),
@@ -482,7 +495,8 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
     )
     await db.flush()
 
-    pending_pii_and_contacts: list[tuple[str, str, str, date, str, str]] = []
+    created_accounts_by_phone: dict[str, str] = {fam_phone: fam_acc_id}
+    pending_pii_and_contacts: list[tuple[str, str, str, str, date, str, str]] = []
 
     def _add_beneficiary(
         pid: str,
@@ -516,11 +530,11 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
                 status="ACTIVE",
             )
         )
-        pending_pii_and_contacts.append((pid, child_name, guardian_name, dob, lgd, phone))
+        pending_pii_and_contacts.append((pid, b_type, child_name, guardian_name, dob, lgd, phone))
 
-    def _enqueue_pending_pii_and_contacts() -> None:
+    async def _enqueue_pending_pii_and_contacts() -> None:
         while pending_pii_and_contacts:
-            pid, child_name, guardian_name, dob, lgd, phone = pending_pii_and_contacts.pop(0)
+            pid, b_type, child_name, guardian_name, dob, lgd, phone = pending_pii_and_contacts.pop(0)
             db.add(
                 BeneficiaryPii(
                     pseudonym_id=pid,
@@ -540,6 +554,49 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
                     preferred_locale="en",
                 )
             )
+            if phone != fam_phone:
+                acc_for_phone = created_accounts_by_phone.get(phone)
+                if acc_for_phone is None:
+                    acc_for_phone = f"ACC-{sb}-{phone[-4:]}"
+                    created_accounts_by_phone[phone] = acc_for_phone
+                    acc_hash, acc_salt = hash_mpin(mpin)
+                    db.add(
+                        BeneficiaryAuthAccount(
+                            account_id=acc_for_phone,
+                            phone_hmac=_hmac_phone(phone),
+                            phone_enc=encrypt_pii(phone),
+                            phone_last4=phone[-4:],
+                            mpin_hash=acc_hash,
+                            mpin_salt=acc_salt,
+                            preferred_locale="en",
+                            sms_prefs_json={
+                                "complaint_updates": True,
+                                "ration_reminders": True,
+                                "vaccine_reminders": True,
+                                "checkup_reminders": True,
+                            },
+                            is_active=True,
+                            created_at=now,
+                            updated_at=now,
+                        )
+                    )
+                    await db.flush()
+                relation = (
+                    "MOTHER"
+                    if b_type in {"PREGNANT", "LACTATING"}
+                    else "ADOLESCENT"
+                    if b_type == "ADOLESCENT"
+                    else "CHILD"
+                )
+                db.add(
+                    HouseholdMember(
+                        link_id=f"HM-{sb}-{pid}",
+                        account_id=acc_for_phone,
+                        pseudonym_id=pid,
+                        relation=relation,
+                        category=b_type,
+                    )
+                )
 
     # 3. Beneficiaries: Children across clinical states + Mother/Pregnant/Lactating/Adolescent + Splink pairs
     ch_norm = f"PS-{sb}-CHNORM"
@@ -571,7 +628,7 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
     _add_beneficiary(adol_girl, f"{sb}-ADOL", "ADOLESCENT", f"Neha {sb}", f"Kiran {sb}", "F", date(2011, 6, 10), awc3, lgd3, phone=f"910000{idx}111", school_going_flag=True)
     await db.flush()
 
-    _enqueue_pending_pii_and_contacts()
+    await _enqueue_pending_pii_and_contacts()
     # Link fam{i} household directly to ch_norm, ch_36y (3-6y Daily Track), and pw_norm in AWC-SB{i}-001
     db.add(
         HouseholdMember(
@@ -956,7 +1013,7 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             migration_status="MIGRANT_IN",
         )
         await db.flush()
-        _enqueue_pending_pii_and_contacts()
+        await _enqueue_pending_pii_and_contacts()
         db.add(
             MeasurementReadOnly(
                 measurement_id=f"MEAS-{sb}-DUP{p_idx}A",

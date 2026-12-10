@@ -1,5 +1,15 @@
 import { ApiError } from "../api/client";
 
+/** Returns a human-readable backend validation/scope message when 403/422 detail is specific. */
+export function serverErrorDetail(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.status !== 403 && error.status !== 422) return null;
+  if (typeof error.detail !== "string") return null;
+  const trimmed = error.detail.trim();
+  if (!trimmed || trimmed === "Forbidden" || trimmed === "Unprocessable Entity") return null;
+  return trimmed;
+}
+
 /** Maps a failed request to a key in errors.json. */
 export function errorKey(error: unknown): string {
   if (!(error instanceof ApiError)) return "no_server";

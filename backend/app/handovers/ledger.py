@@ -9,6 +9,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.otp_store import send_otp_sms
+from app.cases.models import CaseRecord
 from app.cdpo.models import AwcDirectory
 from app.core.config import get_settings
 from app.identity.crypto import decrypt_pii
@@ -323,13 +324,62 @@ class HandoverLedgerService:
             select(Beneficiary).where(Beneficiary.pseudonym_id == req.pseudonym_id)
         )
         if ben is None:
+            # Distinguish missing ID (404) from cross-centre beneficiary access (403).
+            if principal.role == Role.AWW and principal.awc_id:
+                await set_system_rls_context(db)
+                other_ben = await db.scalar(
+                    select(Beneficiary).where(
+                        Beneficiary.pseudonym_id == req.pseudonym_id,
+                        Beneficiary.deleted_at.is_(None),
+                    )
+                )
+                await apply_rls_context(db, principal)
+                if other_ben is not None and other_ben.awc_id != principal.awc_id:
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"This child is registered at {other_ben.awc_id}, not your assigned centre ({principal.awc_id}).",
+                    )
             raise HTTPException(status_code=404, detail="Beneficiary not found or outside RLS scope")
+        if principal.role == Role.AWW and principal.awc_id and principal.awc_id != ben.awc_id:
+            raise HTTPException(
+                status_code=403,
+                detail=f"This child is registered at {ben.awc_id}, not your assigned centre ({principal.awc_id}).",
+            )
         if ben.awc_id != req.awc_id or (
             verified_child_awc is not None and verified_child_awc != ben.awc_id
         ):
             raise HTTPException(status_code=400, detail="Child AWC does not match beneficiary record")
-        if principal.role == Role.AWW and principal.awc_id and principal.awc_id != ben.awc_id:
-            raise HTTPException(status_code=403, detail="AWW cannot initiate handover outside own AWC")
+
+        if ben.beneficiary_type == "CHILD":
+            today_d = now.date()
+            age_months = (
+                (today_d.year - ben.dob.year) * 12
+                + (today_d.month - ben.dob.month)
+                - (1 if today_d.day < ben.dob.day else 0)
+            )
+            if age_months < 6:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Infants under 6 months are exclusively breastfed — give Take-Home Ration to the Lactating Mother instead.",
+                )
+            if age_months >= 36:
+                sam_or_mam_case = await db.scalar(
+                    select(CaseRecord.case_id)
+                    .where(
+                        CaseRecord.pseudonym_id == ben.pseudonym_id,
+                        or_(
+                            CaseRecord.tier1_primary_flag.like("SAM%"),
+                            CaseRecord.tier1_primary_flag.like("MAM%"),
+                        ),
+                        ~CaseRecord.status.like("CLOSED_%"),
+                    )
+                    .limit(1)
+                )
+                if sam_or_mam_case is None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Normal children aged 3–6 years receive daily hot cooked meals and snacks via Daily Track, not Take-Home Ration.",
+                    )
 
         handover_id = f"HO-{uuid4().hex[:10].upper()}"
         otp_code = f"{secrets.randbelow(10000):04d}"
@@ -991,6 +1041,32 @@ class HandoverLedgerService:
     ) -> HandoverListResponse:
         await apply_rls_context(db, principal)
         filters = []
+        if principal.role == Role.AWW:
+            filters.append(HandoverEvent.awc_id == (principal.awc_id or ""))
+        elif principal.role == Role.ASHA:
+            filters.append(
+                HandoverEvent.pseudonym_id.in_(
+                    select(Beneficiary.pseudonym_id).where(
+                        Beneficiary.village_lgd_code == (principal.village_lgd_code or "")
+                    )
+                )
+            )
+        elif principal.role == Role.SUPERVISOR:
+            filters.append(
+                HandoverEvent.pseudonym_id.in_(
+                    select(Beneficiary.pseudonym_id).where(
+                        Beneficiary.sector_id == (principal.sector_id or "")
+                    )
+                )
+            )
+        elif principal.role == Role.CDPO:
+            filters.append(
+                HandoverEvent.pseudonym_id.in_(
+                    select(Beneficiary.pseudonym_id).where(
+                        Beneficiary.block_id == (principal.block_id or "")
+                    )
+                )
+            )
         if status is not None:
             filters.append(HandoverEvent.status == status.value)
         if pseudonym_id:

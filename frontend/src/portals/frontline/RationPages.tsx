@@ -25,6 +25,7 @@ import { namesOf } from "./people";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
 import { useDateText } from "./ChildPages";
+import { ageInMonths, toDateKey } from "./aww/dates";
 
 export const TONE: Record<HandoverStatus, Tone> = {
   PENDING_BENEFICIARY_ACK: "warn",
@@ -128,6 +129,10 @@ export function ChildQrReissueBox({ pseudonymId, awcId }: { pseudonymId: string;
   const toast = useToast();
   const issue = useSubmit();
   const [issuedCard, setIssuedCard] = useState<QrChildCardSignResponse | null>(null);
+
+  useEffect(() => {
+    setIssuedCard(null);
+  }, [pseudonymId, awcId]);
 
   const reissue = () => {
     void issue.run(async () => {
@@ -234,9 +239,15 @@ export function GiveRationPage() {
         .get<{ items: Array<{ pseudonym_id: string; awc_id: string }> }>("/api/v1/measurements?limit=200")
         .catch(() => ({ items: [] })),
       apiClient
-        .get<{ items: Array<{ pseudonym_id: string; awc_id: string; child_name?: string | null }> }>(
-          "/api/v1/beneficiaries?limit=200",
-        )
+        .get<{
+          items: Array<{
+            pseudonym_id: string;
+            awc_id: string;
+            child_name?: string | null;
+            dob?: string | null;
+            beneficiary_type?: string | null;
+          }>;
+        }>("/api/v1/beneficiaries?limit=200")
         .catch(() => ({ items: [] })),
     ]);
     return { handovers, cases, measurements, beneficiaries };
@@ -254,10 +265,39 @@ export function GiveRationPage() {
   const effectiveAwcId =
     (hasQr === "yes" ? parsedQr?.awc_id : null) ?? matchedChildAwc ?? principal.awc_id ?? "AWC-GDC-001";
 
+  const selectedBen =
+    result.state === "ok"
+      ? result.data.beneficiaries.items.find((b) => b.pseudonym_id === effectivePseudonymId)
+      : undefined;
+  const eligibilityError = (() => {
+    if (!effectivePseudonymId || !selectedBen?.dob) return null;
+    const bType = selectedBen.beneficiary_type ?? "CHILD";
+    if (bType !== "CHILD") return null;
+    const months = ageInMonths(selectedBen.dob, toDateKey(new Date()));
+    if (months < 6) {
+      return "Infants under 6 months are exclusively breastfed — give Take-Home Ration to the Lactating Mother instead.";
+    }
+    if (months >= 36) {
+      const hasSamMam =
+        result.state === "ok" &&
+        result.data.cases.items.some(
+          (c) =>
+            c.pseudonym_id === effectivePseudonymId &&
+            !c.status.startsWith("CLOSED_") &&
+            /^(SAM|MAM)/.test(c.tier1_primary_flag),
+        );
+      if (!hasSamMam) {
+        return "Normal children aged 3–6 years receive daily hot cooked meals and snacks via Daily Track, not Take-Home Ration.";
+      }
+    }
+    return null;
+  })();
+
   const canStart =
-    hasQr === "yes"
+    !eligibilityError &&
+    (hasQr === "yes"
       ? childQr.trim().length > 0 && !wrongKind(childQr.trim(), "C") && Boolean(effectivePseudonymId)
-      : hasQr === "no" && Boolean(effectivePseudonymId) && Boolean(noQrReason);
+      : hasQr === "no" && Boolean(effectivePseudonymId) && Boolean(noQrReason));
 
   const start = () => {
     if (!hasQr) return submit.setErrorKey("choose_qr_choice");
@@ -312,6 +352,7 @@ export function GiveRationPage() {
             onChange={(choice) => {
               setHasQr(choice);
               if (choice === "no") setChildQr("");
+              else setNoQrReason("");
               submit.setErrorKey("");
             }}
           />
@@ -388,9 +429,18 @@ export function GiveRationPage() {
               />
               <NoQrReasonSelect value={noQrReason} onChange={setNoQrReason} />
               {effectivePseudonymId && (
-                <ChildQrReissueBox pseudonymId={effectivePseudonymId} awcId={effectiveAwcId} />
+                <ChildQrReissueBox
+                  key={effectivePseudonymId}
+                  pseudonymId={effectivePseudonymId}
+                  awcId={effectiveAwcId}
+                />
               )}
             </>
+          )}
+          {eligibilityError && (
+            <Notice tone="warn" icon="warning">
+              {eligibilityError}
+            </Notice>
           )}
 
           {hasQr !== null && (

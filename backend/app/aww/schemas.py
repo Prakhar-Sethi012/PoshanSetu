@@ -72,6 +72,7 @@ class HomeVisitCreateRequest(BaseModel):
     case_id: str | None = None
     visited_at: datetime | None = None
     checklist_json: dict[str, bool]
+    weight_kg: float | None = Field(default=None, ge=0.3, le=60.0)
     photo_media_id: str | None = None
     gps_lat: float | None = Field(default=None, ge=-90.0, le=90.0)
     gps_lon: float | None = Field(default=None, ge=-180.0, le=180.0)

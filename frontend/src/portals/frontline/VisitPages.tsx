@@ -15,6 +15,7 @@ import { HoldButton, PhotoProof, type Photo } from "../../core/ui/proof";
 import { LoadView, useLoad } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 import { whoIs } from "./CasePages";
+import { toDateKey } from "./aww/dates";
 import { useDateText } from "./ChildPages";
 import { dueState, flagTone, matchesTab, namesOf } from "./people";
 
@@ -33,13 +34,18 @@ export function HomeVisitsPage() {
   const { t } = useTranslation("common");
   const principal = usePrincipal();
   const dateText = useDateText();
-  const [done, setDone] = useState<HomeVisitResponse[]>([]);
-  const [result, reload] = useLoad(`${principal.user_id}:visits`, () =>
-    apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
-  );
+  const [result, reload] = useLoad(`${principal.user_id}:visits`, async () => {
+    const [cases, done] = await Promise.all([
+      apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
+      phase3Client.getHomeVisits().catch(() => [] as HomeVisitResponse[]),
+    ]);
+    return { cases, done };
+  });
   useEffect(() => {
-    void phase3Client.getHomeVisits().then(setDone).catch(() => setDone([]));
-  }, []);
+    const onSaved = () => reload();
+    window.addEventListener("poshan:home-visit-saved", onSaved);
+    return () => window.removeEventListener("poshan:home-visit-saved", onSaved);
+  }, [reload]);
   const order = { overdue: 0, today: 1, later: 2, none: 3 } as const;
 
   return (
@@ -51,67 +57,99 @@ export function HomeVisitsPage() {
         </Notice>
         <SectionTitle icon="home">{t("visit.to_do")}</SectionTitle>
         <LoadView result={result} reload={reload}>
-          {(cases) => {
+          {({ cases, done }) => {
             const now = new Date();
+            const todayKey = toDateKey(now);
             const open = cases.items
               .filter((item) => matchesTab(item, "all"))
-              .sort((a, b) => order[dueState(a.sla_due_at, now)] - order[dueState(b.sla_due_at, now)]);
-            if (open.length === 0) return <Empty>{t("work.none")}</Empty>;
-            return open.map((item) => {
-              const { name, mother } = namesOf(item);
-              const due = dueState(item.sla_due_at, now);
-              const last = done.find((visit) => visit.case_id === item.case_id);
-              // Next visit: the gap after the last visit, or the case's own due date before the first visit.
-              const nextDue = last
-                ? new Date(Date.parse(last.visited_at) + visitGapDays(item.tier1_primary_flag) * 86_400_000).toISOString()
-                : item.sla_due_at;
-              return (
-                <article key={item.case_id} className="card flex items-center gap-3 p-3">
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-bold">{name}</span>
-                    {mother && <span className="block text-sm text-muted">{t("person.mother", { name: mother })}</span>}
-                    <span className="mt-1 flex flex-wrap gap-1">
-                      <Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>
-                      {due !== "none" && <Tag tone={due === "later" ? "grey" : "danger"}>{t(`work.due_${due}`)}</Tag>}
-                      {last && <Tag tone="ok">{t("visit.last", { date: dateText(last.visited_at) })}</Tag>}
-                    </span>
-                    {nextDue && (
-                      <span className={`mt-1 block text-sm font-semibold ${Date.parse(nextDue) < now.getTime() ? "text-danger" : "text-brand-dark"}`}>
-                        {t("visit.next_due", { date: dateText(nextDue) })}
+              .sort((a, b) => {
+                const aVisit = done.find(
+                  (visit) => visit.case_id === a.case_id || visit.pseudonym_id === a.pseudonym_id,
+                );
+                const bVisit = done.find(
+                  (visit) => visit.case_id === b.case_id || visit.pseudonym_id === b.pseudonym_id,
+                );
+                const aDoneToday = aVisit ? toDateKey(new Date(aVisit.visited_at)) === todayKey : false;
+                const bDoneToday = bVisit ? toDateKey(new Date(bVisit.visited_at)) === todayKey : false;
+                if (aDoneToday !== bDoneToday) return aDoneToday ? 1 : -1;
+                return order[dueState(a.sla_due_at, now)] - order[dueState(b.sla_due_at, now)];
+              });
+            return (
+              <>
+                {open.length === 0 && <Empty>{t("work.none")}</Empty>}
+                {open.map((item) => {
+                  const { name, mother } = namesOf(item);
+                  const due = dueState(item.sla_due_at, now);
+                  const last = done.find(
+                    (visit) => visit.case_id === item.case_id || visit.pseudonym_id === item.pseudonym_id,
+                  );
+                  const visitedToday = last ? toDateKey(new Date(last.visited_at)) === todayKey : false;
+                  // Next visit: the gap after the last visit, or the case's own due date before the first visit.
+                  const nextDue = last
+                    ? new Date(Date.parse(last.visited_at) + visitGapDays(item.tier1_primary_flag) * 86_400_000).toISOString()
+                    : item.sla_due_at;
+                  return (
+                    <article key={item.case_id} className="card flex items-center gap-3 p-3">
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-bold">{name}</span>
+                        {mother && <span className="block text-sm text-muted">{t("person.mother", { name: mother })}</span>}
+                        <span className="mt-1 flex flex-wrap gap-1">
+                          <Tag tone={flagTone(item.tier1_primary_flag)}>{t(`flag.${item.tier1_primary_flag}`)}</Tag>
+                          {!visitedToday && due !== "none" && (
+                            <Tag tone={due === "later" ? "grey" : "danger"}>{t(`work.due_${due}`)}</Tag>
+                          )}
+                          {visitedToday ? (
+                            <Tag tone="ok">Visited today ✓</Tag>
+                          ) : (
+                            last && <Tag tone="ok">{t("visit.last", { date: dateText(last.visited_at) })}</Tag>
+                          )}
+                        </span>
+                        {nextDue && (
+                          <span className={`mt-1 block text-sm font-semibold ${!visitedToday && Date.parse(nextDue) < now.getTime() ? "text-danger" : "text-brand-dark"}`}>
+                            {t("visit.next_due", { date: dateText(nextDue) })}
+                          </span>
+                        )}
                       </span>
-                    )}
-                  </span>
-                  <Link
-                    to={`/home-visit/${encodeURIComponent(item.case_id)}`}
-                    className="flex min-h-[48px] shrink-0 items-center gap-1 rounded-xl bg-brand-dark px-3 font-semibold text-white"
-                  >
-                    <Icon name="home" size={20} />
-                    {t("visit.start")}
-                  </Link>
-                </article>
-              );
-            });
+                      {visitedToday ? (
+                        <span className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-ok-soft px-3 text-sm font-bold text-ok">
+                          <Icon name="check" size={18} />
+                          Visited today ✓
+                        </span>
+                      ) : (
+                        <Link
+                          to={`/home-visit/${encodeURIComponent(item.case_id)}`}
+                          className="flex min-h-[48px] shrink-0 items-center gap-1 rounded-xl bg-brand-dark px-3 font-semibold text-white"
+                        >
+                          <Icon name="home" size={20} />
+                          {t("visit.start")}
+                        </Link>
+                      )}
+                    </article>
+                  );
+                })}
+                {done.length > 0 && (
+                  <>
+                    <SectionTitle icon="check">{t("visit.done")}</SectionTitle>
+                    {done.slice(0, 10).map((visit) => (
+                      <div key={visit.visit_id} className="card flex items-center gap-3 p-3">
+                        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-ok-soft text-ok">
+                          <Icon name="check" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-bold">{visit.pseudonym_id}</span>
+                          <span className="block text-sm text-muted">
+                            {dateText(visit.visited_at)} · {visit.gps_lat !== null && visit.gps_lat !== undefined ? t("visit.place_yes") : t("visit.place_no")}
+                          </span>
+                        </span>
+                        <Icon name="check" />
+                      </div>
+                    ))}
+                  </>
+                )}
+              </>
+            );
           }}
         </LoadView>
-        {done.length > 0 && (
-          <>
-            <SectionTitle icon="check">{t("visit.done")}</SectionTitle>
-            {done.slice(0, 10).map((visit) => (
-              <div key={visit.visit_id} className="card flex items-center gap-3 p-3">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-ok-soft text-ok">
-                  <Icon name="check" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-bold">{visit.pseudonym_id}</span>
-                  <span className="block text-sm text-muted">
-                    {dateText(visit.visited_at)} · {visit.gps_lat !== null && visit.gps_lat !== undefined ? t("visit.place_yes") : t("visit.place_no")}
-                  </span>
-                </span>
-                <Icon name="check" />
-              </div>
-            ))}
-          </>
-        )}
       </Main>
     </Screen>
   );
@@ -186,15 +224,29 @@ export function HomeVisitPage() {
           : issueStatus === "none"
             ? "No issues confirmed"
             : null;
+      const parsedWeight = Number(weight);
+      const validWeight =
+        checks.includes("weighed") &&
+        weight.trim().length > 0 &&
+        !Number.isNaN(parsedWeight) &&
+        parsedWeight >= 0.3 &&
+        parsedWeight <= 60
+          ? parsedWeight
+          : null;
       await phase3Client.saveHomeVisit({
         pseudonym_id: pseudonymId,
         case_id: caseId,
         checklist_json: checklistJson,
+        weight_kg: validWeight,
         photo_media_id: photoMediaId,
         gps_lat: coords?.lat ?? null,
         gps_lon: coords?.lng ?? null,
         notes: issueSummary,
       });
+      window.dispatchEvent(new CustomEvent("poshan:home-visit-saved"));
+      if (validWeight !== null) {
+        window.dispatchEvent(new CustomEvent("poshan:measurement-saved"));
+      }
       setSaved(true);
     } catch (error) {
       toast(t(errorKey(error), { ns: "errors" }));

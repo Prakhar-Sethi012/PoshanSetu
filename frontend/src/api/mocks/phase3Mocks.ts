@@ -374,6 +374,7 @@ export function handlePhase3Mock(
   if (m === "POST" && normalized === "/api/v1/aww/home-visits") {
     const hv: HomeVisitResponse = {
       visit_id: `HV-${Date.now()}`,
+      case_id: (b.case_id as string) ?? null,
       pseudonym_id: String(b.pseudonym_id ?? "PS-GDC-C01"),
       awc_id: "AWC-GDC-001",
       actor_user_id: "demo-aww-01",

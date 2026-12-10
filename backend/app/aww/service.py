@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.aww.models import (
@@ -41,7 +41,7 @@ from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import Principal, apply_rls_context, set_system_rls_context
 from app.shared.clock import get_now
 from app.identity.crypto import decrypt_pii, encrypt_pii
-from app.shared.enums import QrPayloadType
+from app.shared.enums import QrPayloadType, Role
 
 
 def _resolve_awc_id(principal: Principal, requested_awc_id: str | None = None) -> str:
@@ -396,7 +396,26 @@ class AwwService:
             select(Beneficiary).where(Beneficiary.pseudonym_id == req.pseudonym_id)
         )
         if ben is None:
+            if principal.role == Role.AWW and principal.awc_id:
+                await set_system_rls_context(db)
+                other_ben = await db.scalar(
+                    select(Beneficiary).where(
+                        Beneficiary.pseudonym_id == req.pseudonym_id,
+                        Beneficiary.deleted_at.is_(None),
+                    )
+                )
+                await apply_rls_context(db, principal)
+                if other_ben is not None and other_ben.awc_id != principal.awc_id:
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"This child is registered at {other_ben.awc_id}, not your assigned centre ({principal.awc_id}).",
+                    )
             raise HTTPException(status_code=404, detail="Beneficiary not found")
+        if principal.role == Role.AWW and principal.awc_id and ben.awc_id != principal.awc_id:
+            raise HTTPException(
+                status_code=403,
+                detail=f"This child is registered at {ben.awc_id}, not your assigned centre ({principal.awc_id}).",
+            )
 
         visit = HomeVisit(
             visit_id=f"HV-{uuid4().hex[:12].upper()}",
@@ -412,6 +431,43 @@ class AwwService:
             notes=req.notes,
         )
         db.add(visit)
+        await db.flush()
+        if req.weight_kg is not None:
+            from app.auth.schemas import MeasurementRemeasurePayload
+            from app.auth.service import SyncOutboxService
+
+            latest_height_row = (
+                await db.execute(
+                    text(
+                        """
+                        SELECT height_cm, posture
+                        FROM clinical_core.measurements
+                        WHERE pseudonym_id = :pid AND quality_status = 'VALID' AND height_cm IS NOT NULL
+                        ORDER BY measurement_date DESC, ingested_at DESC
+                        LIMIT 1
+                        """
+                    ),
+                    {"pid": req.pseudonym_id},
+                )
+            ).mappings().first()
+            latest_height = float(latest_height_row["height_cm"]) if latest_height_row else None
+            latest_posture = (
+                str(latest_height_row["posture"])
+                if latest_height_row and latest_height_row["posture"] in {"RECUMBENT", "STANDING"}
+                else None
+            )
+            await SyncOutboxService().record_remeasure_measurement_dto(
+                db,
+                principal,
+                MeasurementRemeasurePayload(
+                    pseudonym_id=req.pseudonym_id,
+                    measurement_date=(req.visited_at or now).date(),
+                    weight_kg=float(req.weight_kg),
+                    height_cm=latest_height,
+                    posture=latest_posture,
+                ),
+                captured_at_utc=visit.visited_at,
+            )
         await log_audit_event(
             db,
             actor_id=principal.user_id,

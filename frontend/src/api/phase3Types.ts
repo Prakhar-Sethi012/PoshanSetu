@@ -70,6 +70,7 @@ export interface HomeVisitCreateRequest {
   case_id?: string | null;
   visited_at?: string;
   checklist_json: Record<string, boolean>;
+  weight_kg?: number | null;
   photo_media_id?: string | null;
   gps_lat?: number | null;
   gps_lon?: number | null;

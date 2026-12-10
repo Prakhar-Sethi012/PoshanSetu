@@ -104,6 +104,30 @@ async def list_measurements(
     await apply_rls_context(db, principal)
     base_clauses: list[str] = ["b.deleted_at IS NULL"]
     params: dict[str, Any] = {"fetch_limit": limit + 1}
+    if principal.role == Role.AWW:
+        base_clauses.append("m.awc_id = :scope_awc")
+        params["scope_awc"] = principal.awc_id or ""
+    elif principal.role == Role.ASHA:
+        if principal.village_lgd_code:
+            base_clauses.append("b.village_lgd_code = :scope_lgd")
+            params["scope_lgd"] = principal.village_lgd_code
+        else:
+            base_clauses.append("m.awc_id = :scope_awc")
+            params["scope_awc"] = principal.awc_id or ""
+    elif principal.role == Role.SUPERVISOR:
+        base_clauses.append("b.sector_id = :scope_sector")
+        params["scope_sector"] = principal.sector_id or ""
+    elif principal.role == Role.CDPO:
+        base_clauses.append("b.block_id = :scope_block")
+        params["scope_block"] = principal.block_id or ""
+    elif principal.role == Role.PHC_MO:
+        base_clauses.append(
+            "EXISTS (SELECT 1 FROM clinical_core.cases c WHERE c.pseudonym_id = b.pseudonym_id AND c.phc_id = :scope_phc)"
+        )
+        params["scope_phc"] = principal.phc_id or ""
+    elif principal.role == Role.DPO and principal.district_id:
+        base_clauses.append("b.district_id = :scope_district")
+        params["scope_district"] = principal.district_id
     if pseudonym_id:
         base_clauses.append("m.pseudonym_id = :pseudonym_id")
         params["pseudonym_id"] = pseudonym_id.strip()

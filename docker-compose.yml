@@ -34,6 +34,7 @@ services:
     environment:
       ENV: development
       DATABASE_URL: postgresql+asyncpg://poshan:poshan_dev@postgres:5432/poshan_setu
+      APP_DATABASE_URL: postgresql+asyncpg://poshansetu_app:poshan_app_dev@postgres:5432/poshan_setu
       REDIS_URL: redis://redis:6379/0
       JWT_SECRET_KEY: local-docker-poshansetu-jwt-secret-key-2026-x9k2
       PII_ENCRYPTION_KEY: uPGWawUnzkxLqQE2n_X3mfxGe5nVb86mBgQh_Moi1m4=

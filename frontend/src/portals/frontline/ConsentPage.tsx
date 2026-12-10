@@ -199,7 +199,7 @@ function Active({ grant, path, reload }: { grant: ConsentGrantsPayload; path: st
               {otpSent && (
                 <>
                   <TextField
-                    label={t("ration.otp")}
+                    label={t("reset.enter_otp")}
                     inputMode="numeric"
                     maxLength={6}
                     value={otp}

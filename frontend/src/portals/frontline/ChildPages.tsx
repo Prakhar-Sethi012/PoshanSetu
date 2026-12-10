@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
@@ -119,6 +119,17 @@ export function ChildProfilePage() {
     ]);
     return { child, cases, growth, consent };
   });
+  useEffect(() => {
+    const refresh = () => reload();
+    window.addEventListener("poshan:measurement-saved", refresh);
+    window.addEventListener("poshan:home-visit-saved", refresh);
+    window.addEventListener("poshan:outbox-synced", refresh);
+    return () => {
+      window.removeEventListener("poshan:measurement-saved", refresh);
+      window.removeEventListener("poshan:home-visit-saved", refresh);
+      window.removeEventListener("poshan:outbox-synced", refresh);
+    };
+  }, [reload]);
   const base = `/child/${path}`;
 
   const soon = () => {
