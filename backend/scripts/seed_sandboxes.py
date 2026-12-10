@@ -8,6 +8,7 @@ data prefixed by SB{i}-. Never modifies Gadchiroli (GDC) cohort rows.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -110,13 +111,15 @@ def build_sandbox_credentials() -> list[SandboxCredential]:
 
 
 async def _cleanup_sandbox(db: AsyncSession, sb: str) -> None:
-    """Delete only rows created by this sandbox prefix so seeding is idempotent and isolated."""
+    """Delete only rows created by this sandbox prefix in strict child-before-parent order."""
     pid_prefix = f"PS-{sb}-%"
     user_prefix = f"sb{sb[2:]}-%"
     awc_prefix = f"AWC-{sb}-%"
     blk_id = f"BLK-{sb}"
     acc_id = f"ACC-{sb}-FAM"
+    case_prefix = f"CASE-{sb}-%"
 
+    # 1. Auth/Notification logs & OTP challenges
     await db.execute(
         text(
             "DELETE FROM clinical_core.otp_challenges "
@@ -128,64 +131,182 @@ async def _cleanup_sandbox(db: AsyncSession, sb: str) -> None:
         text("DELETE FROM clinical_core.notification_logs WHERE beneficiary_pseudonym_id LIKE :pid_p"),
         {"pid_p": pid_prefix},
     )
+
+    # 2. Children of handover_events and cases (cdpo_watch_actions holds FKs to BOTH cases & handover_events)
+    await db.execute(
+        text(
+            "DELETE FROM clinical_core.cdpo_watch_actions "
+            "WHERE case_id LIKE :case_p OR awc_id LIKE :awc_p OR block_id = :blk OR actor_user_id LIKE :usr_p "
+            "OR handover_id IN ("
+            "  SELECT handover_id FROM clinical_core.handover_events WHERE pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"
+            ")"
+        ),
+        {
+            "case_p": case_prefix,
+            "awc_p": awc_prefix,
+            "blk": blk_id,
+            "usr_p": user_prefix,
+            "pid_p": pid_prefix,
+        },
+    )
+    await db.execute(
+        text(
+            "DELETE FROM clinical_core.handover_anticollusion_alerts "
+            "WHERE awc_id LIKE :awc_p OR pseudonym_id LIKE :pid_p "
+            "OR handover_id IN ("
+            "  SELECT handover_id FROM clinical_core.handover_events WHERE pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"
+            ")"
+        ),
+        {"awc_p": awc_prefix, "pid_p": pid_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.handover_events WHERE pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"),
+        {"pid_p": pid_prefix, "awc_p": awc_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.shadow_alert_logs WHERE case_id LIKE :case_p OR block_id = :blk"),
+        {"case_p": case_prefix, "blk": blk_id},
+    )
     await db.execute(
         text(
             "DELETE FROM clinical_core.post_discharge_tasks "
             "WHERE pseudonym_id LIKE :pid_p OR case_id LIKE :case_p"
         ),
-        {"pid_p": pid_prefix, "case_p": f"CASE-{sb}-%"},
+        {"pid_p": pid_prefix, "case_p": case_prefix},
     )
     await db.execute(
         text("DELETE FROM clinical_core.case_events WHERE case_id LIKE :case_p"),
-        {"case_p": f"CASE-{sb}-%"},
+        {"case_p": case_prefix},
     )
     await db.execute(
-        text("DELETE FROM clinical_core.cases WHERE case_id LIKE :case_p OR pseudonym_id LIKE :pid_p"),
-        {"case_p": f"CASE-{sb}-%", "pid_p": pid_prefix},
+        text(
+            "DELETE FROM clinical_core.asha_visits "
+            "WHERE pseudonym_id LIKE :pid_p OR case_id LIKE :case_p"
+        ),
+        {"pid_p": pid_prefix, "case_p": case_prefix},
     )
     await db.execute(
-        text("DELETE FROM clinical_core.anc_interventions WHERE mother_pseudonym_id LIKE :pid_p"),
+        text(
+            "DELETE FROM clinical_core.home_visits "
+            "WHERE pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p OR case_id LIKE :case_p"
+        ),
+        {"pid_p": pid_prefix, "awc_p": awc_prefix, "case_p": case_prefix},
+    )
+    await db.execute(
+        text(
+            "DELETE FROM clinical_core.cases "
+            "WHERE case_id LIKE :case_p OR pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"
+        ),
+        {"case_p": case_prefix, "pid_p": pid_prefix, "awc_p": awc_prefix},
+    )
+
+    # 3. Maternal & adolescent child tables
+    await db.execute(
+        text("DELETE FROM clinical_core.anc_interventions WHERE mother_pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"),
+        {"pid_p": pid_prefix, "awc_p": awc_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.maternal_anc_visits WHERE mother_pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"),
+        {"pid_p": pid_prefix, "awc_p": awc_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.maternal_profiles WHERE mother_pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"),
+        {"pid_p": pid_prefix, "awc_p": awc_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.adolescent_assessments WHERE pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"),
+        {"pid_p": pid_prefix, "awc_p": awc_prefix},
+    )
+
+    # 4. Measurement & quality child tables -> measurements
+    await db.execute(
+        text(
+            "DELETE FROM clinical_core.clinical_evaluations "
+            "WHERE pseudonym_id LIKE :pid_p "
+            "OR measurement_id IN ("
+            "  SELECT measurement_id FROM clinical_core.measurements WHERE pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"
+            ")"
+        ),
+        {"pid_p": pid_prefix, "awc_p": awc_prefix},
+    )
+    await db.execute(
+        text(
+            "DELETE FROM clinical_core.quality_flags "
+            "WHERE measurement_id IN ("
+            "  SELECT measurement_id FROM clinical_core.measurements WHERE pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"
+            ")"
+        ),
+        {"pid_p": pid_prefix, "awc_p": awc_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.measurements WHERE pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"),
+        {"pid_p": pid_prefix, "awc_p": awc_prefix},
+    )
+
+    # 5. Remaining beneficiary/AWC/user dependent tables
+    await db.execute(
+        text("DELETE FROM clinical_core.immunization_records WHERE pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"),
+        {"pid_p": pid_prefix, "awc_p": awc_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.community_muac_screenings WHERE pseudonym_id LIKE :pid_p"),
         {"pid_p": pid_prefix},
     )
     await db.execute(
-        text("DELETE FROM clinical_core.maternal_anc_visits WHERE mother_pseudonym_id LIKE :pid_p"),
-        {"pid_p": pid_prefix},
-    )
-    await db.execute(
-        text("DELETE FROM clinical_core.maternal_profiles WHERE mother_pseudonym_id LIKE :pid_p"),
-        {"pid_p": pid_prefix},
-    )
-    await db.execute(
-        text("DELETE FROM clinical_core.adolescent_assessments WHERE pseudonym_id LIKE :pid_p"),
-        {"pid_p": pid_prefix},
-    )
-    await db.execute(
-        text("DELETE FROM clinical_core.clinical_evaluations WHERE pseudonym_id LIKE :pid_p"),
-        {"pid_p": pid_prefix},
-    )
-    await db.execute(
-        text("DELETE FROM clinical_core.measurements WHERE pseudonym_id LIKE :pid_p"),
-        {"pid_p": pid_prefix},
-    )
-    await db.execute(
-        text("DELETE FROM clinical_core.splink_review_queue WHERE review_id LIKE :rev_p"),
-        {"rev_p": f"SPL-{sb}-%"},
-    )
-    await db.execute(
-        text("DELETE FROM clinical_core.cdpo_watch_actions WHERE block_id = :blk"),
-        {"blk": blk_id},
-    )
-    await db.execute(
-        text("DELETE FROM clinical_core.supervision_visits WHERE block_id = :blk"),
-        {"blk": blk_id},
-    )
-    await db.execute(
-        text("DELETE FROM clinical_core.handover_anticollusion_alerts WHERE awc_id LIKE :awc_p"),
+        text("DELETE FROM clinical_core.vhsnd_mobilizations WHERE awc_id LIKE :awc_p"),
         {"awc_p": awc_prefix},
     )
     await db.execute(
-        text("DELETE FROM clinical_core.grievance_tickets WHERE awc_id LIKE :awc_p"),
+        text("DELETE FROM clinical_core.ml_risk_scores WHERE pseudonym_id LIKE :pid_p"),
+        {"pid_p": pid_prefix},
+    )
+    await db.execute(
+        text(
+            "DELETE FROM clinical_core.birth_records "
+            "WHERE mother_pseudonym_id LIKE :pid_p OR child_pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"
+        ),
+        {"pid_p": pid_prefix, "awc_p": awc_prefix},
+    )
+    await db.execute(
+        text(
+            "DELETE FROM clinical_core.mother_child_links "
+            "WHERE mother_pseudonym_id LIKE :pid_p OR child_pseudonym_id LIKE :pid_p"
+        ),
+        {"pid_p": pid_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.child_qr_cards WHERE pseudonym_id LIKE :pid_p OR awc_id LIKE :awc_p"),
+        {"pid_p": pid_prefix, "awc_p": awc_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.dpdp_erasure_requests WHERE pseudonym_id LIKE :pid_p"),
+        {"pid_p": pid_prefix},
+    )
+    await db.execute(
+        text(
+            "DELETE FROM clinical_core.splink_review_queue "
+            "WHERE review_id LIKE :rev_p OR left_pseudonym_id LIKE :pid_p OR right_pseudonym_id LIKE :pid_p"
+        ),
+        {"rev_p": f"SPL-{sb}-%", "pid_p": pid_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.supervision_visits WHERE block_id = :blk OR awc_id LIKE :awc_p"),
+        {"blk": blk_id, "awc_p": awc_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.worker_tasks WHERE awc_id LIKE :awc_p"),
         {"awc_p": awc_prefix},
+    )
+    await db.execute(
+        text(
+            "DELETE FROM clinical_core.grievance_tickets "
+            "WHERE awc_id LIKE :awc_p OR account_id = :acc OR pseudonym_id LIKE :pid_p"
+        ),
+        {"awc_p": awc_prefix, "acc": acc_id, "pid_p": pid_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.family_registration_requests WHERE awc_id LIKE :awc_p OR account_id = :acc"),
+        {"awc_p": awc_prefix, "acc": acc_id},
     )
     await db.execute(
         text("DELETE FROM clinical_core.stock_orders WHERE scope_id = :blk OR scope_id LIKE :awc_p"),
@@ -196,11 +317,44 @@ async def _cleanup_sandbox(db: AsyncSession, sb: str) -> None:
         {"blk": blk_id, "awc_p": awc_prefix},
     )
     await db.execute(
+        text(
+            "DELETE FROM clinical_core.incentive_approvals "
+            "WHERE block_id = :blk OR awc_id LIKE :awc_p OR worker_user_id LIKE :usr_p"
+        ),
+        {"blk": blk_id, "awc_p": awc_prefix, "usr_p": user_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.awc_daily_tracks WHERE awc_id LIKE :awc_p OR pseudonym_id LIKE :pid_p"),
+        {"awc_p": awc_prefix, "pid_p": pid_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.awc_daily_status WHERE awc_id LIKE :awc_p"),
+        {"awc_p": awc_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.block_triage_state WHERE block_id = :blk"),
+        {"blk": blk_id},
+    )
+    await db.execute(
         text("DELETE FROM clinical_core.household_members WHERE account_id = :acc OR pseudonym_id LIKE :pid_p"),
+        {"acc": acc_id, "pid_p": pid_prefix},
+    )
+
+    # 6. PII Vault & Root Entities (beneficiaries, awc_directory, users)
+    await db.execute(
+        text("DELETE FROM pii_vault.beneficiary_kyc_frs WHERE account_id = :acc OR pseudonym_id LIKE :pid_p"),
+        {"acc": acc_id, "pid_p": pid_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM pii_vault.authorized_nominees WHERE account_id = :acc OR pseudonym_id LIKE :pid_p"),
         {"acc": acc_id, "pid_p": pid_prefix},
     )
     await db.execute(
         delete(BeneficiaryAuthAccount).where(BeneficiaryAuthAccount.account_id == acc_id)
+    )
+    await db.execute(
+        text("DELETE FROM pii_vault.consent_grants WHERE pseudonym_id LIKE :pid_p"),
+        {"pid_p": pid_prefix},
     )
     await db.execute(
         text("DELETE FROM pii_vault.guardian_contacts WHERE pseudonym_id LIKE :pid_p"),
@@ -268,6 +422,7 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
                 updated_at=now,
             )
         )
+    await db.flush()
 
     # 2. 6 Staff Users + 1 Beneficiary Family Account
     mpin_hash, mpin_salt = hash_mpin(mpin)
@@ -326,6 +481,8 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
     )
     await db.flush()
 
+    pending_pii_and_contacts: list[tuple[str, str, str, date, str, str]] = []
+
     def _add_beneficiary(
         pid: str,
         ref: str,
@@ -358,25 +515,30 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
                 status="ACTIVE",
             )
         )
-        db.add(
-            BeneficiaryPii(
-                pseudonym_id=pid,
-                child_name_enc=encrypt_pii(child_name).encode("utf-8"),
-                mother_name_enc=encrypt_pii(guardian_name).encode("utf-8"),
-                dob_enc=encrypt_pii(dob.isoformat()).encode("utf-8"),
-                village_lgd_code=lgd,
-                dob_year=dob.year,
+        pending_pii_and_contacts.append((pid, child_name, guardian_name, dob, lgd, phone))
+
+    def _enqueue_pending_pii_and_contacts() -> None:
+        while pending_pii_and_contacts:
+            pid, child_name, guardian_name, dob, lgd, phone = pending_pii_and_contacts.pop(0)
+            db.add(
+                BeneficiaryPii(
+                    pseudonym_id=pid,
+                    child_name_enc=encrypt_pii(child_name).encode("utf-8"),
+                    mother_name_enc=encrypt_pii(guardian_name).encode("utf-8"),
+                    dob_enc=encrypt_pii(dob.isoformat()).encode("utf-8"),
+                    village_lgd_code=lgd,
+                    dob_year=dob.year,
+                )
             )
-        )
-        db.add(
-            GuardianContact(
-                contact_id=f"GC-{pid[-8:]}",
-                pseudonym_id=pid,
-                phone_enc=encrypt_pii(phone).encode("utf-8"),
-                phone_last4=phone[-4:],
-                preferred_locale="en",
+            db.add(
+                GuardianContact(
+                    contact_id=f"GC-{pid}",
+                    pseudonym_id=pid,
+                    phone_enc=encrypt_pii(phone).encode("utf-8"),
+                    phone_last4=phone[-4:],
+                    preferred_locale="en",
+                )
             )
-        )
 
     # 3. Beneficiaries: Children across clinical states + Mother/Pregnant/Lactating/Adolescent + Splink pairs
     ch_norm = f"PS-{sb}-CHNORM"
@@ -406,7 +568,9 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
     _add_beneficiary(pw_hr, f"{sb}-PW-HRANC", "PREGNANT", f"Radha {sb}", f"Suresh {sb}", "F", date(1997, 8, 20), awc1, lgd1, phone=f"910000{idx}109")
     _add_beneficiary(lact_mom, f"{sb}-LACT", "LACTATING", f"Priya {sb}", f"Mahesh {sb}", "F", date(1999, 2, 11), awc1, lgd1, phone=f"910000{idx}110")
     _add_beneficiary(adol_girl, f"{sb}-ADOL", "ADOLESCENT", f"Neha {sb}", f"Kiran {sb}", "F", date(2011, 6, 10), awc3, lgd3, phone=f"910000{idx}111", school_going_flag=True)
+    await db.flush()
 
+    _enqueue_pending_pii_and_contacts()
     # Link fam{i} household directly to ch_norm, ch_36y (3-6y Daily Track), and pw_norm in AWC-SB{i}-001
     db.add(
         HouseholdMember(
@@ -491,6 +655,7 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
                 evaluated_at=datetime.combine(m_date, now.time(), tzinfo=now.tzinfo) if m_date < today else now - timedelta(hours=5),
             )
         )
+    await db.flush()
 
     # 5. Cases across Urgent / See Today / NRC / CMAM / 60-day Post-Discharge
     case_specs: list[dict[str, Any]] = [
@@ -574,7 +739,7 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             "lgd": lgd1,
             "status": CaseStatus.POST_DISCHARGE_FOLLOWUP.value,
             "flag": ClinicalFlag.SAM_COMPLICATED.value,
-            "care": CareLevel.POST_DISCHARGE_60D.value,
+            "care": CareLevel.EXPRESS_LANE_NRC.value,
             "express": False,
             "owner_id": f"sb{idx}-aww",
             "owner_role": Role.AWW.value,
@@ -612,10 +777,12 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
                 created_at=now - timedelta(hours=2),
             )
         )
-        await db.flush()
+    await db.flush()
+
+    for cs in case_specs:
         db.add(
             CaseEvent(
-                event_id=f"CE-{cs['case_id'][-8:]}-01",
+                event_id=f"CE-{cs['case_id']}-01",
                 case_id=cs["case_id"],
                 from_status=None,
                 to_status=cs["status"],
@@ -637,6 +804,7 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
                 status="COMPLETED" if day_off == 7 else "PENDING",
             )
         )
+    await db.flush()
 
     # 6. Maternal Profiles (Normal + High-Risk ANC Hb 6.2 / BP 154/98 + Lactating) & Adolescent Assessment
     db.add(
@@ -689,6 +857,7 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             updated_at=now,
         )
     )
+    await db.flush()
     db.add(
         MaternalAncVisit(
             anc_visit_id=f"ANC-{sb}-HR01",
@@ -734,11 +903,12 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             bmi=18.03,
             hb_g_dl=11.2,
             ifa_tablets_given=4,
-            health_education_done=True,
+            school_going_flag=True,
             recorded_by=f"sb{idx}-aww",
             created_at=now,
         )
     )
+    await db.flush()
 
     # 7. 2 Pending Splink Duplicate Pairs with match_reasons
     for p_idx in (1, 2):
@@ -770,6 +940,7 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             migration_status="MIGRANT_IN",
         )
         await db.flush()
+        _enqueue_pending_pii_and_contacts()
         db.add(
             MeasurementReadOnly(
                 measurement_id=f"MEAS-{sb}-DUP{p_idx}A",
@@ -919,10 +1090,25 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             created_at=now - timedelta(hours=1),
         )
     )
+    await db.flush()
 
 
-async def seed_all_sandboxes() -> list[SandboxCredential]:
+async def _sandboxes_already_seeded(db: AsyncSession) -> bool:
+    await set_system_rls_context(db)
+    res = await db.execute(
+        text(
+            "SELECT COUNT(DISTINCT district_id) FROM clinical_core.awc_directory "
+            "WHERE district_id IN ('DIST-SB1', 'DIST-SB2', 'DIST-SB3', 'DIST-SB4')"
+        )
+    )
+    return int(res.scalar_one() or 0) == 4
+
+
+async def seed_all_sandboxes(*, reset: bool = False) -> list[SandboxCredential]:
     async with AsyncSessionLocal() as db:
+        if not reset and await _sandboxes_already_seeded(db):
+            print("Sandboxes SB1-SB4 already seeded (use --reset to wipe & re-seed)")
+            return build_sandbox_credentials()
         for idx in range(1, 5):
             await seed_single_sandbox(db, idx)
         await db.commit()
@@ -943,11 +1129,18 @@ def format_credentials_table(creds: list[SandboxCredential]) -> str:
     return "\n".join(lines)
 
 
-async def _main() -> None:
-    creds = await seed_all_sandboxes()
+async def _main(*, reset: bool = False) -> None:
+    creds = await seed_all_sandboxes(reset=reset)
     print(format_credentials_table(creds))
     await engine.dispose()
 
 
 if __name__ == "__main__":
-    asyncio.run(_main())
+    parser = argparse.ArgumentParser(description="Seed isolated 4x7 PoshanSetu sandboxes (SB1-SB4).")
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="Wipe existing SB1-SB4 sandbox records and re-seed from scratch.",
+    )
+    args = parser.parse_args()
+    asyncio.run(_main(reset=args.reset))
