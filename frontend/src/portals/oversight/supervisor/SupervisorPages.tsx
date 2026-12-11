@@ -1288,19 +1288,21 @@ export function RationReportPage() {
   const openAlerts = alertsRes.state === "ok" ? alertsRes.data : [];
   const [resolvingAlertId, setResolvingAlertId] = useState<string | null>(null);
   const [alertResolveNote, setAlertResolveNote] = useState("");
+  const [alertAction, setAlertAction] = useState<RiskResolutionAction>("AUDIT_STOCK");
 
   const resolveOpenFraudAlert = async (alertId: string) => {
     const trimmed = alertResolveNote.trim();
     if (trimmed.length < 3) return;
+    const label = RISK_RESOLUTION_ACTIONS.find((a) => a.value === alertAction)?.label ?? alertAction;
     await phase3Client.resolveFraudAlert(alertId, {
       resolution_how: "VERIFIED_IN_PERSON",
-      resolution_note: trimmed,
+      resolution_note: `[${label}] ${trimmed}`,
     });
     setResolvingAlertId(null);
     setAlertResolveNote("");
     reloadAlerts();
     reloadKpi();
-    toast("Fraud alert resolved");
+    toast(`${label} saved`);
   };
 
   const saveHandoverAction = async (handoverId: string) => {
@@ -1436,12 +1438,27 @@ export function RationReportPage() {
                             onClick={() => {
                               setResolvingAlertId(alert.alert_id);
                               setAlertResolveNote("");
+                              setAlertAction("AUDIT_STOCK");
                             }}
                           >
                             Verify &amp; Resolve
                           </button>
                         ) : (
                           <div className="flex flex-col gap-2">
+                            <label className="flex flex-col gap-1 text-xs font-semibold">
+                              <span>Supervisor Action</span>
+                              <select
+                                className="field text-sm"
+                                value={alertAction}
+                                onChange={(e) => setAlertAction(e.target.value as RiskResolutionAction)}
+                              >
+                                {RISK_RESOLUTION_ACTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
                             <input
                               type="text"
                               className="field text-sm"
