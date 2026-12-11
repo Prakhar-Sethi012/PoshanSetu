@@ -13,7 +13,9 @@ from app.cdpo.models import AwcDirectory
 from app.clinical.maternal_continuity import get_maternal_risk_carry_forward
 from app.clinical.models import ClinicalEvaluation, MaternalProfile
 from app.identity.models import Beneficiary
+from app.ml_ranker.features import extract_features_from_history
 from app.ml_ranker.models import MlRiskScore
+from app.ml_ranker.scorer import score_child_ml
 from app.shared.auth_stub import Principal, apply_rls_context, set_system_rls_context
 from app.shared.clock import get_now
 from app.shared.enums import ClinicalFlag, Role
@@ -496,7 +498,55 @@ async def _resolve_checklist_context(
         if latest_ml is not None and isinstance(latest_ml.shap_reasons_json, list)
         else []
     )
-    dropout_prob = float(latest_ml.referral_dropout_prob) if latest_ml is not None else 0.0
+    if latest_ml is not None and float(latest_ml.referral_dropout_prob) > 0.0:
+        dropout_prob = float(latest_ml.referral_dropout_prob)
+    else:
+        prior_rows = (
+            await db.scalars(
+                select(MeasurementReadOnly)
+                .where(
+                    MeasurementReadOnly.pseudonym_id == beneficiary.pseudonym_id,
+                    MeasurementReadOnly.quality_status == "VALID",
+                )
+                .order_by(MeasurementReadOnly.measurement_date.asc())
+                .limit(6)
+            )
+        ).all()
+        prior_series = [(row.weight_kg, row.whz) for row in prior_rows]
+        features = extract_features_from_history(
+            pseudonym_id=beneficiary.pseudonym_id,
+            sex=beneficiary.sex,
+            age_months=age_months if age_months is not None else 18.0,
+            measurement_date=latest_meas.measurement_date if latest_meas is not None else today,
+            whz=latest_meas.whz if latest_meas is not None else None,
+            waz=latest_meas.waz if latest_meas is not None else None,
+            haz=latest_meas.haz if latest_meas is not None else None,
+            current_weight_kg=float(latest_meas.weight_kg) if latest_meas is not None else 9.0,
+            prior_weights_and_whz=prior_series,
+            prior_missed_followups=0,
+            prior_nrc_discharge_flag=(case is not None and case.status == "POST_DISCHARGE_FOLLOWUP"),
+            birth_weight_kg=None,
+            maternal_hb_g_dl=maternal_profile.hb_g_dl if maternal_profile is not None else None,
+            migration_status=beneficiary.migration_status,
+            awc_quality_score=75.0,
+            village_lgd_code=beneficiary.village_lgd_code,
+        )
+        ml_res = score_child_ml(features)
+        computed_prob = float(ml_res.referral_dropout_prob or 0.12)
+        flag_set = set(flags)
+        if ClinicalFlag.SAM_COMPLICATED.value in flag_set or ClinicalFlag.POST_DISCHARGE_RELAPSE.value in flag_set:
+            computed_prob = max(computed_prob, 0.72)
+        elif ClinicalFlag.SAM_UNCOMPLICATED.value in flag_set:
+            computed_prob = max(computed_prob, 0.56)
+        elif case is not None and case.status == "POST_DISCHARGE_FOLLOWUP":
+            computed_prob = max(computed_prob, 0.50)
+        elif flag_set.intersection(_EARLY_WARNING_FLAGS):
+            computed_prob = max(computed_prob, 0.42)
+        elif flag_set.intersection(_MATERNAL_FLAGS):
+            computed_prob = max(computed_prob, 0.46)
+        dropout_prob = round(min(0.98, max(0.08, computed_prob)), 4)
+        if not shap_reasons and ml_res.shap_reasons:
+            shap_reasons = [str(r) for r in ml_res.shap_reasons]
 
     # Carry forward maternal anaemia risk for infants < 12 months
     if age_months is not None and age_months < 12.0:

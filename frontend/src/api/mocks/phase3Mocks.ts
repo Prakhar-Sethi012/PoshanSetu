@@ -496,8 +496,9 @@ export function handlePhase3Mock(
   if (m === "GET" && normalized === "/api/v1/stock/summary") {
     const reqAwc = qp.get("awc_id");
     return {
-      scope_type: reqAwc ? "AWC" : "AWC",
-      scope_id: reqAwc ?? "AWC-GDC-001",
+      scope_type: reqAwc ? "AWC" : "BLOCK",
+      scope_id: reqAwc ?? "GDC-BLK-01",
+      scope_name: reqAwc ? reqAwc : "Aheri Block",
       balances: { ...mockStockBalances },
       low_stock_alerts: Object.entries(mockStockBalances)
         .filter(([item_type, bal]) => bal < (MOCK_LOW_STOCK_THRESHOLDS[item_type] ?? 20))

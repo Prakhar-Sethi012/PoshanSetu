@@ -10,7 +10,12 @@ import { STITCH_WORDS, WORD_PATTERNS } from "../../i18n/stitchWords";
 
 const ATTRIBUTES = ["placeholder", "aria-label", "title", "alt"] as const;
 const LATIN_WORD = /[A-Za-z][A-Za-z.]*/g;
-const SKIP = new Set(["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "CODE", "SELECT", "OPTION"]);
+const SKIP = new Set(["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "CODE"]);
+/** System identifiers that must always stay exactly as they are (PS-…, AWC-…, CASE-…, SB1…). */
+const ID_SOURCE = String.raw`\b(?:PS|AWC|CASE|HO|SEC|PHC|BLK|DIST|SPL|GRV|AWW|ASHA|REF|BEN|W)-[A-Za-z0-9-]+|\bSB[1-4]\b`;
+const ID_TOKEN = new RegExp(ID_SOURCE, "g");
+const ONLY_ID_OR_NUMBER = new RegExp(String.raw`^(?:[\s\d.,:/%+–—-]*|(?:${ID_SOURCE})(?:[\s,·•/]+(?:${ID_SOURCE}))*)$`);
+const URL_LIKE = /^(?:https?:\/\/|www\.)\S+$/i;
 
 /** English text of each changed text node, so it can be put back. */
 const original = new WeakMap<Node, string>();
@@ -31,6 +36,7 @@ export function translateText(text: string, language: string): string | null {
   if (col === null) return null;
   const trimmed = text.trim();
   if (!trimmed || !/[A-Za-z]/.test(trimmed)) return null;
+  if (ONLY_ID_OR_NUMBER.test(trimmed) || URL_LIKE.test(trimmed)) return null;
   const lead = text.slice(0, text.indexOf(trimmed));
   const tail = text.slice(lead.length + trimmed.length);
   const row = STITCH_WORDS[trimmed];
@@ -72,19 +78,36 @@ export function translateText(text: string, language: string): string | null {
   }
   // Names and places: swap the known words, keep everything else as it is.
   let changed = false;
-  const named = trimmed.replace(LATIN_WORD, (word) => {
+  // Hide IDs first so a word inside "PS-SB1-CHSAMC" is never swapped.
+  const ids: string[] = [];
+  const masked = trimmed.replace(ID_TOKEN, (id) => `\uE000${ids.push(id) - 1}\uE001`);
+  const swapped = masked.replace(LATIN_WORD, (word) => {
     const bare = word.replace(/\.$/, "");
     const hit = DEVANAGARI[word] ?? DEVANAGARI[bare];
     if (!hit) return word;
     changed = true;
     return hit + (DEVANAGARI[word] ? "" : word.slice(bare.length));
   });
+  const named = swapped.replace(/\uE000(\d+)\uE001/g, (_, n: string) => ids[Number(n)]);
   return changed ? lead + named + tail : null;
+}
+
+/**
+ * What to show for a piece of English in a language. Always worked out from the original English,
+ * so EN -> हिं -> मर -> EN gives back exactly the same English.
+ */
+export function shownText(english: string, language: string): string {
+  return translateText(english, language) ?? english;
 }
 
 function fixText(node: Text, language: string) {
   const parent = node.parentElement;
   if (!parent || SKIP.has(parent.tagName) || parent.closest(".material-symbols-outlined, [data-no-translate]")) return;
+  // An option with no value attribute takes its value from its text: pin the English value first
+  // so changing the shown words never changes what the form sends.
+  if (parent.tagName === "OPTION" && !parent.hasAttribute("value") && column(language) !== null) {
+    parent.setAttribute("value", (parent as HTMLOptionElement).value);
+  }
   if (column(language) === null) {
     const savedEnglish = original.get(node);
     const lastWritten = written.get(node);
@@ -96,7 +119,7 @@ function fixText(node: Text, language: string) {
     return;
   }
   const english = original.get(node) ?? node.nodeValue ?? "";
-  const shown = translateText(english, language) ?? english;
+  const shown = shownText(english, language);
   if (node.nodeValue !== shown) {
     original.set(node, english);
     written.set(node, shown);
@@ -122,7 +145,7 @@ function fixAttributes(element: Element, language: string) {
       continue;
     }
     const english = saved?.get(name) ?? value;
-    const shown = translateText(english, language) ?? english;
+    const shown = shownText(english, language);
     if (value !== shown) {
       let nextSaved = saved;
       if (!nextSaved) originalAttr.set(element, (nextSaved = new Map()));
@@ -149,6 +172,22 @@ function walk(root: Node, language: string) {
 export function startAutoTranslate(root: HTMLElement) {
   const run = (nodes: Iterable<Node>, language = i18n.language) => {
     for (const node of nodes) walk(node, language);
+  };
+  // Changes are gathered and handled together once per tick, before the screen is drawn.
+  const pending = new Set<Node>();
+  let queued = false;
+  const flush = () => {
+    queued = false;
+    const nodes = [...pending];
+    pending.clear();
+    run(nodes);
+  };
+  const schedule = (nodes: Iterable<Node>) => {
+    for (const node of nodes) pending.add(node);
+    if (!queued) {
+      queued = true;
+      queueMicrotask(flush);
+    }
   };
   const observer = new MutationObserver((records) => {
     const nodes = new Set<Node>();
@@ -178,7 +217,7 @@ export function startAutoTranslate(root: HTMLElement) {
         record.addedNodes.forEach((node) => nodes.add(node));
       }
     }
-    run(nodes);
+    schedule(nodes);
   });
   observer.observe(root, {
     subtree: true,
@@ -189,4 +228,14 @@ export function startAutoTranslate(root: HTMLElement) {
   });
   run([root]);
   i18n.on("languageChanged", (lng) => run([root], lng));
+  // A new page: look at the whole screen again once it has drawn.
+  const onRoute = () => requestAnimationFrame(() => schedule([root]));
+  for (const method of ["pushState", "replaceState"] as const) {
+    const native = history[method].bind(history);
+    history[method] = ((...args: Parameters<History["pushState"]>) => {
+      native(...args);
+      onRoute();
+    }) as History["pushState"];
+  }
+  window.addEventListener("popstate", onRoute);
 }

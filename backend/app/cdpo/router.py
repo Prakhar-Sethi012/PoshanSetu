@@ -119,13 +119,14 @@ async def get_watch_list(
 async def get_watch_actions(
     awc_id: str | None = None,
     action_type: str | None = None,
+    days: int | None = Query(default=None, ge=1, le=365),
     db: AsyncSession = Depends(get_db),
     principal: Principal = Depends(require_role(Role.CDPO, Role.DPO)),
 ) -> list[dict]:
     await apply_rls_context(db, principal)
     if action_type and action_type not in _WATCH_ACTION_TYPES:
         raise HTTPException(status_code=422, detail="Unsupported action_type")
-    actions = await service.list_watch_actions(db, principal, awc_id, action_type)
+    actions = await service.list_watch_actions(db, principal, awc_id, action_type, days=days)
     return [_action_response(action) for action in actions]
 
 

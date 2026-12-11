@@ -9,6 +9,7 @@ import type {
 } from "../../../api/phase3Types";
 import type { CaseListResponse } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
+import { serverErrorDetail } from "../../../core/errors";
 import { useStitch, useWords } from "../../../core/ui/stitch";
 import { namesOf } from "../people";
 import { shiftDay, toDateKey } from "./dates";
@@ -634,6 +635,7 @@ export function MoveToLactatingPage() {
   const [babyName, setBabyName] = useState("");
   const [babySex, setBabySex] = useState<"M" | "F">("F");
   const [outcomeNotes, setOutcomeNotes] = useState("");
+  const [submitError, setSubmitError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -680,6 +682,7 @@ export function MoveToLactatingPage() {
       return;
     }
     setBusy(true);
+    setSubmitError("");
     try {
       const res = await phase3Client.moveToLactating(selectedPid, {
         delivery_date: deliveryDate,
@@ -695,12 +698,16 @@ export function MoveToLactatingPage() {
           ),
         );
       }
+      window.dispatchEvent(new CustomEvent("poshan:women-updated"));
       toast(`Moved to Lactating: ${res.mother_pseudonym_id}`);
       setWomen((prev) => prev.filter((w) => w.pseudonym_id !== selectedPid));
       setBabyName("");
       setOutcomeNotes("");
-    } catch {
-      toast("Could not move to lactating");
+      navigate("/beneficiaries/lactating", { replace: true });
+    } catch (err) {
+      const detail = serverErrorDetail(err);
+      setSubmitError(detail ?? "Could not move to lactating");
+      toast(detail ?? "Could not move to lactating");
     } finally {
       setBusy(false);
     }
@@ -789,6 +796,11 @@ export function MoveToLactatingPage() {
               onChange={(e) => setOutcomeNotes(e.target.value)}
             />
           </label>
+          {submitError && (
+            <p role="alert" className="text-sm font-semibold text-[#B91C1C]">
+              {submitError}
+            </p>
+          )}
           <button
             type="button"
             disabled={busy || !selectedPid || deliveryInvalid}

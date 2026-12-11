@@ -6,8 +6,7 @@ import pregnantArt from "../../../assets/art/cat-pregnant.jpg";
 import toddlerArt from "../../../assets/art/cat-toddler.jpg";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../../api/client";
-import { usePortalState } from "../../../api/mocks/portalState";
-import type { CaseListResponse, PhcInboxItem, PhcInboxResponse } from "../../../api/types";
+import type { CaseListResponse, PhcAncAlertItem, PhcInboxItem, PhcInboxResponse } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { Notice, Tag } from "../../../core/ui/forms";
 import { Icon } from "../../../core/ui/Icon";
@@ -23,22 +22,20 @@ type DoctorInboxTab = "express" | "all" | "anc";
 export default function DoctorInboxPage() {
   const { t } = useTranslation("common");
   const principal = usePrincipal();
-  const portal = usePortalState();
   const toast = useToast();
   const submit = useSubmit();
   const [tab, setTab] = useState<DoctorInboxTab>("express");
 
   const [result, reload] = useLoad(`doctor-inbox:${principal.user_id}`, async () => {
-    const [inbox, casesRes] = await Promise.all([
+    const [inbox, casesRes, ancAlerts] = await Promise.all([
       apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
       apiClient.get<CaseListResponse>("/api/v1/cases?limit=200"),
+      apiClient
+        .get<PhcAncAlertItem[]>("/api/v1/phc/anc-alerts")
+        .catch(() => [] as PhcAncAlertItem[]),
     ]);
-    return { inbox, cases: casesRes.items };
+    return { inbox, cases: casesRes.items, ancAlerts };
   });
-
-  const openAncAlerts = portal.ancAlerts.filter(
-    (a) => a.status === "REFERRED" || a.status === "UNDER_STABILIZATION",
-  ).length;
 
   const markSeen = (caseId: string) =>
     void submit.run(async () => {
@@ -57,16 +54,21 @@ export default function DoctorInboxPage() {
       />
       <Main>
         <LoadView result={result} reload={reload}>
-          {({ inbox, cases }) => {
+          {({ inbox, cases, ancAlerts }) => {
             const expressActive = inbox.express_lane.filter(
               (item) =>
                 item.status !== "IN_NRC_CARE" &&
                 item.status !== "POST_DISCHARGE_FOLLOWUP" &&
                 !String(item.status).startsWith("CLOSED_"),
             );
+            const seenUrgentCount = expressActive.filter((item) => Boolean(item.acknowledged_at)).length;
+            const waitingUrgentCount = expressActive.length - seenUrgentCount;
             const nrcAdmittedCount = cases.filter((c) => c.status === "IN_NRC_CARE").length;
             const postDischargeCount = cases.filter(
               (c) => c.status === "POST_DISCHARGE_FOLLOWUP",
+            ).length;
+            const openAncAlerts = ancAlerts.filter(
+              (a) => String(a.clearance_status ?? "REFERRED").toUpperCase() !== "CLEARED",
             ).length;
             const allReferrals = [
               ...inbox.express_lane,
@@ -86,7 +88,11 @@ export default function DoctorInboxPage() {
                     <span className="text-2xl font-bold text-danger">{expressActive.length}</span>
                     <span className="text-sm font-bold leading-tight">{t("doctor.card_express")}</span>
                     <span className="text-xs text-muted">
-                      {inbox.daily_cap_used}/{inbox.daily_cap_limit} {t("inbox.limit")}
+                      {expressActive.length === 0
+                        ? "0/0 seen today"
+                        : waitingUrgentCount > 0
+                          ? `${seenUrgentCount}/${expressActive.length} seen · ${waitingUrgentCount} waiting`
+                          : `${seenUrgentCount}/${expressActive.length} seen today`}
                     </span>
                   </button>
                   <Link

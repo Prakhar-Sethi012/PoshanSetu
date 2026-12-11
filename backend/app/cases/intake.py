@@ -424,6 +424,13 @@ class CaseIntakeService:
                 )
             )
 
+        if not non_normal_flags and (dto.oedema_grade or "").upper() not in _OEDEMA_POSITIVE:
+            return CaseIntakeResultDTO(
+                case_id=None,
+                resulting_status=None,
+                routed_to_express_lane=False,
+            )
+
         primary_flag = (
             next((f for f in dto.tier1_flags if f != ClinicalFlag.NORMAL), ClinicalFlag.SAM_COMPLICATED)
         )

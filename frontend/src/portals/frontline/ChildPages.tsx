@@ -23,7 +23,7 @@ import { LoadView, useLoad } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 import { intlLocale } from "../../i18n/languages";
 import { ageInMonths, toDateKey } from "./aww/dates";
-import { flagTone, matchesTab, personName } from "./people";
+import { flagTone, personName } from "./people";
 
 export function useChildId(): { pid: string; path: string } {
   const { pid = "" } = useParams();
@@ -178,7 +178,10 @@ export function ChildProfilePage() {
         <LoadView result={result} reload={reload}>
           {({ child, cases, growth, consent }) => {
             const open = cases.items.filter(
-              (item) => item.pseudonym_id === pid && matchesTab(item, "all"),
+              (item) =>
+                item.pseudonym_id === pid &&
+                !item.status.startsWith("CLOSED_") &&
+                item.tier1_primary_flag !== "NORMAL",
             );
             const months = ageInMonths(child.dob, toDateKey(new Date()));
             const age =

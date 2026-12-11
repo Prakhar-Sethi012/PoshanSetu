@@ -64,6 +64,18 @@ def _case_scope_filters(principal: Principal) -> list[Any]:
     return []
 
 
+def sam_nrc_open_case_filters() -> list[Any]:
+    """Shared predicate for open SAM / NRC cases used across cases list & CDPO block summary."""
+    return [
+        ~CaseRecord.status.like("CLOSED_%"),
+        or_(
+            CaseRecord.care_level.ilike("%SAM%"),
+            CaseRecord.care_level.ilike("%NRC%"),
+            CaseRecord.tier1_primary_flag.ilike("%SAM%"),
+        ),
+    ]
+
+
 def _build_case_cursor_filter(cur: dict[str, Any]):
     try:
         cur_e = bool(cur["e"])
@@ -160,6 +172,7 @@ class CaseQueryService:
         *,
         status: CaseStatus | None = None,
         is_express_lane: bool | None = None,
+        sam_nrc_only: bool = False,
         awc_id: str | None = None,
         pseudonym_id: str | None = None,
         limit: int = 50,
@@ -180,6 +193,8 @@ class CaseQueryService:
             filters.append(CaseRecord.status == status.value)
         if is_express_lane is not None:
             filters.append(CaseRecord.is_express_lane.is_(is_express_lane))
+        if sam_nrc_only:
+            filters.extend(sam_nrc_open_case_filters())
         if awc_id:
             filters.append(CaseRecord.awc_id == awc_id.strip())
         if pseudonym_id:
@@ -413,6 +428,12 @@ class CaseQueryService:
                 child_name=child_name,
                 mother_name=mother_name,
             )
+            if case.status in {
+                CaseStatus.IN_NRC_CARE.value,
+                CaseStatus.IN_FOLLOWUP.value,
+                CaseStatus.POST_DISCHARGE_FOLLOWUP.value,
+            }:
+                continue
             if case.is_express_lane and not case.is_overflow_queue:
                 express_lane.append(item)
             elif case.is_express_lane and case.is_overflow_queue:

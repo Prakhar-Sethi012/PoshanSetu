@@ -52,17 +52,19 @@ async def district_summary(
 @router.get("/supply-forecast", response_model=list[BlockSupplyForecast])
 async def supply_forecast(
     principal: DistrictQualityAlertsPrincipal,
+    awc_id: str | None = Query(default=None, max_length=64),
     db: AsyncSession = Depends(get_db),
 ) -> list[BlockSupplyForecast]:
-    return await query_live_supply_forecast(db, principal)
+    return await query_live_supply_forecast(db, principal, awc_id=awc_id)
 
 
 @router.get("/supply-forecast/suppressed")
 async def supply_forecast_suppressed(
     principal: DistrictExecutivePrincipal,
+    awc_id: str | None = Query(default=None, max_length=64),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    rows = await query_live_supply_forecast(db, principal)
+    rows = await query_live_supply_forecast(db, principal, awc_id=awc_id)
     return suppress_supply_forecasts(rows)
 
 

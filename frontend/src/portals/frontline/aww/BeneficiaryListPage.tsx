@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { apiClient } from "../../../api/client";
+import { phase3Client } from "../../../api/phase3Client";
+import type { WomanAdolescentRecord } from "../../../api/phase3Types";
 import type { CaseListResponse } from "../../../api/types";
 import { usePrincipal } from "../../../core/auth/AuthContext";
 import { Tag, TextField } from "../../../core/ui/forms";
@@ -140,16 +142,47 @@ function OtherList({ category }: { category: string }) {
   const { t } = useTranslation(["common", "errors"]);
   const principal = usePrincipal();
   const today = toDateKey(new Date());
-  const all = readWomen(principal);
   const [search, setSearch] = useState("");
-  const needle = search.trim().toLowerCase();
-  const rows = all.filter((item) => {
-    if (item.category !== category) return false;
-    if (!needle) return true;
-    return [item.name, item.id, item.relative, item.phone].some((v) =>
-      String(v ?? "").toLowerCase().includes(needle),
+  const [result, reload] = useLoad(`${principal.user_id}:women:${category}`, async () => {
+    const apiCat = category.toUpperCase();
+    const remote = await phase3Client.listWomen().catch(() => [] as WomanAdolescentRecord[]);
+    const localAll = readWomen(principal);
+    const byId = new Map<
+      string,
+      { id: string; name: string; dob: string; relative?: string; phone?: string; category: string }
+    >();
+    for (const r of remote) {
+      byId.set(r.pseudonym_id, {
+        id: r.pseudonym_id,
+        name: r.full_name,
+        dob: r.dob,
+        category: r.category.toLowerCase(),
+      });
+    }
+    for (const lw of localAll) {
+      if (!byId.has(lw.id)) {
+        byId.set(lw.id, {
+          id: lw.id,
+          name: lw.name,
+          dob: lw.dob,
+          relative: lw.relative,
+          phone: lw.phone,
+          category: lw.category,
+        });
+      }
+    }
+    return [...byId.values()].filter(
+      (item) => item.category.toUpperCase() === apiCat,
     );
   });
+
+  useEffect(() => {
+    const refresh = () => reload();
+    window.addEventListener("poshan:women-updated", refresh);
+    return () => window.removeEventListener("poshan:women-updated", refresh);
+  }, [reload]);
+
+  const needle = search.trim().toLowerCase();
 
   return (
     <>
@@ -159,42 +192,56 @@ function OtherList({ category }: { category: string }) {
         value={search}
         onChange={(event) => setSearch(event.target.value)}
       />
-      {rows.length === 0 && <Empty>{t("list.empty")}</Empty>}
-      {rows.map((woman) => {
-        const years = ageYears(woman.dob, today);
-        return (
-          <div key={woman.id} className="card flex flex-col gap-3 p-3">
-            <Link to={`/beneficiaries/woman/${encodeURIComponent(woman.id)}`} className="flex items-center gap-3">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-soft text-lg font-bold">
-                {woman.name[0]}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block font-bold">{woman.name}</span>
-                <span className="block text-sm text-muted">
-                  {years !== null && t("daily.age", { years })}
-                  {woman.relative && ` · ${woman.relative}`}
-                </span>
-              </span>
-              <Icon name="right" size={20} />
-            </Link>
-            {category === "pregnant" && (
-              <div className="grid grid-cols-2 gap-2">
-                <Link to={`/pregnant?woman=${encodeURIComponent(woman.id)}`} className="btn-outline min-h-[48px] px-2 text-sm">
-                  <Icon name="heart" size={18} />
-                  {t("preg.title")}
-                </Link>
-                <Link
-                  to={`/move-to-lactating?woman=${encodeURIComponent(woman.id)}`}
-                  className="btn-outline min-h-[48px] px-2 text-sm"
-                >
-                  <Icon name="right" size={18} />
-                  {t("ben.move_lactating")}
-                </Link>
-              </div>
-            )}
-          </div>
-        );
-      })}
+      <LoadView result={result} reload={reload}>
+        {(all) => {
+          const rows = all.filter((item) => {
+            if (!needle) return true;
+            return [item.name, item.id, item.relative, item.phone].some((v) =>
+              String(v ?? "").toLowerCase().includes(needle),
+            );
+          });
+          return (
+            <>
+              {rows.length === 0 && <Empty>{t("list.empty")}</Empty>}
+              {rows.map((woman) => {
+                const years = ageYears(woman.dob, today);
+                return (
+                  <div key={woman.id} className="card flex flex-col gap-3 p-3">
+                    <Link to={`/beneficiaries/woman/${encodeURIComponent(woman.id)}`} className="flex items-center gap-3">
+                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-soft text-lg font-bold">
+                        {woman.name[0]}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-bold">{woman.name}</span>
+                        <span className="block text-sm text-muted">
+                          {years !== null && t("daily.age", { years })}
+                          {woman.relative && ` · ${woman.relative}`}
+                        </span>
+                      </span>
+                      <Icon name="right" size={20} />
+                    </Link>
+                    {category === "pregnant" && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <Link to={`/pregnant?woman=${encodeURIComponent(woman.id)}`} className="btn-outline min-h-[48px] px-2 text-sm">
+                          <Icon name="heart" size={18} />
+                          {t("preg.title")}
+                        </Link>
+                        <Link
+                          to={`/move-to-lactating?woman=${encodeURIComponent(woman.id)}`}
+                          className="btn-outline min-h-[48px] px-2 text-sm"
+                        >
+                          <Icon name="right" size={18} />
+                          {t("ben.move_lactating")}
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </>
+          );
+        }}
+      </LoadView>
       <Link
         to={category === "pregnant" ? "/beneficiaries/add/pregnant" : `/beneficiaries/add/${category}`}
         className="btn-primary"
