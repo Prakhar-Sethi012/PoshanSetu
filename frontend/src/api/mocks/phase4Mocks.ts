@@ -420,9 +420,12 @@ export function handlePhase4Mock(
     return result;
   }
   if (path === `${cdpoPrefix}/watch-actions` && m === "GET") {
+    const daysParam = Number(params.get("days") ?? "0");
+    const cutoffMs = daysParam > 0 ? Date.now() - daysParam * 86_400_000 : 0;
     return watchActions
       .filter((action) => queryMatches(params, "awc_id", action.awc_id ?? ""))
       .filter((action) => queryMatches(params, "action_type", action.action_type))
+      .filter((action) => !cutoffMs || new Date(action.created_at).getTime() >= cutoffMs)
       .sort((left, right) => right.created_at.localeCompare(left.created_at));
   }
   if (path === `${cdpoPrefix}/watch-actions` && m === "POST") {

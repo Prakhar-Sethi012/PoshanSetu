@@ -58,7 +58,10 @@ export function CasePage() {
   const toast = useToast();
   const refer = useSubmit();
   const followUp = useSubmit();
+  const missSubmit = useSubmit();
   const [asking, setAsking] = useState(false);
+  const [missedTaskDay, setMissedTaskDay] = useState<number | null>(null);
+  const [missedReason, setMissedReason] = useState("");
   const [result, reload] = useLoad(path, async () => {
     const item = await apiClient.get<CaseDetail>(api);
     const pid = encodeURIComponent(item.pseudonym_id);
@@ -100,7 +103,28 @@ export function CasePage() {
             const who = whoIs(item);
             const child = `/child/${encodeURIComponent(item.pseudonym_id)}`;
             const closed = item.status.startsWith("CLOSED_");
-            const nextTask = timeline?.tasks.find((task) => task.status !== "COMPLETED");
+            const todayKey = toDateKey(new Date());
+            const nextTask = timeline?.tasks.find(
+              (task) => task.status !== "COMPLETED" && task.status !== "MISSED",
+            );
+            const recordMissed = (dayOffset: number) => {
+              const reason = missedReason.trim();
+              if (reason.length < 3) {
+                toast("Enter a brief reason (at least 3 characters) to mark missed");
+                return;
+              }
+              void missSubmit.run(async () => {
+                await apiClient.post(`${api}/post-discharge-followup`, {
+                  action: "MARK_MISSED",
+                  day_offset: dayOffset,
+                  missed_reason: reason,
+                });
+                setMissedTaskDay(null);
+                setMissedReason("");
+                toast(`Day ${dayOffset} marked missed`);
+                reload();
+              });
+            };
             return (
               <>
                 <PersonCard
@@ -126,38 +150,132 @@ export function CasePage() {
                   />
                 </section>
                 {timeline && (
-                  <section className="card flex flex-col gap-1 p-4">
+                  <section className="card flex flex-col gap-2 p-4">
                     <h2 className="font-bold">{t("case.checks")}</h2>
                     <p className="mb-1 rounded-xl bg-brand-soft px-3 py-2 text-sm font-bold text-brand-dark">
                       {t("case.today", { date: dateText(new Date().toISOString()), day: weekday(new Date()) })} · Day{" "}
-                      {nextTask?.day_offset ?? 15} of 60
+                      {nextTask?.day_offset ?? 60} of 60
                     </p>
-                    {timeline.tasks.map((task) => (
-                      <div key={task.task_id} className="flex min-h-[56px] items-center gap-3">
-                        <span
-                          className={`flex h-7 w-7 items-center justify-center rounded-full border-2 ${
-                            task.status === "COMPLETED" ? "border-green-700 bg-green-700 text-white" : "border-muted"
-                          }`}
-                        >
-                          {task.status === "COMPLETED" && <Icon name="check" size={16} />}
-                        </span>
-                        <span className="flex-1">
-                          <span className="block font-semibold">{t("case.day", { day: task.day_offset })}</span>
-                          <span className="block text-sm text-muted">{dateText(task.due_at)}</span>
-                          <span className="block text-xs text-muted">{weekday(task.due_at)}</span>
-                        </span>
-                        {task.status !== "COMPLETED" && (
-                          <Link
-                            to={`/cases/${path}/visit?day=${task.day_offset}`}
-                            className={task === nextTask ? "btn-primary w-auto" : "btn-outline"}
-                          >
-                            {t("case.fill")}
-                          </Link>
-                        )}
-                      </div>
-                    ))}
-                    <Notice tone="warn" icon="warning">
-                      {t("case.weight_note")}
+                    {timeline.tasks.map((task) => {
+                      const isCompleted = task.status === "COMPLETED";
+                      const isRecordedMissed = task.status === "MISSED";
+                      const isResolved = isCompleted || isRecordedMissed;
+                      const dueKey = toDateKey(new Date(task.due_at));
+                      const isPastDue = !isResolved && dueKey < todayKey;
+                      const isFuture = !isResolved && dueKey > todayKey;
+                      const blockedByPrior =
+                        !isResolved && nextTask !== undefined && task.day_offset > nextTask.day_offset;
+                      return (
+                        <div key={task.task_id} className="flex flex-col gap-2 border-t border-line pt-2 first:border-0">
+                          <div className="flex min-h-[56px] items-center gap-3">
+                            <span
+                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 ${
+                                isCompleted
+                                  ? "border-green-700 bg-green-700 text-white"
+                                  : isRecordedMissed || isPastDue
+                                    ? "border-red-700 bg-red-50 text-red-700"
+                                    : "border-muted"
+                              }`}
+                            >
+                              {isCompleted && <Icon name="check" size={16} />}
+                              {(isRecordedMissed || isPastDue) && <Icon name="warning" size={16} />}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="flex flex-wrap items-center gap-1.5 font-semibold">
+                                <span>{t("case.day", { day: task.day_offset })}</span>
+                                {isPastDue && <Tag tone="danger">Missed</Tag>}
+                                {isRecordedMissed && <Tag tone="warn">Missed (Logged)</Tag>}
+                              </span>
+                              <span className="block text-sm text-muted">{dateText(task.due_at)}</span>
+                              <span className="block text-xs text-muted">{weekday(task.due_at)}</span>
+                            </span>
+                            {!isResolved && (
+                              blockedByPrior ? (
+                                <button
+                                  type="button"
+                                  disabled
+                                  className="shrink-0 rounded-xl border border-line bg-base/60 px-3 py-2 text-xs font-semibold text-muted"
+                                >
+                                  Complete Day {nextTask?.day_offset} first
+                                </button>
+                              ) : isFuture ? (
+                                <button
+                                  type="button"
+                                  disabled
+                                  className="shrink-0 rounded-xl border border-line bg-base/60 px-3 py-2 text-xs font-semibold text-muted"
+                                >
+                                  Upcoming · Unlocks on {dateText(task.due_at)}
+                                </button>
+                              ) : isPastDue ? (
+                                <div className="flex shrink-0 flex-col gap-1">
+                                  <Link
+                                    to={`/cases/${path}/visit?day=${task.day_offset}`}
+                                    className="btn-primary w-auto px-3 text-xs"
+                                  >
+                                    Log Late Visit
+                                  </Link>
+                                  <button
+                                    type="button"
+                                    className="rounded-lg border border-red-700 px-2.5 py-1 text-xs font-bold text-danger"
+                                    onClick={() => {
+                                      setMissedTaskDay(missedTaskDay === task.day_offset ? null : task.day_offset);
+                                      setMissedReason("");
+                                    }}
+                                  >
+                                    Mark Missed
+                                  </button>
+                                </div>
+                              ) : (
+                                <Link
+                                  to={`/cases/${path}/visit?day=${task.day_offset}`}
+                                  className="btn-primary w-auto"
+                                >
+                                  {t("case.fill")}
+                                </Link>
+                              )
+                            )}
+                          </div>
+                          {isPastDue && !blockedByPrior && (
+                            <p className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-danger">
+                              Day {task.day_offset} check was missed — log a late check or mark missed with reason before proceeding.
+                            </p>
+                          )}
+                          {missedTaskDay === task.day_offset && (
+                            <div className="flex flex-col gap-2 rounded-xl border border-line bg-base/50 p-3">
+                              <TextField
+                                label="Reason missed (required)"
+                                value={missedReason}
+                                maxLength={300}
+                                onChange={(e) => setMissedReason(e.target.value)}
+                              />
+                              <FieldError id="missed-error">{missSubmit.error}</FieldError>
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  disabled={missSubmit.busy || missedReason.trim().length < 3}
+                                  className="min-h-[40px] flex-1 rounded-lg bg-red-700 px-3 text-xs font-bold text-white disabled:opacity-50"
+                                  onClick={() => recordMissed(task.day_offset)}
+                                >
+                                  Confirm Missed
+                                </button>
+                                <button
+                                  type="button"
+                                  className="min-h-[40px] rounded-lg border border-line bg-card px-3 text-xs font-semibold"
+                                  onClick={() => {
+                                    setMissedTaskDay(null);
+                                    setMissedReason("");
+                                  }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    <Notice tone="grey" icon="scale">
+                      Record the child's weight at each scheduled follow-up visit (Days 15, 30, 45 & 60).
                     </Notice>
                   </section>
                 )}
@@ -520,19 +638,39 @@ export function VisitPage() {
         .catch(() => null),
     ]);
     const tasks = timeline?.tasks ?? [];
-    const nextIdx = tasks.findIndex((task) => task.status !== "COMPLETED");
-    const autoDay =
-      nextIdx >= 0
-        ? String(tasks[nextIdx].day_offset)
-        : wanted && DAYS.includes(wanted)
-          ? wanted
-          : "15";
-    const visitNumber = nextIdx >= 0 ? nextIdx + 1 : Math.max(1, DAYS.indexOf(autoDay) + 1);
+    const todayKey = toDateKey(new Date());
+    const nextIdx = tasks.findIndex(
+      (task) => task.status !== "COMPLETED" && task.status !== "MISSED",
+    );
+    const requestedTask = wanted ? tasks.find((task) => String(task.day_offset) === wanted) : undefined;
+    const activeTask = requestedTask ?? (nextIdx >= 0 ? tasks[nextIdx] : undefined);
+    const autoDay = activeTask
+      ? String(activeTask.day_offset)
+      : wanted && DAYS.includes(wanted)
+        ? wanted
+        : "15";
+    const activeTaskIdx = activeTask ? tasks.findIndex((task) => task.task_id === activeTask.task_id) : nextIdx;
+    const visitNumber = activeTaskIdx >= 0 ? activeTaskIdx + 1 : Math.max(1, DAYS.indexOf(autoDay) + 1);
+    const nextTask = nextIdx >= 0 ? tasks[nextIdx] : undefined;
+    const lockMessage = (() => {
+      if (!activeTask) return null;
+      if (activeTask.status === "COMPLETED" || activeTask.status === "MISSED") {
+        return `Day ${activeTask.day_offset} follow-up has already been recorded.`;
+      }
+      if (nextTask && activeTask.day_offset > nextTask.day_offset) {
+        return `Complete Day ${nextTask.day_offset} first before recording Day ${activeTask.day_offset}.`;
+      }
+      if (toDateKey(new Date(activeTask.due_at)) > todayKey) {
+        return `Upcoming milestone — unlocks on ${dateText(activeTask.due_at)}.`;
+      }
+      return null;
+    })();
     return Object.assign(item, {
       consentGiven: consent ? consent.active_consent !== null : null,
       autoDay,
       visitNumber,
       allVisitsDone: tasks.length > 0 && nextIdx === -1,
+      lockMessage,
     });
   });
 
@@ -586,6 +724,15 @@ export function VisitPage() {
                     </Notice>
                     <Link to={`/cases/${path}`} className="btn-primary">
                       {t("work.open")}
+                    </Link>
+                  </>
+                ) : item.lockMessage ? (
+                  <>
+                    <Notice tone="warn" icon="lock">
+                      {item.lockMessage}
+                    </Notice>
+                    <Link to={`/cases/${path}`} className="btn-outline">
+                      Back to Case
                     </Link>
                   </>
                 ) : (

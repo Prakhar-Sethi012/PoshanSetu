@@ -30,6 +30,8 @@ from app.shared.auth_stub import Principal, apply_rls_context, set_system_rls_co
 from app.shared.clock import get_now
 from app.shared.enums import Role
 
+OPEN_GRIEVANCE_STATUSES: tuple[str, ...] = ("OPEN", "IN_PROGRESS")
+
 
 async def awcs_in_principal_scope(
     db: AsyncSession, principal: Principal
@@ -552,6 +554,7 @@ class OversightService:
         principal: Principal,
         status: str | None = None,
         awc_id: str | None = None,
+        open_only: bool = False,
     ) -> list[GrievanceTicketResponse]:
         scoped_awcs = await awcs_in_principal_scope(db, principal)
         await apply_rls_context(db, principal)
@@ -570,8 +573,14 @@ class OversightService:
             if not scoped_awcs:
                 return []
             stmt = stmt.where(GrievanceTicket.awc_id.in_(scoped_awcs))
-        if status:
-            stmt = stmt.where(GrievanceTicket.status == status.upper())
+        if open_only:
+            stmt = stmt.where(GrievanceTicket.status.in_(OPEN_GRIEVANCE_STATUSES))
+        elif status:
+            statuses = [s.strip().upper() for s in status.split(",") if s.strip()]
+            if len(statuses) == 1:
+                stmt = stmt.where(GrievanceTicket.status == statuses[0])
+            elif statuses:
+                stmt = stmt.where(GrievanceTicket.status.in_(statuses))
         rows = (
             await db.scalars(stmt.order_by(GrievanceTicket.created_at.desc()))
         ).all()

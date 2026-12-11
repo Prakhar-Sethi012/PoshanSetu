@@ -345,13 +345,15 @@ class PostDischargeTimelineResponse(BaseModel):
 
 
 class PostDischargeFollowupRequest(BaseModel):
+    action: Literal["COMPLETE", "MARK_MISSED"] = "COMPLETE"
     task_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
     day_offset: int | None = Field(default=None, ge=1, le=365)
     measurement_id: str | None = Field(default=None, max_length=64, pattern=_ID_PATTERN)
-    weight_kg: float = Field(gt=0, le=50.0)
+    weight_kg: float | None = Field(default=None, gt=0, le=50.0)
     whz: float | None = Field(default=None, ge=-10.0, le=10.0)
     oedema_grade: str = "NONE"
     danger_signs: list[str] = Field(default_factory=list, max_length=20)
+    missed_reason: str | None = Field(default=None, max_length=500)
 
     @field_validator("oedema_grade", mode="before")
     @classmethod
@@ -362,6 +364,12 @@ class PostDischargeFollowupRequest(BaseModel):
     def _require_task_locator(self) -> "PostDischargeFollowupRequest":
         if not self.task_id and self.day_offset is None:
             raise ValueError("Either task_id or day_offset must be provided")
+        if self.action == "COMPLETE" and self.weight_kg is None:
+            raise ValueError("weight_kg is required when completing a post-discharge visit")
+        if self.action == "MARK_MISSED" and (
+            not self.missed_reason or len(self.missed_reason.strip()) < 3
+        ):
+            raise ValueError("missed_reason (at least 3 characters) is required when marking a visit missed")
         return self
 
 

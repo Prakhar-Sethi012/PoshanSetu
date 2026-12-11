@@ -114,10 +114,11 @@ async def list_oversight_grievances(
     principal: LinkageOversightPrincipal,
     status: str | None = Query(default=None),
     awc_id: str | None = Query(default=None),
+    open_only: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
 ) -> list[GrievanceTicketResponse]:
     return await _oversight_service.list_grievances(
-        db, principal, status=status, awc_id=awc_id
+        db, principal, status=status, awc_id=awc_id, open_only=open_only
     )
 
 

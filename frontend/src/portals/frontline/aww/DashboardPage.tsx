@@ -70,6 +70,7 @@ export default function DashboardPage() {
   const [pendingRegs, setPendingRegs] = useState<AwwRegistrationRequestItem[]>([]);
   const [dueVaccines, setDueVaccines] = useState<DueImmunizationItem[]>([]);
   const [dueVaccineError, setDueVaccineError] = useState("");
+  const [expandedVaccineChild, setExpandedVaccineChild] = useState<string | null>(null);
   const [childNames, setChildNames] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -230,30 +231,82 @@ export default function DashboardPage() {
             <span className="rounded-full bg-brand-soft px-3 py-1 text-sm">{dueVaccines.length}</span>
           </h2>
           {dueVaccineError && <p role="alert" className="text-sm text-danger">{dueVaccineError}</p>}
-          {dueVaccines.slice(0, 5).map((item) => {
-            const displayName = childNames[item.pseudonym_id] ?? item.pseudonym_id;
-            return (
-              <Link
-                key={item.immunization_id}
-                to={`/children/${encodeURIComponent(item.pseudonym_id)}/immunizations`}
-                className="flex min-h-[52px] items-center justify-between gap-2 border-t border-line pt-2 text-sm"
-              >
-                <span className="min-w-0">
-                  <span className="block font-bold text-ink">{displayName}</span>
-                  <span className="block text-xs text-muted">
-                    {item.vaccine_code} · Due {item.due_date}
-                  </span>
-                </span>
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${
-                    item.is_overdue ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900"
-                  }`}
-                >
-                  {item.is_overdue ? "Overdue" : "Due Soon"}
-                </span>
-              </Link>
-            );
-          })}
+          {(() => {
+            const grouped = new Map<
+              string,
+              { pid: string; items: DueImmunizationItem[]; overdueCount: number; earliestDue: string }
+            >();
+            for (const item of dueVaccines) {
+              const cur = grouped.get(item.pseudonym_id) ?? {
+                pid: item.pseudonym_id,
+                items: [],
+                overdueCount: 0,
+                earliestDue: item.due_date,
+              };
+              cur.items.push(item);
+              if (item.is_overdue) cur.overdueCount += 1;
+              if (item.due_date < cur.earliestDue) cur.earliestDue = item.due_date;
+              grouped.set(item.pseudonym_id, cur);
+            }
+            const childGroups = [...grouped.values()].sort((a, b) => {
+              if ((a.overdueCount > 0) !== (b.overdueCount > 0)) return a.overdueCount > 0 ? -1 : 1;
+              return a.earliestDue.localeCompare(b.earliestDue);
+            });
+            return childGroups.map((group) => {
+              const displayName = childNames[group.pid] ?? group.pid;
+              const isOpen = expandedVaccineChild === group.pid;
+              return (
+                <div key={group.pid} className="border-t border-line pt-2">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    className="flex min-h-[48px] w-full items-center justify-between gap-2 text-left text-sm"
+                    onClick={() => setExpandedVaccineChild(isOpen ? null : group.pid)}
+                  >
+                    <span className="min-w-0 flex-1 font-bold text-ink">{displayName}</span>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${
+                        group.overdueCount > 0
+                          ? "bg-red-100 text-red-800"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {group.items.length} due · {group.overdueCount > 0 ? "Overdue" : "Due Soon"}
+                    </span>
+                    <span className={`inline-flex transition-transform ${isOpen ? "rotate-180" : ""}`}>
+                      <Icon name="down" size={18} />
+                    </span>
+                  </button>
+                  {isOpen && (
+                    <div className="mt-2 flex flex-col gap-2 rounded-xl bg-base/50 p-3 text-xs">
+                      {group.items.map((item) => (
+                        <div key={item.immunization_id} className="flex items-center justify-between gap-2">
+                          <span className="text-ink">
+                            <span className="font-semibold">{item.vaccine_code}</span> · Due {item.due_date}
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 font-bold ${
+                              item.is_overdue
+                                ? "bg-red-100 text-red-800"
+                                : "bg-amber-100 text-amber-900"
+                            }`}
+                          >
+                            {item.is_overdue ? "Overdue" : "Due Soon"}
+                          </span>
+                        </div>
+                      ))}
+                      <Link
+                        to={`/children/${encodeURIComponent(group.pid)}/immunizations`}
+                        className="mt-1 inline-flex items-center gap-1 self-end font-bold text-brand-dark underline"
+                      >
+                        Open UIP Schedule →
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              );
+            });
+          })()}
           {dueVaccines.length === 0 && !dueVaccineError && <p className="text-sm text-muted">No vaccines are due in this period.</p>}
         </section>
 

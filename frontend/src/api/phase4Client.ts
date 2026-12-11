@@ -55,6 +55,7 @@ export function getCdpoWatchList(): Promise<CdpoWatchListItem[]> {
 export function listCdpoWatchActions(params: {
   awc_id?: string;
   action_type?: CdpoWatchAction["action_type"];
+  days?: number;
 } = {}): Promise<CdpoWatchAction[]> {
   return apiClient.get<CdpoWatchAction[]>(`/api/v1/cdpo/watch-actions${qs(params)}`);
 }

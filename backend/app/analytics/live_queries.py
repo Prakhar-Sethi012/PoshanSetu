@@ -5,12 +5,14 @@ from datetime import date, timedelta
 import statistics
 from typing import Any
 
+from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analytics.district_summary import DistrictSummaryKPI
 from app.analytics.supply_forecast import BlockSupplyForecast, build_block_supply_forecast
 from app.identity.lgd_registry import get_lgd_hierarchy_map
+from app.oversight.service import awcs_in_principal_scope
 from app.quality.live_queries import query_live_awc_quality_scores
 from app.shared.auth_stub import Principal, apply_rls_context, set_system_rls_context
 from app.shared.clock import get_now
@@ -272,37 +274,66 @@ async def query_live_district_summary(
 async def query_live_supply_forecast(
     db: AsyncSession,
     principal: Principal,
+    *,
+    awc_id: str | None = None,
 ) -> list[BlockSupplyForecast]:
-    """Compute 30-day RUTF, F-75/F-100, and IFA supply forecast per block from live PostgreSQL."""
+    """Compute 30-day RUTF, F-75/F-100, and IFA supply forecast per block (or single AWC) from live PostgreSQL."""
+    cleaned_awc = awc_id.strip() if awc_id and awc_id.strip() else None
+    if cleaned_awc is not None:
+        scoped_awcs = await awcs_in_principal_scope(db, principal)
+        if scoped_awcs is not None and cleaned_awc not in scoped_awcs:
+            raise HTTPException(status_code=403, detail="Requested AWC is outside your scope")
+
     where_sql, params = await _prepare_scope(db, principal)
+    qparams = dict(params)
+    if cleaned_awc is not None:
+        where_sql = f"{where_sql} AND b.awc_id = :filter_awc_id"
+        qparams["filter_awc_id"] = cleaned_awc
+
     block_names = {
         entry.block_id: entry.block_name
         for entry in get_lgd_hierarchy_map().values()
     }
 
-    present_blocks = (
-        await db.scalars(
-            text(
-                f"""
-                SELECT DISTINCT b.block_id
-                FROM clinical_core.beneficiaries b
-                WHERE {where_sql}
-                ORDER BY b.block_id ASC
-                """
-            ),
-            params,
+    if cleaned_awc is not None:
+        awc_name = (
+            await db.scalar(
+                text("SELECT awc_name FROM clinical_core.awc_directory WHERE awc_id = :awc_id"),
+                {"awc_id": cleaned_awc},
+            )
+        ) or (
+            get_lgd_hierarchy_map().get(cleaned_awc).awc_name
+            if cleaned_awc in get_lgd_hierarchy_map()
+            else cleaned_awc
         )
-    ).all()
+        present_targets = [cleaned_awc]
+        block_names[cleaned_awc] = f"{cleaned_awc} — {awc_name}" if awc_name != cleaned_awc else cleaned_awc
+    else:
+        present_blocks = (
+            await db.scalars(
+                text(
+                    f"""
+                    SELECT DISTINCT b.block_id
+                    FROM clinical_core.beneficiaries b
+                    WHERE {where_sql}
+                    ORDER BY b.block_id ASC
+                    """
+                ),
+                qparams,
+            )
+        ).all()
+        if not present_blocks:
+            return []
+        present_targets = sorted(str(b) for b in present_blocks)
 
-    if not present_blocks:
-        return []
+    group_col = "b.awc_id" if cleaned_awc is not None else "b.block_id"
 
     eval_rows = (
         await db.execute(
             text(
                 f"""
                 SELECT DISTINCT ON (ev.pseudonym_id)
-                       b.block_id,
+                       {group_col} AS target_id,
                        ev.tier1_flags_json
                 FROM clinical_core.clinical_evaluations ev
                 JOIN clinical_core.beneficiaries b ON b.pseudonym_id = ev.pseudonym_id
@@ -310,144 +341,181 @@ async def query_live_supply_forecast(
                 ORDER BY ev.pseudonym_id, ev.evaluated_at DESC
                 """
             ),
-            params,
+            qparams,
         )
     ).mappings().all()
 
     uncomp_sam: dict[str, int] = defaultdict(int)
     comp_sam: dict[str, int] = defaultdict(int)
     for row in eval_rows:
-        blk = str(row["block_id"])
+        tgt = str(row["target_id"])
         flags = _parse_flags(row["tier1_flags_json"])
         if ClinicalFlag.SAM_COMPLICATED.value in flags:
-            comp_sam[blk] += 1
+            comp_sam[tgt] += 1
         elif ClinicalFlag.SAM_UNCOMPLICATED.value in flags:
-            uncomp_sam[blk] += 1
+            uncomp_sam[tgt] += 1
 
     mat_rows = (
         await db.execute(
             text(
                 f"""
-                SELECT b.block_id, mp.hb_g_dl
+                SELECT {group_col} AS target_id, mp.hb_g_dl
                 FROM clinical_core.maternal_profiles mp
                 JOIN clinical_core.beneficiaries b ON b.pseudonym_id = mp.mother_pseudonym_id
                 WHERE {where_sql}
                   AND mp.hb_g_dl IS NOT NULL
                 """
             ),
-            params,
+            qparams,
         )
     ).mappings().all()
 
     anaemic_pw: dict[str, int] = defaultdict(int)
     severe_anaemic_pw: dict[str, int] = defaultdict(int)
     for row in mat_rows:
-        blk = str(row["block_id"])
+        tgt = str(row["target_id"])
         hb = float(row["hb_g_dl"])
         if hb < 7.0:
-            severe_anaemic_pw[blk] += 1
-            anaemic_pw[blk] += 1
+            severe_anaemic_pw[tgt] += 1
+            anaemic_pw[tgt] += 1
         elif hb < 11.0:
-            anaemic_pw[blk] += 1
+            anaemic_pw[tgt] += 1
 
-    # Live stock balances and open orders from clinical_core.stock_ledger / stock_orders (BLOCK + AWC scopes)
-    block_list = sorted(str(b) for b in present_blocks)
-    stock_by_block: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    on_order_by_block: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    stock_rows = (
-        await db.execute(
-            text(
-                f"""
-                WITH awc_blocks AS (
-                    SELECT DISTINCT b.awc_id, b.block_id
-                    FROM clinical_core.beneficiaries b
-                    WHERE {where_sql}
-                ),
-                latest_ledger AS (
-                    SELECT DISTINCT ON (sl.scope_type, sl.scope_id, sl.item_type)
-                           sl.scope_type,
-                           sl.scope_id,
+    stock_by_target: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    on_order_by_target: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+
+    if cleaned_awc is not None:
+        stock_rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT DISTINCT ON (sl.item_type)
+                           sl.scope_id AS target_id,
                            sl.item_type,
                            sl.balance_after
                     FROM clinical_core.stock_ledger sl
-                    WHERE sl.item_type IN ('RUTF', 'IFA', 'F75_F100', 'ORS_ZINC')
-                    ORDER BY sl.scope_type, sl.scope_id, sl.item_type, sl.recorded_at DESC, sl.entry_id DESC
-                )
-                SELECT
-                    CASE
-                        WHEN ll.scope_type = 'BLOCK' THEN ll.scope_id
-                        ELSE ab.block_id
-                    END AS block_id,
-                    ll.item_type,
-                    ll.balance_after
-                FROM latest_ledger ll
-                LEFT JOIN awc_blocks ab
-                  ON ll.scope_type = 'AWC' AND ll.scope_id = ab.awc_id
-                WHERE (ll.scope_type = 'BLOCK' AND ll.scope_id = ANY(:block_ids))
-                   OR (ll.scope_type = 'AWC' AND ab.block_id IS NOT NULL)
-                """
-            ),
-            {**params, "block_ids": block_list},
-        )
-    ).mappings().all()
-    for srow in stock_rows:
-        blk = str(srow["block_id"])
-        item_type = str(srow["item_type"])
-        bal = int(srow["balance_after"] or 0)
-        stock_by_block[blk][item_type] += bal
+                    WHERE sl.scope_type = 'AWC'
+                      AND sl.scope_id = :filter_awc_id
+                      AND sl.item_type IN ('RUTF', 'IFA', 'F75_F100', 'ORS_ZINC')
+                    ORDER BY sl.item_type, sl.recorded_at DESC, sl.entry_id DESC
+                    """
+                ),
+                {"filter_awc_id": cleaned_awc},
+            )
+        ).mappings().all()
+        order_rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT so.scope_id AS target_id,
+                           so.item_type,
+                           SUM(GREATEST(0, so.requested_qty - so.received_qty))::int AS open_qty
+                    FROM clinical_core.stock_orders so
+                    WHERE so.scope_type = 'AWC'
+                      AND so.scope_id = :filter_awc_id
+                      AND so.status IN ('ORDERED', 'PARTIAL')
+                      AND so.item_type IN ('RUTF', 'IFA', 'F75_F100', 'ORS_ZINC')
+                    GROUP BY 1, 2
+                    """
+                ),
+                {"filter_awc_id": cleaned_awc},
+            )
+        ).mappings().all()
+    else:
+        stock_rows = (
+            await db.execute(
+                text(
+                    f"""
+                    WITH awc_blocks AS (
+                        SELECT DISTINCT b.awc_id, b.block_id
+                        FROM clinical_core.beneficiaries b
+                        WHERE {where_sql}
+                    ),
+                    latest_ledger AS (
+                        SELECT DISTINCT ON (sl.scope_type, sl.scope_id, sl.item_type)
+                               sl.scope_type,
+                               sl.scope_id,
+                               sl.item_type,
+                               sl.balance_after
+                        FROM clinical_core.stock_ledger sl
+                        WHERE sl.item_type IN ('RUTF', 'IFA', 'F75_F100', 'ORS_ZINC')
+                        ORDER BY sl.scope_type, sl.scope_id, sl.item_type, sl.recorded_at DESC, sl.entry_id DESC
+                    )
+                    SELECT
+                        CASE
+                            WHEN ll.scope_type = 'BLOCK' THEN ll.scope_id
+                            ELSE ab.block_id
+                        END AS target_id,
+                        ll.item_type,
+                        ll.balance_after
+                    FROM latest_ledger ll
+                    LEFT JOIN awc_blocks ab
+                      ON ll.scope_type = 'AWC' AND ll.scope_id = ab.awc_id
+                    WHERE (ll.scope_type = 'BLOCK' AND ll.scope_id = ANY(:block_ids))
+                       OR (ll.scope_type = 'AWC' AND ab.block_id IS NOT NULL)
+                    """
+                ),
+                {**qparams, "block_ids": present_targets},
+            )
+        ).mappings().all()
+        order_rows = (
+            await db.execute(
+                text(
+                    f"""
+                    WITH awc_blocks AS (
+                        SELECT DISTINCT b.awc_id, b.block_id
+                        FROM clinical_core.beneficiaries b
+                        WHERE {where_sql}
+                    )
+                    SELECT
+                        CASE
+                            WHEN so.scope_type = 'BLOCK' THEN so.scope_id
+                            ELSE ab.block_id
+                        END AS target_id,
+                        so.item_type,
+                        SUM(GREATEST(0, so.requested_qty - so.received_qty))::int AS open_qty
+                    FROM clinical_core.stock_orders so
+                    LEFT JOIN awc_blocks ab
+                      ON so.scope_type = 'AWC' AND so.scope_id = ab.awc_id
+                    WHERE so.status IN ('ORDERED', 'PARTIAL')
+                      AND so.item_type IN ('RUTF', 'IFA', 'F75_F100', 'ORS_ZINC')
+                      AND (
+                          (so.scope_type = 'BLOCK' AND so.scope_id = ANY(:block_ids))
+                          OR (so.scope_type = 'AWC' AND ab.block_id IS NOT NULL)
+                      )
+                    GROUP BY 1, 2
+                    """
+                ),
+                {**qparams, "block_ids": present_targets},
+            )
+        ).mappings().all()
 
-    order_rows = (
-        await db.execute(
-            text(
-                f"""
-                WITH awc_blocks AS (
-                    SELECT DISTINCT b.awc_id, b.block_id
-                    FROM clinical_core.beneficiaries b
-                    WHERE {where_sql}
-                )
-                SELECT
-                    CASE
-                        WHEN so.scope_type = 'BLOCK' THEN so.scope_id
-                        ELSE ab.block_id
-                    END AS block_id,
-                    so.item_type,
-                    SUM(GREATEST(0, so.requested_qty - so.received_qty))::int AS open_qty
-                FROM clinical_core.stock_orders so
-                LEFT JOIN awc_blocks ab
-                  ON so.scope_type = 'AWC' AND so.scope_id = ab.awc_id
-                WHERE so.status IN ('ORDERED', 'PARTIAL')
-                  AND so.item_type IN ('RUTF', 'IFA', 'F75_F100', 'ORS_ZINC')
-                  AND (
-                      (so.scope_type = 'BLOCK' AND so.scope_id = ANY(:block_ids))
-                      OR (so.scope_type = 'AWC' AND ab.block_id IS NOT NULL)
-                  )
-                GROUP BY 1, 2
-                """
-            ),
-            {**params, "block_ids": block_list},
-        )
-    ).mappings().all()
+    for srow in stock_rows:
+        tgt = str(srow["target_id"])
+        item_type = str(srow["item_type"])
+        stock_by_target[tgt][item_type] += int(srow["balance_after"] or 0)
+
     for orow in order_rows:
-        blk = str(orow["block_id"])
+        tgt = str(orow["target_id"])
         item_type = str(orow["item_type"])
-        on_order_by_block[blk][item_type] += int(orow["open_qty"] or 0)
+        on_order_by_target[tgt][item_type] += int(orow["open_qty"] or 0)
 
     forecasts: list[BlockSupplyForecast] = []
-    for blk_id in block_list:
-        blk_stock = stock_by_block[blk_id]
+    for tgt_id in present_targets:
+        tgt_stock = stock_by_target[tgt_id]
         forecasts.append(
             build_block_supply_forecast(
-                block_id=blk_id,
-                block_name=block_names.get(blk_id, blk_id),
-                uncomplicated_sam_count=uncomp_sam[blk_id],
-                complicated_sam_count=comp_sam[blk_id],
-                anaemic_pw_count=anaemic_pw[blk_id],
-                severe_anaemic_pw_count=severe_anaemic_pw[blk_id],
-                current_rutf_stock=blk_stock.get("RUTF", 0),
-                current_ifa_stock=blk_stock.get("IFA", 0),
-                current_f75_f100_stock=blk_stock.get("F75_F100", 0),
-                current_ors_zinc_stock=blk_stock.get("ORS_ZINC", 0),
-                on_order_by_item=dict(on_order_by_block[blk_id]),
+                block_id=tgt_id,
+                block_name=block_names.get(tgt_id, tgt_id),
+                uncomplicated_sam_count=uncomp_sam[tgt_id],
+                complicated_sam_count=comp_sam[tgt_id],
+                anaemic_pw_count=anaemic_pw[tgt_id],
+                severe_anaemic_pw_count=severe_anaemic_pw[tgt_id],
+                current_rutf_stock=tgt_stock.get("RUTF", 0),
+                current_ifa_stock=tgt_stock.get("IFA", 0),
+                current_f75_f100_stock=tgt_stock.get("F75_F100", 0),
+                current_ors_zinc_stock=tgt_stock.get("ORS_ZINC", 0),
+                on_order_by_item=dict(on_order_by_target[tgt_id]),
             )
         )
     return forecasts

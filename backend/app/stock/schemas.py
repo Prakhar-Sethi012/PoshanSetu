@@ -83,6 +83,7 @@ class LowStockAlert(BaseModel):
 class StockSummaryResponse(BaseModel):
     scope_type: str
     scope_id: str
+    scope_name: str | None = None
     balances: dict[str, int]
     low_stock_alerts: list[LowStockAlert]
     recent_entries: list[StockLedgerEntryResponse]

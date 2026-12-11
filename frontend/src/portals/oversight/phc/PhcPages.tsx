@@ -36,7 +36,7 @@ export function InboxPage() {
   const { t } = useTranslation("common");
   const { role, user_id } = usePrincipal();
   const [searchParams, setSearchParams] = useSearchParams();
-  const bucket = (searchParams.get("bucket") ?? "all") as "all" | "urgent" | "today";
+  const bucket = (searchParams.get("bucket") ?? "all") as "all" | "urgent" | "today" | "sam_nrc";
   const [result, reload] = useLoad(user_id, async () => {
     const [inbox, cases] = await Promise.all([
       apiClient.get<PhcInboxResponse>("/api/v1/phc/inbox"),
@@ -46,7 +46,7 @@ export function InboxPage() {
     ]);
     return { inbox, cases };
   });
-  const setBucket = (next: "all" | "urgent" | "today") => {
+  const setBucket = (next: "all" | "urgent" | "today" | "sam_nrc") => {
     if (next === "all") setSearchParams({});
     else setSearchParams({ bucket: next });
   };
@@ -58,6 +58,13 @@ export function InboxPage() {
           const handledCount = cases.items.filter(
             (c) => c.acknowledged_at !== null || c.status.startsWith("CLOSED_"),
           ).length;
+          const samNrcCases = cases.items.filter(
+            (c) =>
+              !c.status.startsWith("CLOSED_") &&
+              (c.care_level.includes("SAM") ||
+                c.care_level.includes("NRC") ||
+                c.tier1_primary_flag.includes("SAM")),
+          );
           return (
             <>
               <div className="grid grid-cols-2 gap-2">
@@ -86,10 +93,17 @@ export function InboxPage() {
                 >
                   <Tile value={handledCount} label="Cases handled" tone="ok" />
                 </button>
-                <Tile
-                  value={inbox.express_lane.length + seeTodayItems.length}
-                  label="Open referrals"
-                />
+                <button
+                  type="button"
+                  className={`text-left transition-transform active:scale-95 ${bucket === "sam_nrc" ? "rounded-2xl ring-2 ring-brand-dark" : ""}`}
+                  onClick={() => setBucket(bucket === "sam_nrc" ? "all" : "sam_nrc")}
+                >
+                  <Tile
+                    value={samNrcCases.length}
+                    label="Open SAM/NRC cases"
+                    tone={samNrcCases.length > 0 ? "danger" : "ok"}
+                  />
+                </button>
               </div>
               {inbox.batch_triage_active && (
                 <Notice tone="warn" icon="warning">
@@ -101,19 +115,67 @@ export function InboxPage() {
                   {t("arrival.title")}
                 </Link>
               )}
-              {(bucket === "all" || bucket === "urgent") && (
-                <Group
-                  title={`${t("inbox.limit")} (${inbox.express_lane.length})`}
-                  subtitle="Express Lane · 2h doctor SLA (max 5/day)"
-                  items={inbox.express_lane}
-                />
-              )}
-              {(bucket === "all" || bucket === "today") && (
-                <Group
-                  title={`${t("inbox.today")} (${seeTodayItems.length})`}
-                  subtitle="Same-day verification · 4–12h"
-                  items={seeTodayItems}
-                />
+              {bucket === "sam_nrc" ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <SectionTitle>Open SAM / NRC Cases ({samNrcCases.length})</SectionTitle>
+                      <p className="mt-0.5 text-xs font-medium text-muted">
+                        Active SAM &amp; NRC cases matching Block Governance
+                      </p>
+                    </div>
+                    <button type="button" className="btn-outline px-3 py-1.5 text-xs" onClick={() => setBucket("all")}>
+                      Show buckets
+                    </button>
+                  </div>
+                  {samNrcCases.length === 0 && <Empty>{t("work.none")}</Empty>}
+                  {samNrcCases.map((c) => {
+                    const isCritical = flagTone(c.tier1_primary_flag) === "danger";
+                    return (
+                      <article
+                        key={c.case_id}
+                        className={`card flex flex-col gap-2 border-l-4 p-4 ${
+                          isCritical ? "border-l-red-700" : "border-l-amber-500"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Tag tone={flagTone(c.tier1_primary_flag)}>{t(`flag.${c.tier1_primary_flag}`)}</Tag>
+                          <Tag tone="grey">{c.status.replace(/_/g, " ")}</Tag>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-bold text-ink">
+                              {"child_name" in c && c.child_name ? c.child_name : c.pseudonym_id}
+                            </p>
+                            <p className="text-xs text-muted">
+                              {c.case_id} · {c.awc_id}
+                            </p>
+                          </div>
+                          <Link to={`/cases/${encodeURIComponent(c.case_id)}`} className="btn-outline px-3 py-1.5 text-sm">
+                            Open
+                          </Link>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </>
+              ) : (
+                <>
+                  {(bucket === "all" || bucket === "urgent") && (
+                    <Group
+                      title={`${t("inbox.limit")} (${inbox.express_lane.length})`}
+                      subtitle="Express Lane · 2h doctor SLA (max 5/day)"
+                      items={inbox.express_lane}
+                    />
+                  )}
+                  {(bucket === "all" || bucket === "today") && (
+                    <Group
+                      title={`${t("inbox.today")} (${seeTodayItems.length})`}
+                      subtitle="Same-day verification · 4–12h"
+                      items={seeTodayItems}
+                    />
+                  )}
+                </>
               )}
             </>
           );

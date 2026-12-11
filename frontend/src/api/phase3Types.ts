@@ -249,6 +249,7 @@ export interface LowStockAlert {
 export interface StockSummaryResponse {
   scope_type: string;
   scope_id: string;
+  scope_name?: string | null;
   balances: Record<string, number>;
   low_stock_alerts: LowStockAlert[];
   recent_entries: StockLedgerEntryResponse[];

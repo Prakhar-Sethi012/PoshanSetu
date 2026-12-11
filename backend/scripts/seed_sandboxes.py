@@ -34,7 +34,7 @@ from app.beneficiary.models import (  # noqa: E402
 )
 from app.beneficiary.service import _hmac_phone  # noqa: E402
 from app.cases.models import CaseEvent, CaseRecord, MeasurementReadOnly, PostDischargeTask  # noqa: E402
-from app.cdpo.models import AwcDirectory, CdpoWatchAction  # noqa: E402
+from app.cdpo.models import AwcDirectory, CdpoWatchAction, IncentiveApproval  # noqa: E402
 from app.clinical.models import (  # noqa: E402
     AncIntervention,
     ClinicalEvaluation,
@@ -43,17 +43,21 @@ from app.clinical.models import (  # noqa: E402
 )
 from app.handovers.models import HandoverAnticollusionAlert  # noqa: E402
 from app.identity.crypto import encrypt_pii  # noqa: E402
+from app.ml_ranker.models import MlRiskScore  # noqa: E402
 from app.identity.models import (  # noqa: E402
     Beneficiary,
     BeneficiaryPii,
+    ConsentGrant,
     GuardianContact,
     SplinkReviewQueue,
 )
 from app.oversight.models import SupervisionVisit  # noqa: E402
+from app.quality.centre_analytics import compute_awc_quality_scores  # noqa: E402
+from app.quality.models import AwcQualityScore, QualityFlag  # noqa: E402
 from app.shared.auth_stub import set_system_rls_context  # noqa: E402
 from app.shared.clock import get_now  # noqa: E402
 from app.shared.db import AsyncSessionLocal, engine  # noqa: E402
-from app.shared.enums import CareLevel, CaseStatus, ClinicalFlag, Role  # noqa: E402
+from app.shared.enums import BivRootCause, CareLevel, CaseStatus, ClinicalFlag, QualityStatus, Role  # noqa: E402
 from app.stock.models import StockLedgerEntry, StockOrder  # noqa: E402
 
 
@@ -290,6 +294,10 @@ async def _cleanup_sandbox(db: AsyncSession, sb: str) -> None:
             "WHERE review_id LIKE :rev_p OR left_pseudonym_id LIKE :pid_p OR right_pseudonym_id LIKE :pid_p"
         ),
         {"rev_p": f"SPL-{sb}-%", "pid_p": pid_prefix},
+    )
+    await db.execute(
+        text("DELETE FROM clinical_core.awc_quality_scores WHERE awc_id LIKE :awc_p"),
+        {"awc_p": awc_prefix},
     )
     await db.execute(
         text("DELETE FROM clinical_core.supervision_visits WHERE block_id = :blk OR awc_id LIKE :awc_p"),
@@ -605,11 +613,16 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
     ch_mam = f"PS-{sb}-CHMAM"
     ch_samu = f"PS-{sb}-CHSAMU"
     ch_samc = f"PS-{sb}-CHSAMC"
+    ch_samc2 = f"PS-{sb}-CHSAMC2"
     ch_nrc = f"PS-{sb}-CHNRC"
+    ch_nrc2 = f"PS-{sb}-CHNRC2"
     ch_cmam = f"PS-{sb}-CHCMAM"
+    ch_cmam2 = f"PS-{sb}-CHCMAM2"
     ch_pd60 = f"PS-{sb}-CHPD60"
+    ch_pd60_2 = f"PS-{sb}-CHPD602"
     pw_norm = f"PS-{sb}-PWNORM"
     pw_hr = f"PS-{sb}-PWHR"
+    pw_hr2 = f"PS-{sb}-PWHR2"
     lact_mom = f"PS-{sb}-LACT"
     adol_girl = f"PS-{sb}-ADOL"
 
@@ -619,16 +632,42 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
     _add_beneficiary(ch_mam, f"{sb}-CH-MAM", "CHILD", f"Kavya {sb}", f"Sunita {sb}", "F", today - timedelta(days=800), awc1, lgd1, phone=f"910000{idx}102")
     _add_beneficiary(ch_samu, f"{sb}-CH-SAMU", "CHILD", f"Rohan {sb}", f"Anita {sb}", "M", today - timedelta(days=700), awc2, lgd2, phone=f"910000{idx}103")
     _add_beneficiary(ch_samc, f"{sb}-CH-SAMC", "CHILD", f"Diya {sb}", f"Rekha {sb}", "F", today - timedelta(days=520), awc1, lgd1, phone=f"910000{idx}104")
+    _add_beneficiary(ch_samc2, f"{sb}-CH-SAMC2", "CHILD", f"Saanvi {sb}", f"Pooja {sb}", "F", today - timedelta(days=640), awc1, lgd1, phone=f"910000{idx}113")
     _add_beneficiary(ch_nrc, f"{sb}-CH-NRC", "CHILD", f"Vivaan {sb}", f"Pooja {sb}", "M", today - timedelta(days=610), awc2, lgd2, phone=f"910000{idx}105")
+    _add_beneficiary(ch_nrc2, f"{sb}-CH-NRC2", "CHILD", f"Arjun {sb}", f"Nandini {sb}", "M", today - timedelta(days=720), awc1, lgd1, phone=f"910000{idx}114")
     _add_beneficiary(ch_cmam, f"{sb}-CH-CMAM", "CHILD", f"Ananya {sb}", f"Geeta {sb}", "F", today - timedelta(days=760), awc3, lgd3, phone=f"910000{idx}106")
+    _add_beneficiary(ch_cmam2, f"{sb}-CH-CMAM2", "CHILD", f"Reyansh {sb}", f"Sharda {sb}", "M", today - timedelta(days=740), awc3, lgd3, phone=f"910000{idx}117")
     _add_beneficiary(ch_pd60, f"{sb}-CH-PD60", "CHILD", f"Kabir {sb}", f"Lata {sb}", "M", today - timedelta(days=840), awc1, lgd1, phone=f"910000{idx}107")
+    _add_beneficiary(ch_pd60_2, f"{sb}-CH-PD602", "CHILD", f"Meera {sb}", f"Komal {sb}", "F", today - timedelta(days=900), awc2, lgd2, phone=f"910000{idx}115")
     _add_beneficiary(pw_norm, f"{sb}-PW-NORM", "PREGNANT", f"Savita {sb}", f"Ramesh {sb}", "F", date(1998, 4, 15), awc1, lgd1, phone=fam_phone)
     _add_beneficiary(pw_hr, f"{sb}-PW-HRANC", "PREGNANT", f"Radha {sb}", f"Suresh {sb}", "F", date(1997, 8, 20), awc1, lgd1, phone=f"910000{idx}109")
+    _add_beneficiary(pw_hr2, f"{sb}-PW-HRANC2", "PREGNANT", f"Lakshmi {sb}", f"Mohan {sb}", "F", date(1996, 11, 5), awc2, lgd2, phone=f"910000{idx}116")
     _add_beneficiary(lact_mom, f"{sb}-LACT", "LACTATING", f"Priya {sb}", f"Mahesh {sb}", "F", date(1999, 2, 11), awc1, lgd1, phone=f"910000{idx}110")
     _add_beneficiary(adol_girl, f"{sb}-ADOL", "ADOLESCENT", f"Neha {sb}", f"Kiran {sb}", "F", date(2011, 6, 10), awc3, lgd3, phone=f"910000{idx}111", school_going_flag=True)
     await db.flush()
 
     await _enqueue_pending_pii_and_contacts()
+    await db.flush()
+
+    # Active DPDP PHC referral consent for Doctor-viewable patients (ch_samc intentionally left unconsented)
+    for c_pid in (ch_samc2, ch_nrc, ch_nrc2, ch_cmam, ch_cmam2, ch_samu, ch_pd60, ch_pd60_2, ch_mam, ch_inf, pw_hr, pw_hr2):
+        db.add(
+            ConsentGrant(
+                consent_id=f"CNS-{c_pid}",
+                pseudonym_id=c_pid,
+                phc_referral_sharing=True,
+                abdm_record_sync=False,
+                sms_notifications=True,
+                channel="OTP",
+                aww_user_id=f"sb{idx}-aww",
+                notice_version="v1",
+                locale="en",
+                status="ACTIVE",
+                granted_at=now - timedelta(days=5),
+                retention_expires_at=now + timedelta(days=365),
+            )
+        )
+    await db.flush()
     # Link fam{i} household directly to ch_norm, ch_36y (3-6y Daily Track), and pw_norm in AWC-SB{i}-001
     db.add(
         HouseholdMember(
@@ -659,21 +698,75 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
     )
     await db.flush()
 
-    # 4. Measurements & Clinical Evaluations (including multi-point 60d/30d/today history on ch_mam & <6m infant)
-    meas_specs = [
-        (ch_norm, awc1, today - timedelta(days=1), 12.1, 88.0, 14.2, -0.3, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING"),
-        (ch_36y, awc1, today - timedelta(days=1), 14.2, 97.0, 14.8, -0.4, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING"),
-        (ch_inf, awc1, today - timedelta(days=1), 4.8, 58.0, None, -2.2, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "RECUMBENT"),
-        (ch_mam, awc1, today - timedelta(days=60), 9.1, 81.0, 12.6, -1.6, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING"),
-        (ch_mam, awc1, today - timedelta(days=30), 8.8, 81.5, 12.3, -2.0, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING"),
-        (ch_mam, awc1, today, 8.6, 82.0, 12.1, -2.3, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING"),
-        (ch_samu, awc2, today - timedelta(days=1), 7.1, 81.0, 11.2, -3.3, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING"),
-        (ch_samc, awc1, today - timedelta(days=1), 5.8, 76.0, 10.6, -4.1, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT"),
-        (ch_nrc, awc2, today - timedelta(days=1), 6.2, 78.0, 10.9, -3.7, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT"),
-        (ch_cmam, awc3, today - timedelta(days=1), 7.3, 82.0, 11.4, -3.1, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING"),
-        (ch_pd60, awc1, today - timedelta(days=1), 8.8, 84.0, 12.6, -2.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING"),
+    # 4. Measurements & Clinical Evaluations (multi-centre quality differentiation + longitudinal history)
+    meas_specs: list[tuple[Any, ...]] = [
+        (ch_norm, awc1, today - timedelta(days=1), 12.1, 88.0, 14.2, -0.3, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_36y, awc1, today - timedelta(days=1), 14.2, 97.0, 14.8, -0.4, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_inf, awc1, today - timedelta(days=1), 4.8, 58.0, None, -2.2, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "RECUMBENT", QualityStatus.VALID.value, None),
+        (ch_mam, awc1, today - timedelta(days=60), 9.1, 81.0, 12.6, -1.6, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_mam, awc1, today - timedelta(days=30), 8.8, 81.5, 12.3, -2.0, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_mam, awc1, today, 8.6, 82.0, 12.1, -2.3, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_samu, awc2, today - timedelta(days=1), 7.1, 81.0, 11.2, -3.3, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_samc, awc1, today - timedelta(days=1), 5.8, 76.0, 10.6, -4.1, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT", QualityStatus.VALID.value, None),
+        (ch_samc2, awc1, today - timedelta(days=1), 6.1, 77.2, 10.8, -3.8, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT", QualityStatus.VALID.value, None),
+        (ch_nrc, awc2, today - timedelta(days=1), 6.2, 78.0, 10.9, -3.7, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT", QualityStatus.VALID.value, None),
+        (ch_nrc2, awc1, today - timedelta(days=6), 6.1, 79.1, 10.8, -3.7, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_nrc2, awc1, today - timedelta(days=3), 6.3, 79.2, 10.9, -3.5, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_nrc2, awc1, today - timedelta(days=1), 6.6, 79.3, 11.1, -3.3, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=1), 7.3, 82.0, 11.4, -3.1, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam2, awc3, today - timedelta(days=14), 6.8, 80.1, 11.2, -3.0, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam2, awc3, today - timedelta(days=7), 7.1, 80.3, 11.3, -2.9, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam2, awc3, today - timedelta(days=1), 7.4, 80.6, 11.4, -2.8, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_pd60, awc1, today - timedelta(days=1), 8.8, 84.0, 12.6, -2.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_pd60_2, awc2, today - timedelta(days=14), 8.0, 82.2, 12.1, -2.2, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_pd60_2, awc2, today - timedelta(days=1), 8.5, 82.4, 12.4, -1.9, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        # AWC-1 Good centre (~95): clean non-rounded decimals + 1 BIV outlier
+        (ch_norm, awc1, today - timedelta(days=12), 11.4, 87.2, 14.1, -0.5, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_norm, awc1, today - timedelta(days=24), 11.8, 87.6, 14.1, -0.4, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_norm, awc1, today - timedelta(days=42), 11.7, 188.0, 14.1, None, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.FLAGGED_BIV.value, BivRootCause.SUSPECT_HEIGHT.value),
+        (ch_norm, awc1, today - timedelta(days=56), 11.2, 86.4, 14.0, -0.6, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_36y, awc1, today - timedelta(days=18), 13.9, 96.4, 14.7, -0.5, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_36y, awc1, today - timedelta(days=48), 13.6, 95.8, 14.6, None, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_36y, awc1, today - timedelta(days=74), 13.4, 95.1, 14.6, None, [ClinicalFlag.NORMAL.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_pd60, awc1, today - timedelta(days=21), 8.4, 83.2, 12.4, -2.2, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_pd60, awc1, today - timedelta(days=68), 7.8, 82.6, 12.2, -2.4, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_pd60, awc1, today - timedelta(days=82), 6.3, 81.9, 11.8, -2.9, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        # AWC-2 Weak centre (~61): >50% .0/.5 digit heaping + 2 FLAGGED_BIV + 1 copy-paste pair
+        (ch_samu, awc2, today - timedelta(days=7), 7.0, 81.2, 11.2, -3.1, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_samu, awc2, today - timedelta(days=14), 7.5, 81.4, 11.2, -2.9, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_samu, awc2, today - timedelta(days=18), 7.0, 81.0, 11.1, -3.1, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_samu, awc2, today - timedelta(days=32), 7.0, 81.0, 11.1, None, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_samu, awc2, today - timedelta(days=44), 6.5, 80.6, 11.0, None, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_samu, awc2, today - timedelta(days=58), 7.2, 80.2, 11.0, None, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_samu, awc2, today - timedelta(days=72), 21.0, 80.0, 11.0, None, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.FLAGGED_BIV.value, BivRootCause.SUSPECT_WEIGHT.value),
+        (ch_samu, awc2, today - timedelta(days=84), 6.4, 79.8, 10.9, None, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_nrc, awc2, today - timedelta(days=9), 6.5, 78.2, 10.9, -3.5, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT", QualityStatus.VALID.value, None),
+        (ch_nrc, awc2, today - timedelta(days=20), 6.0, 77.9, 10.8, -3.6, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT", QualityStatus.VALID.value, None),
+        (ch_nrc, awc2, today - timedelta(days=36), 6.3, 77.6, 10.8, None, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT", QualityStatus.VALID.value, None),
+        (ch_nrc, awc2, today - timedelta(days=49), 6.5, 77.3, 10.7, None, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT", QualityStatus.VALID.value, None),
+        (ch_nrc, awc2, today - timedelta(days=63), 1.8, 77.1, 10.7, None, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT", QualityStatus.FLAGGED_BIV.value, BivRootCause.SUSPECT_WEIGHT.value),
+        (ch_nrc, awc2, today - timedelta(days=78), 6.1, 76.9, 10.6, None, [ClinicalFlag.SAM_COMPLICATED.value], CareLevel.EXPRESS_LANE_NRC.value, True, "RECUMBENT", QualityStatus.VALID.value, None),
+        # AWC-3 Moderate / Scale Drift (~74): 1 FLAGGED_BIV + 30d WHZ shift vs baseline triggers scale_drift_alert
+        (ch_cmam, awc3, today - timedelta(days=3), 7.2, 81.9, 11.4, -3.0, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=7), 7.4, 81.8, 11.4, -2.9, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=12), 7.1, 81.7, 11.5, -2.9, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=17), 7.6, 81.6, 11.5, -2.8, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=19), 19.8, 44.0, 11.5, None, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.FLAGGED_BIV.value, BivRootCause.SUSPECT_WEIGHT.value),
+        (ch_cmam, awc3, today - timedelta(days=23), 7.7, 81.5, 11.6, -2.9, [ClinicalFlag.SAM_UNCOMPLICATED.value], CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=35), 7.8, 81.4, 11.7, -1.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=40), 7.9, 81.3, 11.7, -1.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=46), 8.1, 81.2, 11.8, -1.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=52), 8.2, 81.1, 11.8, -1.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=58), 8.3, 81.0, 11.9, -1.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=64), 8.4, 80.9, 11.9, -1.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=70), 8.6, 80.8, 12.0, -1.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=75), 8.7, 80.7, 12.0, -1.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=80), 8.8, 80.6, 12.1, -1.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=84), 8.9, 80.5, 12.1, -1.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
+        (ch_cmam, awc3, today - timedelta(days=88), 9.1, 80.4, 12.2, -1.1, [ClinicalFlag.MAM.value], CareLevel.ROUTINE_AWC.value, False, "STANDING", QualityStatus.VALID.value, None),
     ]
-    for m_idx, (pid, awc, m_date, wt, ht, muac, whz, flags, care, exp_lane, posture) in enumerate(meas_specs, start=1):
+    seeded_measurements: list[dict[str, Any]] = []
+    for m_idx, (pid, awc, m_date, wt, ht, muac, whz, flags, care, exp_lane, posture, q_status, biv_cause) in enumerate(meas_specs, start=1):
         mid = f"MEAS-{sb}-{m_idx:02d}"
         db.add(
             MeasurementReadOnly(
@@ -689,16 +782,36 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
                 oedema_grade="++" if pid == ch_samc else "NONE",
                 feeding_difficulty_flag=(pid == ch_samc),
                 whz=whz,
-                waz=round(whz + 0.2, 2),
-                haz=-1.0,
+                waz=round(whz + 0.2, 2) if whz is not None else None,
+                haz=-1.0 if whz is not None else None,
                 baz=whz,
-                quality_status="VALID",
+                quality_status=q_status,
                 source="AWW_APP",
                 recorded_by_user_id=f"sb{idx}-aww",
                 recorded_by_role="AWW",
             )
         )
+        seeded_measurements.append(
+            {
+                "awc_id": awc,
+                "pseudonym_id": pid,
+                "measurement_date": m_date,
+                "weight_kg": wt,
+                "height_cm": ht,
+                "whz": whz,
+                "quality_status": q_status,
+            }
+        )
         await db.flush()
+        if biv_cause is not None:
+            db.add(
+                QualityFlag(
+                    flag_id=f"QF-{sb}-{m_idx:02d}",
+                    measurement_id=mid,
+                    validation_error_codes_json=[biv_cause],
+                    biv_root_cause=biv_cause,
+                )
+            )
         db.add(
             ClinicalEvaluation(
                 eval_id=f"EVAL-{sb}-{m_idx:02d}",
@@ -728,7 +841,23 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             "express": True,
             "owner_id": f"sb{idx}-doc",
             "owner_role": Role.PHC_MO.value,
+            "created_at": now - timedelta(hours=2),
             "sla": now + timedelta(hours=1, minutes=30),
+            "esc": 0,
+        },
+        {
+            "case_id": f"CASE-{sb}-EXURG2",
+            "pid": ch_samc2,
+            "awc": awc1,
+            "lgd": lgd1,
+            "status": CaseStatus.REFERRED.value,
+            "flag": ClinicalFlag.SAM_COMPLICATED.value,
+            "care": CareLevel.EXPRESS_LANE_NRC.value,
+            "express": True,
+            "owner_id": f"sb{idx}-doc",
+            "owner_role": Role.PHC_MO.value,
+            "created_at": now - timedelta(hours=1, minutes=30),
+            "sla": now + timedelta(hours=1, minutes=45),
             "esc": 0,
         },
         {
@@ -742,7 +871,8 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             "express": False,
             "owner_id": f"sb{idx}-sup",
             "owner_role": Role.SUPERVISOR.value,
-            "sla": now + timedelta(hours=8),
+            "created_at": now - timedelta(hours=10),
+            "sla": now - timedelta(hours=2),
             "esc": 0,
         },
         {
@@ -756,6 +886,7 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             "express": False,
             "owner_id": f"sb{idx}-aww",
             "owner_role": Role.AWW.value,
+            "created_at": now - timedelta(days=1),
             "sla": now + timedelta(days=5),
             "esc": 0,
         },
@@ -767,12 +898,36 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             "status": CaseStatus.IN_NRC_CARE.value,
             "flag": ClinicalFlag.SAM_COMPLICATED.value,
             "care": CareLevel.EXPRESS_LANE_NRC.value,
-            "express": True,
+            "express": False,
             "owner_id": f"sb{idx}-doc",
             "owner_role": Role.PHC_MO.value,
-            "sla": now + timedelta(days=7),
+            "created_at": now - timedelta(days=3),
+            "sla": now - timedelta(days=2),
+            "acknowledged_at": now - timedelta(days=3) + timedelta(hours=4),
+            "arrival_verified_at": now - timedelta(days=2),
+            "nrc_admission_date": (now - timedelta(days=2)).date(),
             "esc": 0,
             "admission_wt": 6.2,
+            "nrc_id": f"NRC-{sb}",
+        },
+        {
+            "case_id": f"CASE-{sb}-NRC2",
+            "pid": ch_nrc2,
+            "awc": awc1,
+            "lgd": lgd1,
+            "status": CaseStatus.IN_NRC_CARE.value,
+            "flag": ClinicalFlag.SAM_COMPLICATED.value,
+            "care": CareLevel.EXPRESS_LANE_NRC.value,
+            "express": False,
+            "owner_id": f"sb{idx}-doc",
+            "owner_role": Role.PHC_MO.value,
+            "created_at": now - timedelta(days=6),
+            "sla": now + timedelta(days=7),
+            "acknowledged_at": now - timedelta(days=6) + timedelta(hours=3, minutes=30),
+            "arrival_verified_at": now - timedelta(days=6),
+            "nrc_admission_date": (now - timedelta(days=6)).date(),
+            "esc": 0,
+            "admission_wt": 6.0,
             "nrc_id": f"NRC-{sb}",
         },
         {
@@ -786,9 +941,26 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             "express": False,
             "owner_id": f"sb{idx}-doc",
             "owner_role": Role.PHC_MO.value,
+            "created_at": now - timedelta(days=5),
             "sla": now + timedelta(days=14),
             "esc": 0,
-            "acknowledged_at": now - timedelta(days=2),
+            "acknowledged_at": now - timedelta(days=5) + timedelta(hours=3, minutes=30),
+        },
+        {
+            "case_id": f"CASE-{sb}-CMAM2",
+            "pid": ch_cmam2,
+            "awc": awc3,
+            "lgd": lgd3,
+            "status": CaseStatus.IN_FOLLOWUP.value,
+            "flag": ClinicalFlag.SAM_UNCOMPLICATED.value,
+            "care": CareLevel.SAM_UNCOMPLICATED_AWC_PHC.value,
+            "express": False,
+            "owner_id": f"sb{idx}-doc",
+            "owner_role": Role.PHC_MO.value,
+            "created_at": now - timedelta(days=14),
+            "sla": now + timedelta(days=10),
+            "esc": 0,
+            "acknowledged_at": now - timedelta(days=14) + timedelta(hours=4),
         },
         {
             "case_id": f"CASE-{sb}-PD60",
@@ -801,11 +973,34 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             "express": False,
             "owner_id": f"sb{idx}-aww",
             "owner_role": Role.AWW.value,
-            "sla": now + timedelta(days=15),
+            "created_at": now - timedelta(days=15),
+            "sla": now - timedelta(days=14),
+            "acknowledged_at": now - timedelta(days=15) + timedelta(hours=5),
+            "arrival_verified_at": now - timedelta(days=14),
             "esc": 0,
             "admission_wt": 6.9,
             "discharge_wt": 8.4,
             "target_wt": 9.2,
+        },
+        {
+            "case_id": f"CASE-{sb}-PD60-2",
+            "pid": ch_pd60_2,
+            "awc": awc2,
+            "lgd": lgd2,
+            "status": CaseStatus.POST_DISCHARGE_FOLLOWUP.value,
+            "flag": ClinicalFlag.SAM_COMPLICATED.value,
+            "care": CareLevel.EXPRESS_LANE_NRC.value,
+            "express": False,
+            "owner_id": f"sb{idx}-aww",
+            "owner_role": Role.AWW.value,
+            "created_at": now - timedelta(days=30),
+            "sla": now + timedelta(days=15),
+            "acknowledged_at": now - timedelta(days=30) + timedelta(hours=4),
+            "arrival_verified_at": now - timedelta(days=29),
+            "esc": 0,
+            "admission_wt": 6.8,
+            "discharge_wt": 8.2,
+            "target_wt": 9.0,
         },
         {
             "case_id": f"CASE-{sb}-EWARN",
@@ -818,6 +1013,7 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             "express": False,
             "owner_id": f"sb{idx}-asha",
             "owner_role": Role.ASHA.value,
+            "created_at": now - timedelta(days=2),
             "sla": now + timedelta(days=3),
             "esc": 0,
             "admission_wt": 4.1,
@@ -843,11 +1039,13 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
                 sla_due_at=cs["sla"],
                 escalation_level=cs["esc"],
                 acknowledged_at=cs.get("acknowledged_at"),
+                arrival_verified_at=cs.get("arrival_verified_at"),
+                nrc_admission_date=cs.get("nrc_admission_date"),
                 admission_weight_kg=cs.get("admission_wt"),
                 discharge_weight_kg=cs.get("discharge_wt"),
                 target_weight_kg=cs.get("target_wt"),
                 nrc_facility_id=cs.get("nrc_id"),
-                created_at=now - timedelta(hours=2),
+                created_at=cs.get("created_at", now - timedelta(hours=2)),
             )
         )
     await db.flush()
@@ -875,6 +1073,51 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
                 day_offset=day_off,
                 due_at=now - timedelta(days=15 - day_off),
                 status="COMPLETED" if day_off == 7 else "PENDING",
+            )
+        )
+        db.add(
+            PostDischargeTask(
+                task_id=f"PDT-{sb}-2-D{day_off:02d}",
+                case_id=f"CASE-{sb}-PD60-2",
+                pseudonym_id=ch_pd60_2,
+                awc_id=awc2,
+                day_offset=day_off,
+                due_at=now - timedelta(days=30 - day_off),
+                status="COMPLETED" if day_off in (7, 15) else "PENDING",
+            )
+        )
+    await db.flush()
+
+    # 5b. Seed deterministic Tier-2 ML Risk Scores (so dropout risk is populated realistically per child)
+    ml_seed_specs: list[tuple[str, float, float, list[str]]] = [
+        (ch_samc, 92.4, 0.76, ["Severe acute wasting with bilateral oedema", "High caregiver travel/escort barrier", "Urgent NRC stabilization required"]),
+        (ch_samc2, 90.1, 0.72, ["Severe acute wasting with feeding difficulty", "Urgent PHC clinical triage & RUTF appetite check"]),
+        (ch_nrc, 86.1, 0.68, ["Active NRC inpatient SAM admission", "Post-discharge escort follow-up needed"]),
+        (ch_nrc2, 83.4, 0.65, ["Active NRC inpatient SAM stabilization", "Mid-stay weight gain tracking (+0.5 kg)"]),
+        (ch_samu, 74.5, 0.58, ["Uncomplicated SAM measurement confirmation needed", "Moderate follow-up dropout likelihood"]),
+        (ch_pd60, 71.2, 0.52, ["Active 60-day post-NRC recovery watch", "Fortnightly weigh-in adherence critical"]),
+        (ch_pd60_2, 68.9, 0.50, ["Day-30 post-NRC follow-up due today", "Monitor post-discharge weight gain velocity"]),
+        (ch_cmam, 66.8, 0.49, ["Community CMAM therapeutic feeding monitoring", "Weekly weight gain verification needed"]),
+        (ch_cmam2, 65.1, 0.47, ["Outpatient CMAM follow-up (+0.6 kg over 2 weeks)", "Continue weekly RUTF sachet verification"]),
+        (ch_mam, 61.3, 0.44, ["60-day growth faltering trend (-0.5 kg)", "Consecutive WHZ decline to -2.3 SD"]),
+        (ch_inf, 59.0, 0.41, ["Young infant (<6m) faltering weight alert", "Exclusive breastfeeding & latch check needed"]),
+        (ch_norm, 18.2, 0.12, ["Consistent healthy growth velocity", "On-track immunisation and centre attendance"]),
+        (ch_36y, 20.4, 0.14, ["Healthy preschool anthropometric status", "Active SNP attendance at centre"]),
+        (pw_hr, 81.0, 0.64, ["Severe maternal anaemia (Hb 6.2 g/dL)", "Urgent ANC/FRU escort tracking required"]),
+        (pw_hr2, 79.5, 0.61, ["Severe pregnancy hypertension (BP 154/98)", "Immediate antihypertensive & ANC oversight needed"]),
+        (pw_norm, 21.5, 0.15, ["Normal ANC Hb & blood pressure", "Regular monthly ANC checkup adherence"]),
+    ]
+    for ml_idx, (pid, prio_score, drop_prob, reasons) in enumerate(ml_seed_specs, start=1):
+        db.add(
+            MlRiskScore(
+                score_id=f"ML-{sb}-{ml_idx:02d}",
+                pseudonym_id=pid,
+                priority_rank_score=prio_score,
+                referral_dropout_prob=drop_prob,
+                shap_reasons_json=reasons,
+                model_version="lgbm-gadchiroli-v1",
+                mode="active",
+                scored_at=now - timedelta(hours=4),
             )
         )
     await db.flush()
@@ -908,6 +1151,23 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             hb_g_dl=6.2,
             anc_weight_kg=47.5,
             ifa_compliant=False,
+            last_bp_mmhg="122/78",
+            hypertension_flag=False,
+            status="PREGNANT",
+            updated_at=now,
+        )
+    )
+    db.add(
+        MaternalProfile(
+            mother_pseudonym_id=pw_hr2,
+            awc_id=awc2,
+            village_lgd_code=lgd2,
+            lmp_date=today - timedelta(weeks=31),
+            edd_date=today + timedelta(weeks=9),
+            gestational_week=31,
+            hb_g_dl=9.8,
+            anc_weight_kg=52.0,
+            ifa_compliant=True,
             last_bp_mmhg="154/98",
             hypertension_flag=True,
             status="PREGNANT",
@@ -940,8 +1200,25 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             gestational_week=28,
             hb_g_dl=6.2,
             weight_kg=47.5,
-            bp_mmhg="154/98",
+            bp_mmhg="122/78",
             ifa_compliant=False,
+            danger_signs_json=["SEVERE_ANAEMIA", "PALLOR_FATIGUE"],
+            recorded_by=f"sb{idx}-asha",
+            recorded_role="ASHA",
+            created_at=now,
+        )
+    )
+    db.add(
+        MaternalAncVisit(
+            anc_visit_id=f"ANC-{sb}-HR02",
+            mother_pseudonym_id=pw_hr2,
+            awc_id=awc2,
+            visit_date=today,
+            gestational_week=31,
+            hb_g_dl=9.8,
+            weight_kg=52.0,
+            bp_mmhg="154/98",
+            ifa_compliant=True,
             danger_signs_json=["SEVERE_HEADACHE", "BLURRED_VISION"],
             recorded_by=f"sb{idx}-asha",
             recorded_role="ASHA",
@@ -956,11 +1233,28 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             phc_id=phc_id,
             gestational_week=28,
             hb_g_dl=6.2,
+            bp_mmhg="122/78",
+            hypertension_flag=False,
+            action="REFERRED_HIGH_RISK",
+            clearance_status="REFERRED",
+            note="High-risk severe anaemia (Hb 6.2 g/dL) referral",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    db.add(
+        AncIntervention(
+            intervention_id=f"ANCI-{sb}-002",
+            mother_pseudonym_id=pw_hr2,
+            awc_id=awc2,
+            phc_id=phc_id,
+            gestational_week=31,
+            hb_g_dl=9.8,
             bp_mmhg="154/98",
             hypertension_flag=True,
             action="REFERRED_HIGH_RISK",
             clearance_status="REFERRED",
-            note="High-risk severe anaemia & hypertension referral",
+            note="High-risk severe gestational hypertension (BP 154/98) referral",
             created_at=now,
             updated_at=now,
         )
@@ -1028,6 +1322,17 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
                 source="AWW_APP",
             )
         )
+        seeded_measurements.append(
+            {
+                "awc_id": awc1,
+                "pseudonym_id": left_pid,
+                "measurement_date": today - timedelta(days=10),
+                "weight_kg": 9.4,
+                "height_cm": 78.0,
+                "whz": None,
+                "quality_status": QualityStatus.VALID.value,
+            }
+        )
         db.add(
             SplinkReviewQueue(
                 review_id=f"SPL-{sb}-{p_idx:03d}",
@@ -1053,58 +1358,63 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             )
         )
 
-    # 8. Stock Items (RUTF, IFA, F75_F100, ORS_ZINC) + Open RUTF Order
-    stock_levels = [
-        ("RUTF", 14),
-        ("IFA", 85),
-        ("F75_F100", 6),
-        ("ORS_ZINC", 40),
-    ]
-    for s_idx, (item_code, qty) in enumerate(stock_levels, start=1):
-        db.add(
-            StockLedgerEntry(
-                entry_id=f"STK-{sb}-BLK-{s_idx:02d}",
-                scope_type="BLOCK",
-                scope_id=block_id,
-                item_type=item_code,
-                txn_type="COUNT",
-                delta_units=qty,
-                balance_after=qty,
-                notes=f"Initial {sb} block stock",
-                recorded_by=f"sb{idx}-cdpo",
-                recorded_at=now - timedelta(hours=3),
+    # 8. Per-AWC Distinct Stock Items (AWC-001 Adequate, AWC-002 Critical Low, AWC-003 Mixed) + Open RUTF Order
+    per_awc_stock = {
+        awc1: [
+            ("RUTF", 45),
+            ("THR", 38),
+            ("IFA", 60),
+            ("F75_F100", 18),
+            ("ORS_ZINC", 42),
+        ],
+        awc2: [
+            ("RUTF", 6),
+            ("THR", 8),
+            ("IFA", 14),
+            ("F75_F100", 3),
+            ("ORS_ZINC", 9),
+        ],
+        awc3: [
+            ("RUTF", 28),
+            ("THR", 22),
+            ("IFA", 5),
+            ("F75_F100", 12),
+            ("ORS_ZINC", 30),
+        ],
+    }
+    for awc_code, items in per_awc_stock.items():
+        awc_num = awc_code.rsplit("-", 1)[-1]
+        for s_idx, (item_code, qty) in enumerate(items, start=1):
+            db.add(
+                StockLedgerEntry(
+                    entry_id=f"STK-{sb}-{awc_num}-{s_idx:02d}",
+                    scope_type="AWC",
+                    scope_id=awc_code,
+                    item_type=item_code,
+                    txn_type="COUNT",
+                    delta_units=qty,
+                    balance_after=qty,
+                    notes=f"Initial {sb} {awc_code} stock",
+                    recorded_by=f"sb{idx}-aww",
+                    recorded_at=now - timedelta(hours=3),
+                )
             )
-        )
-        db.add(
-            StockLedgerEntry(
-                entry_id=f"STK-{sb}-AWC-{s_idx:02d}",
-                scope_type="AWC",
-                scope_id=awc1,
-                item_type=item_code,
-                txn_type="COUNT",
-                delta_units=qty,
-                balance_after=qty,
-                notes=f"Initial {sb} AWC1 stock",
-                recorded_by=f"sb{idx}-aww",
-                recorded_at=now - timedelta(hours=3),
-            )
-        )
     db.add(
         StockOrder(
             order_id=f"ORD-{sb}-RUTF-01",
-            scope_type="BLOCK",
-            scope_id=block_id,
+            scope_type="AWC",
+            scope_id=awc2,
             item_type="RUTF",
             requested_qty=50,
             received_qty=0,
             status="ORDERED",
             ordered_by=f"sb{idx}-cdpo",
-            notes=f"{sb} replenishment order",
+            notes=f"{sb} critical low RUTF replenishment for {awc2}",
             ordered_at=now - timedelta(hours=2),
         )
     )
 
-    # 9. Grievances, Fraud Alert, Supervision Visit & CDPO Watch Action
+    # 9. Grievances, Fraud Alert, Supervision Visits, Quality Scores, Pending PLI & CDPO Watch Action
     db.add(
         GrievanceTicket(
             ticket_id=f"GRV-{sb}-001",
@@ -1144,9 +1454,79 @@ async def seed_single_sandbox(db: AsyncSession, idx: int) -> None:
             inspector_role="SUPERVISOR",
             visited_at=now - timedelta(days=1),
             checklist_json={"weighing_scale_calibrated": True, "rutf_register_ok": False},
-            score_pct=68,
-            notes=f"{sb} routine supervisory visit",
+            score_pct=62,
+            notes=f"{sb} routine supervisory visit (digit heaping audit)",
             created_at=now - timedelta(days=1),
+        )
+    )
+    db.add(
+        SupervisionVisit(
+            visit_id=f"SUPV-{sb}-002",
+            awc_id=awc3,
+            sector_id=sector_id,
+            block_id=block_id,
+            inspector_user_id=f"sb{idx}-sup",
+            inspector_role="SUPERVISOR",
+            visited_at=now - timedelta(days=2),
+            checklist_json={"weighing_scale_calibrated": False, "rutf_register_ok": True},
+            score_pct=74,
+            notes=f"{sb} FAULTY_SCALE_ALERT weighing scale calibration check",
+            created_at=now - timedelta(days=2),
+        )
+    )
+
+    computed_quality = compute_awc_quality_scores(
+        measurements=seeded_measurements,
+        awc_sector_map={awc1: sector_id, awc2: sector_id, awc3: sector_id},
+        reference_date=today,
+    )
+    for qres in computed_quality:
+        q_num = qres.awc_id.rsplit("-", 1)[-1]
+        db.add(
+            AwcQualityScore(
+                score_id=f"AQS-{sb}-{q_num}",
+                awc_id=qres.awc_id,
+                sector_id=qres.sector_id,
+                computed_date=qres.computed_date,
+                quality_score=qres.quality_score,
+                digit_heaping_pct=qres.digit_heaping_pct,
+                digit_heaping_alert=qres.digit_heaping_alert,
+                scale_drift_alert=qres.scale_drift_alert,
+                mean_whz_shift=qres.mean_whz_shift,
+            )
+        )
+
+    cycle_month = now.strftime("%Y-%m")
+    db.add(
+        IncentiveApproval(
+            approval_id=f"PLI-{sb}-AWW",
+            cycle_month=cycle_month,
+            block_id=block_id,
+            awc_id=awc1,
+            worker_user_id=f"sb{idx}-aww",
+            worker_role="AWW",
+            growth_coverage_pct=92.0,
+            home_visit_pct=84.0,
+            eligible=True,
+            amount_inr=500,
+            status="PENDING",
+            created_at=now - timedelta(hours=6),
+        )
+    )
+    db.add(
+        IncentiveApproval(
+            approval_id=f"PLI-{sb}-ASHA",
+            cycle_month=cycle_month,
+            block_id=block_id,
+            awc_id=awc1,
+            worker_user_id=f"sb{idx}-asha",
+            worker_role="ASHA",
+            growth_coverage_pct=88.0,
+            home_visit_pct=75.0,
+            eligible=True,
+            amount_inr=250,
+            status="PENDING",
+            created_at=now - timedelta(hours=6),
         )
     )
     db.add(

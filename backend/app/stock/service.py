@@ -1,9 +1,11 @@
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cdpo.models import AwcDirectory
+from app.identity.lgd_registry import get_lgd_hierarchy_map
 from app.oversight.service import awcs_in_principal_scope
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import Principal, apply_rls_context
@@ -99,6 +101,23 @@ def _to_order_response(
     )
 
 
+async def _resolve_scope_name(
+    db: AsyncSession, scope_type: str, scope_id: str
+) -> str:
+    if scope_type == "AWC":
+        name = await db.scalar(
+            select(AwcDirectory.awc_name).where(AwcDirectory.awc_id == scope_id)
+        )
+        if name:
+            return name
+        entry = get_lgd_hierarchy_map().get(scope_id)
+        return entry.awc_name if entry else scope_id
+    for entry in get_lgd_hierarchy_map().values():
+        if entry.block_id == scope_id:
+            return entry.block_name
+    return scope_id
+
+
 async def _get_latest_balance(
     db: AsyncSession, scope_type: str, scope_id: str, item_type: str
 ) -> int:
@@ -126,11 +145,23 @@ class StockService:
     ) -> StockSummaryResponse:
         scope_type, scope_id = await _resolve_stock_scope(db, principal, awc_id)
         await apply_rls_context(db, principal)
+        scope_name = await _resolve_scope_name(db, scope_type, scope_id)
+
+        scoped_awcs: set[str] = set()
+        if scope_type == "BLOCK":
+            raw_awcs = await awcs_in_principal_scope(db, principal)
+            if raw_awcs:
+                scoped_awcs = set(raw_awcs)
 
         balances: dict[str, int] = {}
         low_alerts: list[LowStockAlert] = []
         for item in StockItemType:
-            bal = await _get_latest_balance(db, scope_type, scope_id, item.value)
+            if scope_type == "AWC":
+                bal = await _get_latest_balance(db, scope_type, scope_id, item.value)
+            else:
+                bal = await _get_latest_balance(db, "BLOCK", scope_id, item.value)
+                for member_awc in sorted(scoped_awcs):
+                    bal += await _get_latest_balance(db, "AWC", member_awc, item.value)
             balances[item.value] = bal
             thresh = _LOW_STOCK_THRESHOLDS[item.value]
             if bal < thresh:
@@ -143,13 +174,49 @@ class StockService:
                     )
                 )
 
+        if scope_type == "AWC":
+            entry_filter = and_(
+                StockLedgerEntry.scope_type == scope_type,
+                StockLedgerEntry.scope_id == scope_id,
+            )
+            order_filter = and_(
+                StockOrder.scope_type == scope_type,
+                StockOrder.scope_id == scope_id,
+            )
+        else:
+            entry_branches = [
+                and_(
+                    StockLedgerEntry.scope_type == "BLOCK",
+                    StockLedgerEntry.scope_id == scope_id,
+                )
+            ]
+            order_branches = [
+                and_(
+                    StockOrder.scope_type == "BLOCK",
+                    StockOrder.scope_id == scope_id,
+                )
+            ]
+            if scoped_awcs:
+                awc_list = sorted(scoped_awcs)
+                entry_branches.append(
+                    and_(
+                        StockLedgerEntry.scope_type == "AWC",
+                        StockLedgerEntry.scope_id.in_(awc_list),
+                    )
+                )
+                order_branches.append(
+                    and_(
+                        StockOrder.scope_type == "AWC",
+                        StockOrder.scope_id.in_(awc_list),
+                    )
+                )
+            entry_filter = or_(*entry_branches)
+            order_filter = or_(*order_branches)
+
         recent = (
             await db.scalars(
                 select(StockLedgerEntry)
-                .where(
-                    StockLedgerEntry.scope_type == scope_type,
-                    StockLedgerEntry.scope_id == scope_id,
-                )
+                .where(entry_filter)
                 .order_by(StockLedgerEntry.recorded_at.desc(), StockLedgerEntry.entry_id.desc())
                 .limit(25)
             )
@@ -159,8 +226,7 @@ class StockService:
             await db.scalars(
                 select(StockOrder)
                 .where(
-                    StockOrder.scope_type == scope_type,
-                    StockOrder.scope_id == scope_id,
+                    order_filter,
                     StockOrder.status.in_(["ORDERED", "PARTIAL"]),
                 )
                 .order_by(StockOrder.ordered_at.desc())
@@ -170,6 +236,7 @@ class StockService:
         return StockSummaryResponse(
             scope_type=scope_type,
             scope_id=scope_id,
+            scope_name=scope_name,
             balances=balances,
             low_stock_alerts=low_alerts,
             recent_entries=[_to_entry_response(e) for e in recent],

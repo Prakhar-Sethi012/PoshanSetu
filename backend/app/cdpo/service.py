@@ -14,6 +14,7 @@ from app.auth.service import hash_mpin
 from app.aww.models import HomeVisit
 from app.beneficiary.models import GrievanceTicket
 from app.cases.models import CaseEvent, CaseRecord, MeasurementReadOnly
+from app.cases.queries import _case_scope_filters, sam_nrc_open_case_filters
 from app.cdpo.models import AwcDirectory, CdpoWatchAction, IncentiveApproval
 from app.cdpo.schemas import (
     AwcCreate,
@@ -27,6 +28,7 @@ from app.cdpo.schemas import (
 from app.handovers.models import HandoverAnticollusionAlert, HandoverEvent
 from app.identity.models import Beneficiary
 from app.oversight.models import SupervisionVisit, WorkerTask
+from app.oversight.service import OPEN_GRIEVANCE_STATUSES, awcs_in_principal_scope
 from app.shared.audit_stub import log_audit_event
 from app.shared.auth_stub import Principal
 from app.shared.clock import get_now
@@ -92,67 +94,202 @@ def current_month() -> str:
     return get_now().strftime("%Y-%m")
 
 
+def _awc_directory_scope_filters(principal: Principal) -> list[Any]:
+    _scope(principal)
+    if principal.role == Role.CDPO:
+        return [AwcDirectory.block_id == principal.block_id]
+    return [AwcDirectory.district_id == principal.district_id]
+
+
+def _staff_scope_filters(
+    principal: Principal,
+    *,
+    role: str | None = None,
+    awc_id: str | None = None,
+    active_only: bool = True,
+) -> list[Any]:
+    _scope(principal)
+    filters: list[Any] = [User.role.in_(_STAFF_ROLES)]
+    if principal.role == Role.CDPO:
+        filters.append(User.block_id == principal.block_id)
+    else:
+        filters.append(User.district_id == principal.district_id)
+    if role:
+        if role not in _STAFF_ROLES:
+            raise HTTPException(status_code=422, detail="Unsupported staff role")
+        filters.append(User.role == role)
+    if awc_id:
+        filters.append(User.awc_id == awc_id)
+    if active_only:
+        filters.append(User.is_active.is_(True))
+    return filters
+
+
+def _incentive_filters(
+    principal: Principal,
+    month: str,
+    status: str | None = None,
+) -> list[Any]:
+    _scope(principal)
+    if principal.role == Role.CDPO:
+        filters: list[Any] = [IncentiveApproval.block_id == principal.block_id]
+    else:
+        filters = [
+            IncentiveApproval.awc_id.in_(
+                select(AwcDirectory.awc_id).where(
+                    AwcDirectory.district_id == principal.district_id
+                )
+            )
+        ]
+    filters.append(IncentiveApproval.cycle_month == month)
+    if status:
+        filters.append(IncentiveApproval.status == status)
+    return filters
+
+
+def _watch_action_filters(
+    principal: Principal,
+    *,
+    awc_id: str | None = None,
+    action_type: str | None = None,
+    days: int | None = None,
+) -> list[Any]:
+    _scope(principal)
+    filters: list[Any] = []
+    if principal.role == Role.CDPO:
+        filters.append(CdpoWatchAction.block_id == principal.block_id)
+    else:
+        filters.append(
+            CdpoWatchAction.block_id.in_(
+                select(AwcDirectory.block_id).where(
+                    AwcDirectory.district_id == principal.district_id
+                )
+            )
+        )
+    if awc_id:
+        filters.append(CdpoWatchAction.awc_id == awc_id)
+    if action_type:
+        filters.append(CdpoWatchAction.action_type == action_type)
+    if days is not None:
+        cutoff = get_now() - timedelta(days=days)
+        filters.append(CdpoWatchAction.created_at >= cutoff)
+    return filters
+
+
 async def block_summary(
     db: AsyncSession, principal: Principal, month: str
 ) -> dict[str, Any]:
-    ctes, params = _scope_ctes(principal)
-    params["month"] = month
-    row = (
-        await db.execute(
-            text(
-                f"""
-                WITH {ctes},
-                awc_activity AS (
-                    SELECT s.awc_id,
-                        COALESCE(d.is_active, false)
-                        OR EXISTS (
-                            SELECT 1 FROM clinical_core.users u
-                            WHERE u.awc_id = s.awc_id AND u.is_active
-                        )
-                        OR EXISTS (
-                            SELECT 1 FROM clinical_core.beneficiaries b
-                            WHERE b.awc_id = s.awc_id AND b.status = 'ACTIVE'
-                              AND b.deleted_at IS NULL
-                        ) AS active
-                    FROM scope_awcs s
-                    LEFT JOIN clinical_core.awc_directory d ON d.awc_id = s.awc_id
+    _scope(principal)
+    _month_range(month)
+
+    awc_filters = _awc_directory_scope_filters(principal)
+    total_awcs = int(
+        (await db.scalar(select(func.count(AwcDirectory.awc_id)).where(*awc_filters))) or 0
+    )
+    active_awcs = int(
+        (
+            await db.scalar(
+                select(func.count(AwcDirectory.awc_id)).where(
+                    *awc_filters, AwcDirectory.is_active.is_(True)
                 )
-                SELECT
-                    (SELECT count(*) FROM awc_activity) AS total_awcs,
-                    (SELECT count(*) FROM awc_activity WHERE active) AS active_awcs,
-                    (SELECT count(*) FROM clinical_core.users u
-                     WHERE u.{_scope(principal)[0]} = :scope_id
-                       AND u.is_active AND u.role = 'AWW') AS active_aww,
-                    (SELECT count(*) FROM clinical_core.users u
-                     WHERE u.{_scope(principal)[0]} = :scope_id
-                       AND u.is_active AND u.role = 'ASHA') AS active_asha,
-                    (SELECT count(*) FROM clinical_core.users u
-                     WHERE u.{_scope(principal)[0]} = :scope_id
-                       AND u.is_active AND u.role = 'SUPERVISOR') AS active_supervisors,
-                    (SELECT count(*) FROM clinical_core.cases c
-                     WHERE c.awc_id IN (SELECT awc_id FROM scope_awcs)
-                       AND c.status NOT LIKE 'CLOSED_%'
-                       AND (c.care_level ILIKE '%SAM%' OR c.care_level ILIKE '%NRC%'
-                            OR c.tier1_primary_flag ILIKE '%SAM%')) AS open_sam_nrc_cases,
-                    (SELECT count(*) FROM clinical_core.handover_anticollusion_alerts h
-                     WHERE h.status = 'OPEN'
-                       AND h.awc_id IN (SELECT awc_id FROM scope_awcs)) AS open_fraud_alerts,
-                    (SELECT count(*) FROM clinical_core.grievance_tickets g
-                     WHERE g.status IN ('OPEN', 'IN_PROGRESS')
-                       AND g.awc_id IN (SELECT awc_id FROM scope_awcs)) AS open_grievances,
-                    (SELECT count(*) FROM clinical_core.incentive_approvals i
-                     WHERE i.status = 'PENDING' AND i.cycle_month = :month
-                       AND i.awc_id IN (SELECT awc_id FROM scope_awcs)) AS pending_pli_incentives,
-                    (SELECT count(*) FROM clinical_core.cdpo_watch_actions a
-                     WHERE a.created_at >= now() - interval '30 days'
-                       AND (a.awc_id IN (SELECT awc_id FROM scope_awcs)
-                            OR a.block_id IN (SELECT block_id FROM scope_blocks))) AS recent_watch_actions
-                """
-            ),
-            params,
+            )
         )
-    ).mappings().one()
-    return dict(row)
+        or 0
+    )
+
+    staff_rows = (
+        await db.execute(
+            select(User.role, func.count(User.user_id))
+            .where(*_staff_scope_filters(principal, active_only=True))
+            .group_by(User.role)
+        )
+    ).all()
+    staff_by_role = {str(r): int(c) for r, c in staff_rows}
+
+    if principal.role == Role.CDPO:
+        case_scope = _case_scope_filters(principal)
+    else:
+        case_scope = [
+            CaseRecord.block_id.in_(
+                select(AwcDirectory.block_id).where(
+                    AwcDirectory.district_id == principal.district_id
+                )
+            )
+        ]
+    open_sam_nrc_cases = int(
+        (
+            await db.scalar(
+                select(func.count(CaseRecord.case_id)).where(
+                    *case_scope, *sam_nrc_open_case_filters()
+                )
+            )
+        )
+        or 0
+    )
+
+    scoped_awcs = await awcs_in_principal_scope(db, principal)
+    if scoped_awcs is not None and not scoped_awcs:
+        open_fraud_alerts = 0
+        open_grievances = 0
+    else:
+        fraud_filters: list[Any] = [HandoverAnticollusionAlert.status == "OPEN"]
+        grv_filters: list[Any] = [GrievanceTicket.status.in_(OPEN_GRIEVANCE_STATUSES)]
+        if scoped_awcs is not None:
+            awc_list = sorted(scoped_awcs)
+            fraud_filters.append(HandoverAnticollusionAlert.awc_id.in_(awc_list))
+            grv_filters.append(GrievanceTicket.awc_id.in_(awc_list))
+        open_fraud_alerts = int(
+            (
+                await db.scalar(
+                    select(func.count(HandoverAnticollusionAlert.alert_id)).where(
+                        *fraud_filters
+                    )
+                )
+            )
+            or 0
+        )
+        open_grievances = int(
+            (
+                await db.scalar(
+                    select(func.count(GrievanceTicket.ticket_id)).where(*grv_filters)
+                )
+            )
+            or 0
+        )
+
+    pending_pli_incentives = int(
+        (
+            await db.scalar(
+                select(func.count(IncentiveApproval.approval_id)).where(
+                    *_incentive_filters(principal, month, status="PENDING")
+                )
+            )
+        )
+        or 0
+    )
+    recent_watch_actions = int(
+        (
+            await db.scalar(
+                select(func.count(CdpoWatchAction.action_id)).where(
+                    *_watch_action_filters(principal, days=30)
+                )
+            )
+        )
+        or 0
+    )
+
+    return {
+        "total_awcs": total_awcs,
+        "active_awcs": active_awcs,
+        "active_aww": staff_by_role.get("AWW", 0),
+        "active_asha": staff_by_role.get("ASHA", 0),
+        "active_supervisors": staff_by_role.get("SUPERVISOR", 0),
+        "open_sam_nrc_cases": open_sam_nrc_cases,
+        "open_fraud_alerts": open_fraud_alerts,
+        "open_grievances": open_grievances,
+        "pending_pli_incentives": pending_pli_incentives,
+        "recent_watch_actions": recent_watch_actions,
+    }
 
 
 async def watch_list(db: AsyncSession, principal: Principal) -> list[dict[str, Any]]:
@@ -281,27 +418,18 @@ async def list_watch_actions(
     principal: Principal,
     awc_id: str | None,
     action_type: str | None,
+    days: int | None = None,
 ) -> list[CdpoWatchAction]:
-    _scope(principal)
-    stmt = select(CdpoWatchAction)
-    if principal.role == Role.CDPO:
-        stmt = stmt.where(CdpoWatchAction.block_id == principal.block_id)
-    else:
-        stmt = stmt.where(
-            CdpoWatchAction.block_id.in_(
-                select(AwcDirectory.block_id).where(
-                    AwcDirectory.district_id == principal.district_id
-                )
-            )
-        )
-    if awc_id:
-        stmt = stmt.where(CdpoWatchAction.awc_id == awc_id)
-    if action_type:
-        stmt = stmt.where(CdpoWatchAction.action_type == action_type)
+    filters = _watch_action_filters(
+        principal, awc_id=awc_id, action_type=action_type, days=days
+    )
     return list(
         (
             await db.execute(
-                stmt.order_by(CdpoWatchAction.created_at.desc()).limit(500)
+                select(CdpoWatchAction)
+                .where(*filters)
+                .order_by(CdpoWatchAction.created_at.desc())
+                .limit(500)
             )
         )
         .scalars()
@@ -619,20 +747,7 @@ async def list_incentives(
     month: str,
     status: str | None,
 ) -> list[dict[str, Any]]:
-    _scope(principal)
-    if principal.role == Role.CDPO:
-        filters = [IncentiveApproval.block_id == principal.block_id]
-    else:
-        filters = [
-            IncentiveApproval.awc_id.in_(
-                select(AwcDirectory.awc_id).where(
-                    AwcDirectory.district_id == principal.district_id
-                )
-            )
-        ]
-    filters.append(IncentiveApproval.cycle_month == month)
-    if status:
-        filters.append(IncentiveApproval.status == status)
+    filters = _incentive_filters(principal, month, status)
     rows = (
         await db.execute(
             select(
@@ -705,7 +820,7 @@ async def decide_incentive(
 
 
 async def list_awcs(db: AsyncSession, principal: Principal) -> list[dict[str, Any]]:
-    _scope(principal)
+    filters = _awc_directory_scope_filters(principal)
     stmt = (
         select(
             AwcDirectory,
@@ -714,13 +829,10 @@ async def list_awcs(db: AsyncSession, principal: Principal) -> list[dict[str, An
             .label("active_staff_count"),
         )
         .outerjoin(User, User.awc_id == AwcDirectory.awc_id)
+        .where(*filters)
         .group_by(AwcDirectory.awc_id)
         .order_by(AwcDirectory.awc_id)
     )
-    if principal.role == Role.CDPO:
-        stmt = stmt.where(AwcDirectory.block_id == principal.block_id)
-    else:
-        stmt = stmt.where(AwcDirectory.district_id == principal.district_id)
     rows = (await db.execute(stmt)).all()
     return [
         {
@@ -815,20 +927,9 @@ async def list_staff(
     awc_id: str | None,
     active_only: bool,
 ) -> list[dict[str, Any]]:
-    _scope(principal)
-    filters = [User.role.in_(_STAFF_ROLES)]
-    if principal.role == Role.CDPO:
-        filters.append(User.block_id == principal.block_id)
-    else:
-        filters.append(User.district_id == principal.district_id)
-    if role:
-        if role not in _STAFF_ROLES:
-            raise HTTPException(status_code=422, detail="Unsupported staff role")
-        filters.append(User.role == role)
-    if awc_id:
-        filters.append(User.awc_id == awc_id)
-    if active_only:
-        filters.append(User.is_active.is_(True))
+    filters = _staff_scope_filters(
+        principal, role=role, awc_id=awc_id, active_only=active_only
+    )
     rows = (
         await db.execute(
             select(

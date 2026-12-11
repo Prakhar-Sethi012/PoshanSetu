@@ -256,16 +256,97 @@ class CaseDischargeService:
     ) -> PostDischargeFollowupResponse:
         case = await fetch_scoped_case(db, principal, case_id)
 
-        stmt = select(PostDischargeTask).where(PostDischargeTask.case_id == case.case_id)
+        all_tasks = (
+            await db.scalars(
+                select(PostDischargeTask)
+                .where(PostDischargeTask.case_id == case.case_id)
+                .order_by(PostDischargeTask.day_offset.asc())
+            )
+        ).all()
         if req.task_id:
-            stmt = stmt.where(PostDischargeTask.task_id == req.task_id)
+            task = next((t for t in all_tasks if t.task_id == req.task_id), None)
         else:
-            stmt = stmt.where(PostDischargeTask.day_offset == req.day_offset)
-        task = await db.scalar(stmt)
+            task = next((t for t in all_tasks if t.day_offset == req.day_offset), None)
         if task is None:
             raise HTTPException(status_code=404, detail="Post-discharge task not found")
+        if task.status in {"COMPLETED", "MISSED"}:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Day {task.day_offset} follow-up has already been recorded ({task.status}).",
+            )
+
+        prior_unresolved = next(
+            (
+                t
+                for t in all_tasks
+                if t.day_offset < task.day_offset and t.status not in {"COMPLETED", "MISSED"}
+            ),
+            None,
+        )
+        if prior_unresolved is not None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Complete Day {prior_unresolved.day_offset} first before recording Day {task.day_offset}.",
+            )
 
         now = clock.get_now()
+        if task.day_offset > 15 and task.due_at.date() > now.date():
+            raise HTTPException(
+                status_code=422,
+                detail=f"Day {task.day_offset} follow-up unlocks on {task.due_at.date().isoformat()} and cannot be submitted early.",
+            )
+
+        if req.action == "MARK_MISSED":
+            task.status = "MISSED"
+            reason = (req.missed_reason or "").strip()
+            db.add(
+                CaseEvent(
+                    event_id=f"ce-{uuid4().hex[:12]}",
+                    case_id=case.case_id,
+                    from_status=case.status,
+                    to_status=case.status,
+                    actor_id=principal.user_id,
+                    notes=f"Day {task.day_offset} post-discharge check marked missed: {reason}",
+                    metadata_json={
+                        "task_id": task.task_id,
+                        "day_offset": task.day_offset,
+                        "missed_reason": reason,
+                    },
+                    transition_key=f"pdt-missed-{task.task_id}",
+                )
+            )
+            await log_audit_event(
+                db,
+                actor_id=principal.user_id,
+                action="POST_DISCHARGE_FOLLOWUP_MISSED",
+                target_id=case.case_id,
+                payload={
+                    "task_id": task.task_id,
+                    "day_offset": task.day_offset,
+                    "reason": reason,
+                },
+            )
+            await db.commit()
+            await db.refresh(task)
+            return PostDischargeFollowupResponse(
+                task=PostDischargeTaskItem(
+                    task_id=task.task_id,
+                    case_id=task.case_id,
+                    pseudonym_id=task.pseudonym_id,
+                    awc_id=task.awc_id,
+                    day_offset=task.day_offset,
+                    due_at=task.due_at,
+                    status=task.status,
+                    completed_measurement_id=task.completed_measurement_id,
+                    escalated_at=task.escalated_at,
+                ),
+                case_status=case.status,
+                tier1_primary_flag=case.tier1_primary_flag,
+                relapse_detected=False,
+                routed_to_express_lane=False,
+            )
+
+        assert req.weight_kg is not None
         meas_id = req.measurement_id or f"MEAS-PDF-{uuid4().hex[:10].upper()}"
         existing_meas = await db.scalar(
             select(MeasurementReadOnly).where(

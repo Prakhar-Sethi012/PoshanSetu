@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { apiClient, ApiError } from "../../api/client";
+import { phase3Client } from "../../api/phase3Client";
+import type { CentreStatusResponse } from "../../api/phase3Types";
 import type {
   BeneficiaryDetailNamedResponse,
   EvaluatedMeasurement,
@@ -97,6 +99,22 @@ function MeasureForm({
   const { signs, oedema, yesNo } = useSigns();
   const submit = useSubmit();
   const [serverReject, setServerReject] = useState<string | null>(null);
+  const [centreStatus, setCentreStatus] = useState<CentreStatusResponse | null | undefined>(undefined);
+
+  useEffect(() => {
+    let active = true;
+    void phase3Client
+      .getCentreStatus(today)
+      .then((res) => {
+        if (active) setCentreStatus(res);
+      })
+      .catch(() => {
+        if (active) setCentreStatus(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [today]);
 
   const [weight, setWeight] = useState(text(pre.weight_kg));
   const [height, setHeight] = useState(text(pre.height_cm));
@@ -270,6 +288,11 @@ function MeasureForm({
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
       <PersonCard name={name} sub={`${t(child.sex === "F" ? "add.girl" : "add.boy")}, ${t("measure.months", { count: months })}`} />
+      {centreStatus !== undefined && (centreStatus === null || !centreStatus.is_open) && (
+        <Notice tone="grey" icon="home">
+          Centre not opened today — recording as home / outreach measurement.
+        </Notice>
+      )}
 
       <section className="card flex flex-col gap-3 p-4">
         {step(1, "camera", t("measure.photo_title"))}

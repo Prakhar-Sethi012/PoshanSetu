@@ -74,7 +74,7 @@ export function CdpoHome() {
             {
               label: `Open SAM/NRC Cases (${summary.open_sam_nrc_cases})`,
               value: summary.open_sam_nrc_cases,
-              to: "/inbox?bucket=urgent",
+              to: "/inbox?bucket=sam_nrc",
               tone: summary.open_sam_nrc_cases > 0 ? ("danger" as const) : ("ok" as const),
             },
             {
@@ -86,10 +86,11 @@ export function CdpoHome() {
             {
               label: `Open Grievances (${summary.open_grievances})`,
               value: summary.open_grievances,
-              to: "/watch",
+              to: "/watch?section=grievances",
               tone: summary.open_grievances > 0 ? ("warn" as const) : ("ok" as const),
             },
           ];
+          const monthParam = new Date().toISOString().slice(0, 7);
           const directoryOpRows = [
             {
               label: `AWC Directory (${summary.active_awcs})`,
@@ -109,14 +110,14 @@ export function CdpoHome() {
               label: `Pending PLI Incentives (${summary.pending_pli_incentives})`,
               subtitle: null as string | null,
               value: summary.pending_pli_incentives,
-              to: "/rewards?status=PENDING",
+              to: `/rewards?status=PENDING&month=${encodeURIComponent(monthParam)}`,
               tone: summary.pending_pli_incentives > 0 ? ("warn" as const) : ("ok" as const),
             },
             {
               label: `Recent Watch Actions (${summary.recent_watch_actions})`,
               subtitle: null as string | null,
               value: summary.recent_watch_actions,
-              to: "/watch",
+              to: "/watch?days=30",
               tone: "grey" as const,
             },
           ];
@@ -574,8 +575,11 @@ export function StockPage() {
     if (role !== "CDPO") return;
     void listCdpoAwcs().then(setAwcs).catch(() => setAwcs([]));
   }, [role]);
-  const url =
+  const forecastBase =
     role === "SUPERVISOR" ? "/api/v1/analytics/supply-forecast" : "/api/v1/analytics/supply-forecast/suppressed";
+  const url = selectedAwc
+    ? `${forecastBase}?awc_id=${encodeURIComponent(selectedAwc)}`
+    : forecastBase;
   const [result, reload] = useLoad(`${user_id}:stock:${selectedAwc || "block"}`, async () => {
     const [rows, summary] = await Promise.all([
       apiClient.get<Forecast[]>(url),
@@ -638,12 +642,26 @@ export function StockPage() {
               )}
               <SectionTitle icon="box">{t("stock.sub")}</SectionTitle>
               {rows.length === 0 && <Empty>{t("consent.nothing")}</Empty>}
-              {resolvedBlocks.map(({ row, items }, idx) => (
+              {resolvedBlocks.map(({ row, items }, idx) => {
+                const headerTitle =
+                  idx === 0 && summary
+                    ? summary.scope_name && summary.scope_name !== summary.scope_id
+                      ? `${summary.scope_id} — ${summary.scope_name}`
+                      : summary.scope_id
+                    : row.block_name;
+                return (
                 <article key={row.block_id} className="card flex flex-col gap-3 p-4">
-                  <h2 className="flex items-center gap-2 text-lg font-bold">
-                    <Icon name="home" size={20} />
-                    {row.block_name}
-                  </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="flex items-center gap-2 text-lg font-bold">
+                      <Icon name="home" size={20} />
+                      {headerTitle}
+                    </h2>
+                    {idx === 0 && summary && (
+                      <Tag tone="grey">
+                        {summary.scope_type}: {summary.scope_id}
+                      </Tag>
+                    )}
+                  </div>
                   <div className="grid grid-cols-3 gap-2">
                     <Tile value={row.uncomplicated_sam_count} label="SAM (AWC)" tone="warn" />
                     <Tile value={row.complicated_sam_count} label={t("flag.SAM_COMPLICATED")} tone="danger" />
@@ -685,7 +703,8 @@ export function StockPage() {
                     );
                   })}
                 </article>
-              ))}
+                );
+              })}
             </>
           );
         }}

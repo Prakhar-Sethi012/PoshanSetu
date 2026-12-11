@@ -1282,10 +1282,26 @@ export function RationReportPage() {
   const [list, reloadList] = useLoad(`${user_id}:${status}`, () =>
     apiClient.get<HandoverListResponse>(`/api/v1/handovers?limit=50${status ? `&status=${status}` : ""}`),
   );
-  const [alertsRes] = useLoad(`${user_id}:fraud-alerts`, () =>
+  const [alertsRes, reloadAlerts] = useLoad(`${user_id}:fraud-alerts`, () =>
     phase3Client.listFraudAlerts("OPEN").catch(() => [] as FraudAlertItem[]),
   );
   const openAlerts = alertsRes.state === "ok" ? alertsRes.data : [];
+  const [resolvingAlertId, setResolvingAlertId] = useState<string | null>(null);
+  const [alertResolveNote, setAlertResolveNote] = useState("");
+
+  const resolveOpenFraudAlert = async (alertId: string) => {
+    const trimmed = alertResolveNote.trim();
+    if (trimmed.length < 3) return;
+    await phase3Client.resolveFraudAlert(alertId, {
+      resolution_how: "VERIFIED_IN_PERSON",
+      resolution_note: trimmed,
+    });
+    setResolvingAlertId(null);
+    setAlertResolveNote("");
+    reloadAlerts();
+    reloadKpi();
+    toast("Fraud alert resolved");
+  };
 
   const saveHandoverAction = async (handoverId: string) => {
     const trimmed = handoverNote.trim();
@@ -1395,6 +1411,64 @@ export function RationReportPage() {
                   </Link>
                 );
               })
+            )}
+            {(status === "FLAGGED_FOR_REVIEW" || openAlerts.length > 0) && (
+              <section className="flex flex-col gap-2">
+                <SectionTitle icon="warning">Open Fraud Alerts ({openAlerts.length})</SectionTitle>
+                {openAlerts.length === 0 ? (
+                  <Notice tone="ok" icon="check">No open fraud alerts remaining.</Notice>
+                ) : (
+                  openAlerts.map((alert) => {
+                    const expanded = resolvingAlertId === alert.alert_id;
+                    return (
+                      <article key={alert.alert_id} className="card flex flex-col gap-2 border-l-4 border-l-red-700 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-ink">{alert.awc_id} · {alert.indicator_code.replace(/_/g, " ")}</span>
+                          <Tag tone={alert.severity === "HIGH" ? "danger" : "warn"}>{alert.severity}</Tag>
+                        </div>
+                        <p className="text-xs text-muted">
+                          Alert {alert.alert_id} · {alert.pseudonym_id} · {dateText(alert.created_at)}
+                        </p>
+                        {!expanded ? (
+                          <button
+                            type="button"
+                            className="btn-outline text-sm"
+                            onClick={() => {
+                              setResolvingAlertId(alert.alert_id);
+                              setAlertResolveNote("");
+                            }}
+                          >
+                            Verify &amp; Resolve
+                          </button>
+                        ) : (
+                          <div className="flex flex-col gap-2">
+                            <input
+                              type="text"
+                              className="field text-sm"
+                              placeholder="Verification note (min 3 chars)..."
+                              value={alertResolveNote}
+                              onChange={(e) => setAlertResolveNote(e.target.value)}
+                            />
+                            <div className="flex gap-2">
+                              <button type="button" className="btn-outline flex-1 text-sm" onClick={() => setResolvingAlertId(null)}>
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-primary flex-1 text-sm"
+                                disabled={alertResolveNote.trim().length < 3}
+                                onClick={() => void resolveOpenFraudAlert(alert.alert_id)}
+                              >
+                                Resolve Alert
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })
+                )}
+              </section>
             )}
           </>
           );
