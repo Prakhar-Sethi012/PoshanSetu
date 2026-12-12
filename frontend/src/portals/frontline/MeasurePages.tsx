@@ -7,6 +7,8 @@ import type { CentreStatusResponse } from "../../api/phase3Types";
 import type {
   BeneficiaryDetailNamedResponse,
   EvaluatedMeasurement,
+  MeasurementHistoryItem,
+  MeasurementListResponse,
   QualityEvaluationResult,
 } from "../../api/types";
 import { usePrincipal } from "../../core/auth/AuthContext";
@@ -19,7 +21,15 @@ import { useToast } from "../../core/ui/Toast";
 import { PhotoProof, type Photo } from "../../core/ui/proof";
 import { ageInMonths, toDateKey } from "./aww/dates";
 import { fetchChild, useChildId } from "./ChildPages";
-import { DANGER_SIGNS, flagTone, measureProblem, OEDEMA, personName, type MeasureProblem } from "./people";
+import {
+  DANGER_SIGNS,
+  flagTone,
+  measureProblem,
+  OEDEMA,
+  personName,
+  weightAgeWarning,
+  type MeasureProblem,
+} from "./people";
 
 type Oedema = (typeof OEDEMA)[number];
 type YesNo = "yes" | "no";
@@ -77,8 +87,65 @@ export function MeasurePage() {
 }
 
 type Outcome =
-  | { kind: "flagged"; cause: string | null; save: () => Promise<void> }
-  | { kind: "done"; evaluation: EvaluatedMeasurement | null; saved: OutboxState };
+  | { kind: "flagged"; cause: string | null; hint: string | null; reasons: string[]; save: () => Promise<void> }
+  | { kind: "done"; evaluation: EvaluatedMeasurement | null; saved: OutboxState; flaggedReasons?: string[] };
+
+function describeQualityReasons(
+  quality: QualityEvaluationResult,
+  current: { weightKg: number; heightCm: number | null },
+  priorValid: MeasurementHistoryItem[],
+): string[] {
+  const codes = Array.from(
+    new Set([...(quality.validation_error_codes ?? []), ...(quality.longitudinal_flags ?? [])]),
+  );
+  const latestWithHeight = [...priorValid]
+    .sort((a, b) => b.measurement_date.localeCompare(a.measurement_date))
+    .find((m) => typeof m.height_cm === "number");
+  const latestWithWeight = [...priorValid]
+    .sort((a, b) => b.measurement_date.localeCompare(a.measurement_date))
+    .find((m) => typeof m.weight_kg === "number");
+
+  const messages: string[] = [];
+  for (const code of codes) {
+    if (code === "ERR_HEIGHT_SHRINKAGE") {
+      if (latestWithHeight && current.heightCm !== null) {
+        messages.push(
+          `Height (${current.heightCm} cm) is lower than last recorded height (${latestWithHeight.height_cm} cm) by more than 0.5 cm.`,
+        );
+      } else {
+        messages.push("Height dropped by more than 0.5 cm compared to the last recorded height — please verify.");
+      }
+    } else if (code === "ERR_EXTREME_WEIGHT_DELTA") {
+      messages.push(
+        latestWithWeight
+          ? `Weight changed by more than 15% since last visit (${latestWithWeight.weight_kg} kg) — please verify.`
+          : "Weight changed by more than 15% since last visit — please verify.",
+      );
+    } else if (code === "ERR_UNIT_GRAMS") {
+      messages.push("Weight appears to be entered in grams instead of kilograms — enter kg (1.5–40 kg).");
+    } else if (code === "ERR_SWAPPED_HW") {
+      messages.push("Weight and height appear to be swapped — check kg vs cm.");
+    } else if (code === "ERR_MUAC_UNDER_6M") {
+      messages.push("MUAC cannot be recorded for infants under 6 months — check weight, oedema, and feeding signs.");
+    } else if (code === "ERR_BIV_WHZ") {
+      messages.push("Weight-for-height Z-score is outside WHO plausible range (-5 to +5 SD) — verify weight and height.");
+    } else if (code === "ERR_BIV_WAZ") {
+      messages.push(`Weight (${current.weightKg} kg) is outside WHO weight-for-age plausible bounds (-6 to +5 SD) — verify scale reading and DOB.`);
+    } else if (code === "ERR_BIV_HAZ") {
+      messages.push("Height-for-age Z-score is outside WHO plausible range (-6 to +6 SD) — verify height and DOB.");
+    } else if (code === "ERR_BIV_BAZ") {
+      messages.push("BMI-for-age Z-score is outside WHO plausible range (-5 to +5 SD).");
+    } else if (code === "ERR_IMPLAUSIBLE_RANGE") {
+      messages.push("Measurement value is outside valid physiological bounds (weight 1.5–40 kg, height 35–130 cm).");
+    } else if (code === "WARN_COPY_PASTE_STREAK") {
+      messages.push("Weight and height exactly repeat prior visits — confirm a fresh measurement was taken.");
+    }
+  }
+  if (messages.length === 0 && quality.biv_action_hint) {
+    messages.push(quality.biv_action_hint);
+  }
+  return messages;
+}
 
 function MeasureForm({
   child,
@@ -100,6 +167,7 @@ function MeasureForm({
   const submit = useSubmit();
   const [serverReject, setServerReject] = useState<string | null>(null);
   const [centreStatus, setCentreStatus] = useState<CentreStatusResponse | null | undefined>(undefined);
+  const [priorValid, setPriorValid] = useState<MeasurementHistoryItem[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -111,10 +179,22 @@ function MeasureForm({
       .catch(() => {
         if (active) setCentreStatus(null);
       });
+    void apiClient
+      .get<MeasurementListResponse>(
+        `/api/v1/measurements?quality_status=VALID&pseudonym_id=${encodeURIComponent(child.pseudonym_id)}`,
+      )
+      .then((res) => {
+        if (active) {
+          setPriorValid(
+            res.items.filter((m) => m.quality_status === "VALID" && m.measurement_date < today),
+          );
+        }
+      })
+      .catch(() => null);
     return () => {
       active = false;
     };
-  }, [today]);
+  }, [today, child.pseudonym_id]);
 
   const [weight, setWeight] = useState(text(pre.weight_kg));
   const [height, setHeight] = useState(text(pre.height_cm));
@@ -137,7 +217,7 @@ function MeasureForm({
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    const weightKg = readNumber(weight, 0.3, 60);
+    const weightKg = readNumber(weight, 0.1, 30000);
     const heightCm = readNumber(height, 30, 150);
     const muacCm = readNumber(arm, 5, 30);
     const temperatureC = readNumber(temperature, 30, 45);
@@ -206,15 +286,26 @@ function MeasureForm({
           sex,
           dob,
           source: "REMEASURE",
+          prior_valid_measurements: priorValid
+            .filter((m) => typeof m.weight_kg === "number")
+            .slice(0, 120)
+            .map((m) => ({
+              measurement_date: m.measurement_date,
+              weight_kg: Number(m.weight_kg),
+              height_cm: typeof m.height_cm === "number" ? m.height_cm : null,
+            })),
         });
         // A flagged measurement still answers 200, so the status decides, not the HTTP code.
         if (quality.quality_status !== "VALID") {
+          const reasons = describeQualityReasons(quality, { weightKg, heightCm }, priorValid);
           setOutcome({
             kind: "flagged",
             cause: quality.biv_root_cause,
+            hint: quality.biv_action_hint,
+            reasons,
             save: async () => {
               const saved = await save();
-              if (saved) setOutcome({ kind: "done", evaluation: null, saved });
+              if (saved) setOutcome({ kind: "done", evaluation: null, saved, flaggedReasons: reasons });
             },
           });
           return;
@@ -246,7 +337,16 @@ function MeasureForm({
         <PersonCard name={name} />
         <Notice tone="warn" icon="warning">
           <p className="text-lg">{t("result.again")}</p>
-          <p className="font-normal">{t(`result.${outcome.cause ?? "SUSPECT_MULTIPLE"}`)}</p>
+          <p className="font-normal">
+            {outcome.hint ?? t(`result.${outcome.cause ?? "SUSPECT_MULTIPLE"}`)}
+          </p>
+          {outcome.reasons.length > 0 && (
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm font-normal">
+              {outcome.reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          )}
         </Notice>
         <FieldError id="save-error">{submit.error}</FieldError>
         <button type="button" className="btn-primary" onClick={() => setOutcome(null)}>
@@ -272,6 +372,7 @@ function MeasureForm({
     bad !== field ? null : limit?.field === field ? t(limit.key, { ns: "errors", ...limit.values }) : t("number", { ns: "errors" });
   const muac = readNumber(arm, 5, 30);
   const kg = readNumber(weight, 0.3, 60);
+  const lowWeightWarn = weightAgeWarning(months, kg);
   // Steps open in order: photo, then body measurements (weight at least), then health signs, then appetite.
   const bodyDone = photo !== null && kg !== null && !Number.isNaN(kg);
   const band = muac === null || Number.isNaN(muac) ? null : muac < 11.5 ? "red" : muac < 12.5 ? "yellow" : "green";
@@ -328,6 +429,11 @@ function MeasureForm({
             onChange={(event) => setHeight(event.target.value)}
           />
         </div>
+        {lowWeightWarn && (
+          <Notice tone="warn" icon="warning">
+            {lowWeightWarn}
+          </Notice>
+        )}
         <div role="group" aria-labelledby="posture-label">
           <p id="posture-label" className="mb-2 font-semibold">
             {t("measure.posture")}
@@ -478,6 +584,15 @@ function MeasureResult({
       {saved === "problem" ? (
         <Notice tone="danger" icon="warning">
           {t("result.not_accepted")}
+        </Notice>
+      ) : outcome.flaggedReasons && outcome.flaggedReasons.length > 0 ? (
+        <Notice tone="warn" icon="warning">
+          <p className="font-bold">Saved with quality flag — not counted as valid clinical growth until re-measured</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm font-normal">
+            {outcome.flaggedReasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
         </Notice>
       ) : (
         <Notice tone={saved === "waiting" ? "warn" : "ok"} icon={saved === "waiting" ? "cloud" : "check"}>

@@ -93,7 +93,10 @@ export function GrowthTrajectoryCard({ items, ageMonths }: GrowthTrajectoryCardP
   const [view, setView] = useState<MetricView>("weight");
   const activeView: MetricView = muacAllowed ? view : "weight";
 
-  const sorted = [...items].sort((a, b) => {
+  const validItems = items.filter((item) => item.quality_status === "VALID");
+  const excludedCount = items.length - validItems.length;
+
+  const sorted = [...validItems].sort((a, b) => {
     const cmp = a.measurement_date.localeCompare(b.measurement_date);
     if (cmp !== 0) return cmp;
     return (a.ingested_at ?? "").localeCompare(b.ingested_at ?? "");
@@ -519,6 +522,11 @@ export function GrowthTrajectoryCard({ items, ageMonths }: GrowthTrajectoryCardP
 
       {renderMainChart()}
       {renderWhzMiniStrip()}
+      {excludedCount > 0 && (
+        <p className="text-[11px] font-semibold text-amber-700">
+          {excludedCount} flagged measurement{excludedCount > 1 ? "s" : ""} excluded from growth trend.
+        </p>
+      )}
     </div>
   );
 }

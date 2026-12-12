@@ -65,6 +65,12 @@ export function useDateTimeText() {
   };
 }
 
+const QUALITY_FLAG_REASON: Record<string, string> = {
+  FLAGGED_LONGITUDINAL: "Failed height/weight trend check",
+  FLAGGED_BIV: "WHO BIV outlier",
+  FLAGGED_STRUCTURAL: "Outside valid physiological bounds",
+};
+
 export function GrowthTable({ items }: { items: MeasurementHistoryItem[] }) {
   const { t } = useTranslation("common");
   const dateText = useDateText();
@@ -83,14 +89,30 @@ export function GrowthTable({ items }: { items: MeasurementHistoryItem[] }) {
         {[...items]
           .sort((a, b) => b.measurement_date.localeCompare(a.measurement_date))
           .slice(0, 6)
-          .map((item) => (
-            <tr key={item.measurement_id} className="border-t border-line">
-              <td className="py-3 text-left">{dateText(item.measurement_date)}</td>
-              <td>{item.weight_kg ?? "—"}</td>
-              <td>{item.height_cm ?? "—"}</td>
-              <td>{item.muac_cm ?? "—"}</td>
-            </tr>
-          ))}
+          .map((item) => {
+            const flagged = item.quality_status !== "VALID";
+            const cellClass = flagged ? "line-through text-muted" : "";
+            return (
+              <tr key={item.measurement_id} className={`border-t border-line ${flagged ? "bg-amber-50/50" : ""}`}>
+                <td className="py-3 text-left">
+                  <span className="block">{dateText(item.measurement_date)}</span>
+                  {flagged && (
+                    <span className="mt-1 inline-flex flex-col items-start gap-0.5">
+                      <Tag tone={item.quality_status === "FLAGGED_BIV" ? "danger" : "warn"}>
+                        Flagged · Not counted
+                      </Tag>
+                      <span className="text-xs text-muted">
+                        {QUALITY_FLAG_REASON[item.quality_status] ?? item.quality_status}
+                      </span>
+                    </span>
+                  )}
+                </td>
+                <td className={cellClass}>{item.weight_kg ?? "—"}</td>
+                <td className={cellClass}>{item.height_cm ?? "—"}</td>
+                <td className={cellClass}>{item.muac_cm ?? "—"}</td>
+              </tr>
+            );
+          })}
       </tbody>
     </table>
   );

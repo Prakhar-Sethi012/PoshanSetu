@@ -689,6 +689,8 @@ class AwwService:
             )
         )
         if req.guardian_phone:
+            from app.beneficiary.linking import ensure_household_account_link
+
             digits = "".join(c for c in req.guardian_phone if c.isdigit())
             db.add(
                 GuardianContact(
@@ -698,6 +700,15 @@ class AwwService:
                     phone_last4=digits[-4:] if len(digits) >= 4 else None,
                     preferred_locale="mr",
                 )
+            )
+            await ensure_household_account_link(
+                db,
+                pseudonym_id=pid,
+                category=req.category,
+                guardian_phone=req.guardian_phone,
+                relation="MOTHER",
+                preferred_locale="mr",
+                restore_principal=principal,
             )
         await apply_rls_context(db, principal)
         db.add(
@@ -788,6 +799,8 @@ class AwwService:
             )
         )
         if req.guardian_phone:
+            from app.beneficiary.linking import ensure_household_account_link
+
             digits = "".join(c for c in req.guardian_phone if c.isdigit())
             db.add(
                 GuardianContact(
@@ -797,6 +810,15 @@ class AwwService:
                     phone_last4=digits[-4:] if len(digits) >= 4 else None,
                     preferred_locale="mr",
                 )
+            )
+            await ensure_household_account_link(
+                db,
+                pseudonym_id=pid,
+                category="ADOLESCENT",
+                guardian_phone=req.guardian_phone,
+                relation="FAMILY",
+                preferred_locale="mr",
+                restore_principal=principal,
             )
         await log_audit_event(
             db,
@@ -1011,22 +1033,19 @@ class AwwService:
                     status=ben_type,
                 )
             )
-        if row.account_id:
-            hm_count = await db.scalar(
-                select(func.count(HouseholdMember.link_id)).where(
-                    HouseholdMember.account_id == row.account_id
-                )
+        if row.account_id or phone_plain:
+            from app.beneficiary.linking import ensure_household_account_link
+
+            await ensure_household_account_link(
+                db,
+                pseudonym_id=pid,
+                category=ben_type,
+                guardian_phone=phone_plain,
+                relation="MOTHER" if ben_type in {"PREGNANT", "LACTATING"} else "FAMILY",
+                preferred_locale="mr",
+                account_id=row.account_id,
+                restore_principal=principal,
             )
-            if int(hm_count or 0) < 5:
-                db.add(
-                    HouseholdMember(
-                        link_id=f"HM-{uuid4().hex[:12].upper()}",
-                        account_id=row.account_id,
-                        pseudonym_id=pid,
-                        relation="FAMILY",
-                        category=ben_type,
-                    )
-                )
 
         row.status = "APPROVED"
         row.created_pseudonym_id = pid

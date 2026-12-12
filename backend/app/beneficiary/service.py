@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.models import OtpChallenge
+from app.auth.models import OtpChallenge, User
 from app.auth.otp_store import (
     AuthOtpStore,
     hash_auth_otp,
@@ -21,6 +21,10 @@ from app.auth.otp_store import (
 )
 from app.auth.security import create_access_token, hash_mpin, verify_mpin
 from app.aww.models import AdolescentAssessment, AwcDailyTrack
+from app.beneficiary.linking import (
+    build_member_qr_payload_map,
+    collect_household_links,
+)
 from app.beneficiary.models import (
     AuthorizedNominee,
     BeneficiaryAuthAccount,
@@ -56,6 +60,7 @@ from app.beneficiary.schemas import (
     OtpChallengeResponse,
 )
 from app.cases.models import CaseRecord, MeasurementReadOnly, PostDischargeTask
+from app.cdpo.models import AwcDirectory
 from app.clinical.models import MaternalAncVisit, MaternalProfile
 from app.core.config import get_settings
 from app.handovers.models import HandoverEvent
@@ -165,47 +170,87 @@ class BeneficiaryService:
     def __init__(self) -> None:
         self._otp_store = AuthOtpStore()
 
-    async def _load_member_summaries(
-        self, db: AsyncSession, account_id: str
-    ) -> list[HouseholdMemberSummary]:
-        links = (
+    async def _resolve_awc_and_worker_meta(
+        self, db: AsyncSession, awc_ids: set[str]
+    ) -> tuple[dict[str, str], dict[str, tuple[str, str]]]:
+        clean_ids = {aid for aid in awc_ids if aid}
+        if not clean_ids:
+            return {}, {}
+        awc_rows = (
             await db.scalars(
-                select(HouseholdMember)
-                .where(HouseholdMember.account_id == account_id)
-                .order_by(HouseholdMember.created_at.asc())
-                .limit(_MAX_HOUSEHOLD_MEMBERS)
+                select(AwcDirectory).where(AwcDirectory.awc_id.in_(clean_ids))
             )
         ).all()
+        awc_names = {r.awc_id: r.awc_name for r in awc_rows if r.awc_name}
+
+        worker_rows = (
+            await db.scalars(
+                select(User).where(
+                    User.awc_id.in_(clean_ids),
+                    User.is_active.is_(True),
+                    User.role.in_([Role.AWW.value, Role.ASHA.value]),
+                )
+            )
+        ).all()
+        workers: dict[str, tuple[str, str]] = {}
+        # Prefer assigned AWW for the centre; fall back to ASHA when no AWW row exists
+        for row in sorted(worker_rows, key=lambda u: (0 if u.role == Role.AWW.value else 1, u.user_id)):
+            if row.awc_id and row.awc_id not in workers:
+                workers[row.awc_id] = (row.full_name, row.role)
+        return awc_names, workers
+
+    async def _load_member_summaries(
+        self,
+        db: AsyncSession,
+        account_id: str,
+        *,
+        account: BeneficiaryAuthAccount | None = None,
+    ) -> list[HouseholdMemberSummary]:
+        resolved_account = account
+        if resolved_account is None:
+            resolved_account = await db.scalar(
+                select(BeneficiaryAuthAccount).where(
+                    BeneficiaryAuthAccount.account_id == account_id
+                )
+            )
+        if resolved_account is None:
+            return []
+        links, ben_map = await collect_household_links(db, resolved_account)
         if not links:
             return []
         pids = [lk.pseudonym_id for lk in links]
-        bens = (
-            await db.scalars(
-                select(Beneficiary).where(Beneficiary.pseudonym_id.in_(pids))
-            )
-        ).all()
-        ben_map = {b.pseudonym_id: b for b in bens}
         piis = (
             await db.scalars(
                 select(BeneficiaryPii).where(BeneficiaryPii.pseudonym_id.in_(pids))
             )
         ).all()
         pii_map = {p.pseudonym_id: p for p in piis}
+        bens = list(ben_map.values())
+        awc_names, workers = await self._resolve_awc_and_worker_meta(
+            db, {b.awc_id for b in bens if b.awc_id}
+        )
+        qr_map = await build_member_qr_payload_map(db, ben_map)
 
         out: list[HouseholdMemberSummary] = []
         for lk in links:
             b = ben_map.get(lk.pseudonym_id)
             p = pii_map.get(lk.pseudonym_id)
+            awc_id = b.awc_id if b else None
+            worker = workers.get(awc_id) if awc_id else None
             out.append(
                 HouseholdMemberSummary(
                     link_id=lk.link_id,
                     pseudonym_id=lk.pseudonym_id,
                     relation=lk.relation,
-                    category=lk.category,
+                    category=b.beneficiary_type if b else lk.category,
                     full_name=decrypt_pii(p.child_name_enc) if p else None,
-                    awc_id=b.awc_id if b else None,
+                    awc_id=awc_id,
+                    awc_name=awc_names.get(awc_id) if awc_id else None,
+                    worker_name=worker[0] if worker else None,
+                    worker_role=worker[1] if worker else None,
                     dob=b.dob if b else None,
                     sex=b.sex if b else None,
+                    qr_payload=qr_map.get(lk.pseudonym_id),
                 )
             )
         return out
@@ -394,7 +439,7 @@ class BeneficiaryService:
         db.add(account)
         await db.flush()
 
-        # Auto-link up to 5 matching guardian_contacts beneficiaries
+        # Auto-link all matching guardian_contacts beneficiaries for this household phone
         contacts = (
             await db.scalars(
                 select(GuardianContact).where(GuardianContact.phone_last4 == phone10[-4:])
@@ -402,8 +447,6 @@ class BeneficiaryService:
         ).all()
         linked_pids: set[str] = set()
         for gc in contacts:
-            if len(linked_pids) >= _MAX_HOUSEHOLD_MEMBERS:
-                break
             try:
                 decrypted = re.sub(r"\D", "", decrypt_pii(gc.phone_enc))
             except Exception:
@@ -462,6 +505,7 @@ class BeneficiaryService:
         if account is None:
             raise HTTPException(status_code=404, detail="Account not found")
         members = await self._load_member_summaries(db, account.account_id)
+        primary = members[0] if members else None
         return BeneficiaryProfileResponse(
             account_id=account.account_id,
             phone_last4=account.phone_last4,
@@ -470,6 +514,9 @@ class BeneficiaryService:
             sms_prefs=dict(account.sms_prefs_json or {}),
             members=members,
             member_count=len(members),
+            primary_awc_id=primary.awc_id if primary else None,
+            primary_awc_name=primary.awc_name if primary else None,
+            primary_worker_name=primary.worker_name if primary else None,
         )
 
     async def update_me(
@@ -601,18 +648,24 @@ class BeneficiaryService:
         self, db: AsyncSession, principal: Principal
     ) -> BeneficiaryDashboardResponse:
         await set_system_rls_context(db)
-        links = (
-            await db.scalars(
-                select(HouseholdMember)
-                .where(HouseholdMember.account_id == principal.user_id)
-                .order_by(HouseholdMember.created_at.asc())
-                .limit(_MAX_HOUSEHOLD_MEMBERS)
+        account = await db.scalar(
+            select(BeneficiaryAuthAccount).where(
+                BeneficiaryAuthAccount.account_id == principal.user_id
             )
-        ).all()
+        )
+        if account is None:
+            return BeneficiaryDashboardResponse(
+                account_id=principal.user_id, member_count=0, members=[]
+            )
+        links, ben_map = await collect_household_links(db, account)
         if not links:
             return BeneficiaryDashboardResponse(
                 account_id=principal.user_id, member_count=0, members=[]
             )
+        awc_names, workers = await self._resolve_awc_and_worker_meta(
+            db, {b.awc_id for b in ben_map.values() if b.awc_id}
+        )
+        qr_map = await build_member_qr_payload_map(db, ben_map)
 
         now = get_now()
         month_start = now.date().replace(day=1)
@@ -620,9 +673,7 @@ class BeneficiaryService:
 
         for lk in links:
             pid = lk.pseudonym_id
-            ben = await db.scalar(
-                select(Beneficiary).where(Beneficiary.pseudonym_id == pid)
-            )
+            ben = ben_map.get(pid)
             if ben is None:
                 continue
             pii = await db.scalar(
@@ -630,26 +681,48 @@ class BeneficiaryService:
             )
             full_name = decrypt_pii(pii.child_name_enc) if pii else pid
 
-            meas = await db.scalar(
-                select(MeasurementReadOnly)
-                .where(MeasurementReadOnly.pseudonym_id == pid)
-                .order_by(MeasurementReadOnly.measurement_date.desc())
-                .limit(1)
-            )
-            latest_meas = (
+            meas_rows = (
+                await db.scalars(
+                    select(MeasurementReadOnly)
+                    .where(
+                        MeasurementReadOnly.pseudonym_id == pid,
+                        MeasurementReadOnly.quality_status == "VALID",
+                    )
+                    .order_by(
+                        MeasurementReadOnly.measurement_date.desc(),
+                        MeasurementReadOnly.ingested_at.desc(),
+                    )
+                    .limit(5)
+                )
+            ).all()
+            if not meas_rows:
+                meas_rows = (
+                    await db.scalars(
+                        select(MeasurementReadOnly)
+                        .where(MeasurementReadOnly.pseudonym_id == pid)
+                        .order_by(
+                            MeasurementReadOnly.measurement_date.desc(),
+                            MeasurementReadOnly.ingested_at.desc(),
+                        )
+                        .limit(5)
+                    )
+                ).all()
+            recent_meas_list = [
                 {
-                    "measurement_id": meas.measurement_id,
-                    "measurement_date": meas.measurement_date.isoformat(),
-                    "weight_kg": meas.weight_kg,
-                    "height_cm": meas.height_cm,
-                    "muac_cm": meas.muac_cm,
-                    "whz": meas.whz,
-                    "waz": meas.waz,
-                    "haz": meas.haz,
+                    "measurement_id": m.measurement_id,
+                    "measurement_date": m.measurement_date.isoformat(),
+                    "weight_kg": m.weight_kg,
+                    "height_cm": m.height_cm,
+                    "muac_cm": m.muac_cm,
+                    "whz": m.whz,
+                    "waz": m.waz,
+                    "haz": m.haz,
+                    "quality_status": m.quality_status,
                 }
-                if meas is not None
-                else None
-            )
+                for m in meas_rows
+            ]
+            latest_meas = recent_meas_list[0] if recent_meas_list else None
+            worker_info = workers.get(ben.awc_id)
 
             cases = (
                 await db.scalars(
@@ -665,7 +738,7 @@ class BeneficiaryService:
                     await db.scalars(
                         select(PostDischargeTask)
                         .where(PostDischargeTask.case_id.in_(case_ids))
-                        .order_by(PostDischargeTask.due_date.asc())
+                        .order_by(PostDischargeTask.due_at.asc())
                     )
                 ).all()
                 if case_ids
@@ -774,16 +847,23 @@ class BeneficiaryService:
                     pseudonym_id=pid,
                     full_name=full_name,
                     awc_id=ben.awc_id,
+                    awc_name=awc_names.get(ben.awc_id),
+                    worker_name=worker_info[0] if worker_info else None,
+                    worker_role=worker_info[1] if worker_info else None,
                     category=ben.beneficiary_type,
                     relation=lk.relation,
                     dob=ben.dob,
                     sex=ben.sex,
+                    qr_payload=qr_map.get(pid),
                     latest_measurement=latest_meas,
+                    recent_measurements=recent_meas_list,
                     recent_cases=[
                         {
                             "case_id": c.case_id,
                             "status": c.status,
-                            "urgency_tier": c.urgency_tier,
+                            "tier1_primary_flag": c.tier1_primary_flag,
+                            "care_level": c.care_level,
+                            "is_express_lane": c.is_express_lane,
                             "created_at": c.created_at.isoformat(),
                         }
                         for c in cases
@@ -792,7 +872,7 @@ class BeneficiaryService:
                         {
                             "task_id": t.task_id,
                             "day_offset": t.day_offset,
-                            "due_date": t.due_date.isoformat(),
+                            "due_date": t.due_at.date().isoformat() if t.due_at else None,
                             "status": t.status,
                         }
                         for t in tasks

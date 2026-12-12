@@ -14,8 +14,12 @@ class HouseholdMemberSummary(BaseModel):
     category: str
     full_name: str | None = None
     awc_id: str | None = None
+    awc_name: str | None = None
+    worker_name: str | None = None
+    worker_role: str | None = None
     dob: date | None = None
     sex: str | None = None
+    qr_payload: str | None = None
 
 
 class SmsPrefsModel(BaseModel):
@@ -72,6 +76,9 @@ class BeneficiaryProfileResponse(BaseModel):
     members: list[HouseholdMemberSummary]
     member_count: int
     max_members: int = 5
+    primary_awc_id: str | None = None
+    primary_awc_name: str | None = None
+    primary_worker_name: str | None = None
 
 
 class BeneficiaryProfileUpdateRequest(BaseModel):
@@ -103,11 +110,16 @@ class MemberDashboardCard(BaseModel):
     pseudonym_id: str
     full_name: str
     awc_id: str
+    awc_name: str | None = None
+    worker_name: str | None = None
+    worker_role: str | None = None
     category: str
     relation: str
     dob: date
     sex: str
+    qr_payload: str | None = None
     latest_measurement: dict[str, Any] | None = None
+    recent_measurements: list[dict[str, Any]] = Field(default_factory=list)
     recent_cases: list[dict[str, Any]] = Field(default_factory=list)
     post_discharge_tasks: list[dict[str, Any]] = Field(default_factory=list)
     recent_handovers: list[dict[str, Any]] = Field(default_factory=list)

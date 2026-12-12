@@ -324,6 +324,10 @@ export function CasePage() {
                     <Notice tone="grey" icon="shield">
                       Clinical closure by PHC Doctor — log your follow-up visit above
                     </Notice>
+                  ) : role === "AWW" && isAwwHospitalSamLocked(item) ? (
+                    <Notice tone="grey" icon="shield">
+                      Clinical SAM cases are closed by the PHC Doctor after hospital/CMAM care.
+                    </Notice>
                   ) : (
                     <Link
                       to={`/cases/${path}/close`}
@@ -417,6 +421,20 @@ const OUTCOMES = [
   "DIED",
 ];
 
+function isAwwHospitalSamLocked(item: CaseDetail): boolean {
+  if (item.status === "PENDING_REMEASURE") return false;
+  return Boolean(
+    item.is_express_lane ||
+      item.status === "IN_NRC_CARE" ||
+      item.status === "REFERRED" ||
+      item.status === "REFERRED_PHC" ||
+      item.status === "ARRIVED_VERIFIED" ||
+      item.tier1_primary_flag === "SAM_COMPLICATED" ||
+      item.tier1_primary_flag === "SAM_UNCOMPLICATED" ||
+      item.tier1_primary_flag === "POST_DISCHARGE_RELAPSE",
+  );
+}
+
 function allowedOutcomesForCase(item: CaseDetail, role: string): string[] {
   const statusAllowed: Record<string, string[]> = {
     FLAGGED: ["FALSE_POSITIVE_REMEASURED", "MIGRATED_OUT", "DIED"],
@@ -429,6 +447,9 @@ function allowedOutcomesForCase(item: CaseDetail, role: string): string[] {
     POST_DISCHARGE_FOLLOWUP: OUTCOMES,
   };
   const candidates = statusAllowed[item.status] ?? OUTCOMES;
+  if (role === "AWW" && isAwwHospitalSamLocked(item)) {
+    return [];
+  }
   if (role === "ASHA") {
     if (item.status === "IN_NRC_CARE") return [];
     if (item.tier1_primary_flag === "SAM_COMPLICATED") {

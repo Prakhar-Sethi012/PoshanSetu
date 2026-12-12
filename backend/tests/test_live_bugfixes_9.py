@@ -483,6 +483,18 @@ async def test_live_bugfixes_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None
             me_fam = await client.get("/api/v1/beneficiary/me", headers=fam_a_hdr)
             assert me_fam.status_code == 200
             assert me_fam.json()["mobile_phone"] == fam_a_phone
+            assert me_fam.json()["primary_awc_id"] == awc1
+            assert me_fam.json()["primary_awc_name"] == "BF Centre 1"
+            assert me_fam.json()["primary_worker_name"] == f"Officer {aww_id}"
+            assert me_fam.json()["members"][0]["pseudonym_id"] == pid_a
+
+            dash_fam = await client.get("/api/v1/beneficiary/dashboard", headers=fam_a_hdr)
+            assert dash_fam.status_code == 200
+            assert len(dash_fam.json()["members"]) == 1
+            assert dash_fam.json()["members"][0]["pseudonym_id"] == pid_a
+            assert dash_fam.json()["members"][0]["awc_id"] == awc1
+            assert dash_fam.json()["members"][0]["awc_name"] == "BF Centre 1"
+            assert dash_fam.json()["members"][0]["worker_name"] == f"Officer {aww_id}"
 
             # Login other roles for remaining tests
             role_headers: dict[str, dict[str, str]] = {"AWW": aww_hdr}
@@ -735,4 +747,202 @@ async def test_live_bugfixes_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None
             awc_ids=awc_ids,
             case_ids=case_ids,
             mobilization_ids=mobilization_ids,
+        )
+
+
+@pytest.mark.asyncio
+async def test_shared_household_phone_and_signed_member_qr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.clinical.models import MaternalProfile
+    from app.handovers.qr import verify_qr_payload
+    from app.shared.enums import QrPayloadType
+
+    monkeypatch.setenv("AUTH_STUB_MODE", "false")
+    monkeypatch.setenv("ENV", "demo")
+    monkeypatch.setenv("MOCK_SMS", "true")
+    await reset_rate_limits()
+
+    tag = uuid4().hex[:6]
+    aww_id = f"hh-aww-{tag}"
+    aww_login = f"hhaww_{tag}"
+    aww_phone = f"98881{int(tag, 16) % 100000:05d}"
+    shared_phone = f"98992{int(tag, 16) % 100000:05d}"
+    mpin_hash, mpin_salt = hash_mpin("1111")
+    created_pids: list[str] = []
+    created_account_ids: list[str] = []
+
+    try:
+        async with AsyncSessionLocal() as db:
+            await set_system_rls_context(db)
+            db.add(
+                User(
+                    user_id=aww_id,
+                    phone_or_login=aww_login,
+                    mpin_hash=mpin_hash,
+                    mpin_salt=mpin_salt,
+                    role=Role.AWW.value,
+                    awc_id="AWC-GDC-005",
+                    village_lgd_code="538405",
+                    sector_id="GDC-SEC-01",
+                    block_id="GDC-BLK-01",
+                    phc_id="PHC-GDC-01",
+                    district_id="GDC",
+                    preferred_locale="en",
+                    full_name=f"HH AWW {tag}",
+                    mobile_phone=aww_phone,
+                    is_active=True,
+                )
+            )
+            await db.commit()
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            aww_login_res = await client.post(
+                "/api/v1/auth/login",
+                json={"phone_or_login": aww_login, "mpin": "1111"},
+            )
+            assert aww_login_res.status_code == 200
+            aww_hdr = {"Authorization": f"Bearer {aww_login_res.json()['access_token']}"}
+
+            # Register Child 1, Child 2, and Pregnant Mother under the exact same mobile
+            c1_res = await client.post(
+                "/api/v1/identity/mint",
+                headers=aww_hdr,
+                json={
+                    "source_child_ref": f"HH-C1-{tag}",
+                    "awc_id": "AWC-GDC-005",
+                    "village_lgd_code": "538405",
+                    "sector_id": "GDC-SEC-01",
+                    "block_id": "GDC-BLK-01",
+                    "district_id": "GDC",
+                    "sex": "F",
+                    "dob": (date(2025, 1, 10)).isoformat(),
+                    "child_name": f"Ananya {tag}",
+                    "mother_name": f"Kavita {tag}",
+                    "guardian_phone": f"+91{shared_phone}",
+                },
+            )
+            assert c1_res.status_code == 200, c1_res.text
+            pid_c1 = c1_res.json()["pseudonym_id"]
+            created_pids.append(pid_c1)
+
+            c2_res = await client.post(
+                "/api/v1/identity/mint",
+                headers=aww_hdr,
+                json={
+                    "source_child_ref": f"HH-C2-{tag}",
+                    "awc_id": "AWC-GDC-005",
+                    "village_lgd_code": "538405",
+                    "sector_id": "GDC-SEC-01",
+                    "block_id": "GDC-BLK-01",
+                    "district_id": "GDC",
+                    "sex": "M",
+                    "dob": (date(2023, 6, 15)).isoformat(),
+                    "child_name": f"Rohan {tag}",
+                    "mother_name": f"Kavita {tag}",
+                    "guardian_phone": shared_phone,
+                },
+            )
+            assert c2_res.status_code == 200, c2_res.text
+            pid_c2 = c2_res.json()["pseudonym_id"]
+            created_pids.append(pid_c2)
+
+            m_res = await client.post(
+                "/api/v1/aww/women",
+                headers=aww_hdr,
+                json={
+                    "full_name": f"Kavita {tag}",
+                    "husband_or_guardian_name": f"Suresh {tag}",
+                    "dob": "1998-04-20",
+                    "category": "PREGNANT",
+                    "guardian_phone": f"+91{shared_phone}",
+                    "gestational_week": 20,
+                    "anc_weight_kg": 54.0,
+                },
+            )
+            assert m_res.status_code == 200, m_res.text
+            pid_mother = m_res.json()["pseudonym_id"]
+            created_pids.append(pid_mother)
+
+            # Set MPIN via forgot-mpin flow on the auto-created household account and log in
+            fgt = await client.post(
+                "/api/v1/beneficiary/auth/forgot-mpin/initiate",
+                json={"phone": shared_phone},
+            )
+            assert fgt.status_code == 200, fgt.text
+            debug_otp = fgt.json()["debug_otp"]
+            assert debug_otp
+
+            rst = await client.post(
+                "/api/v1/beneficiary/auth/reset-mpin",
+                json={"phone": shared_phone, "otp": debug_otp, "new_mpin": "2580"},
+            )
+            assert rst.status_code == 200, rst.text
+
+            ben_login = await client.post(
+                "/api/v1/beneficiary/auth/login",
+                json={"phone": shared_phone, "mpin": "2580"},
+            )
+            assert ben_login.status_code == 200, ben_login.text
+            ben_token = ben_login.json()["access_token"]
+            created_account_ids.append(ben_login.json()["account_id"])
+            ben_hdr = {"Authorization": f"Bearer {ben_token}"}
+
+            me_res = await client.get("/api/v1/beneficiary/me", headers=ben_hdr)
+            assert me_res.status_code == 200, me_res.text
+            me_body = me_res.json()
+            assert me_body["member_count"] == 3
+            me_by_pid = {m["pseudonym_id"]: m for m in me_body["members"]}
+            assert set(me_by_pid.keys()) == {pid_c1, pid_c2, pid_mother}
+
+            dash_res = await client.get("/api/v1/beneficiary/dashboard", headers=ben_hdr)
+            assert dash_res.status_code == 200, dash_res.text
+            dash_body = dash_res.json()
+            assert dash_body["member_count"] == 3
+            dash_by_pid = {m["pseudonym_id"]: m for m in dash_body["members"]}
+            assert set(dash_by_pid.keys()) == {pid_c1, pid_c2, pid_mother}
+
+            for pid in created_pids:
+                for source in (me_by_pid[pid], dash_by_pid[pid]):
+                    qr = source["qr_payload"]
+                    assert qr and "CAFEBABE" not in qr and not qr.endswith(":LIVE")
+                    assert "PS-GDC-001-8494" not in qr
+                    verified = await verify_qr_payload(qr, expected_type=QrPayloadType.CHILD_CARD)
+                    assert verified.pseudonym_id == pid
+                    assert verified.awc_id == "AWC-GDC-005"
+
+            # Initiate live handover scanning Child 1's signed beneficiary QR payload
+            ho_res = await client.post(
+                "/api/v1/handovers/initiate",
+                headers=aww_hdr,
+                json={
+                    "pseudonym_id": pid_c1,
+                    "awc_id": "AWC-GDC-005",
+                    "item_type": "THR_ENERGIZED_MIX",
+                    "child_qr_present": True,
+                    "child_qr_payload": me_by_pid[pid_c1]["qr_payload"],
+                },
+            )
+            assert ho_res.status_code == 200, ho_res.text
+            assert ho_res.json()["status"] == "PENDING_BENEFICIARY_ACK"
+    finally:
+        async with AsyncSessionLocal() as db:
+            await set_system_rls_context(db)
+            if created_pids:
+                await db.execute(
+                    delete(MaternalProfile).where(
+                        MaternalProfile.mother_pseudonym_id.in_(created_pids)
+                    )
+                )
+            await db.commit()
+        await _cleanup_bugfix_fixtures(
+            tag=tag,
+            user_ids=[aww_id],
+            account_ids=created_account_ids,
+            pids=created_pids,
+            awc_ids=[],
+            case_ids=[],
+            mobilization_ids=[],
         )

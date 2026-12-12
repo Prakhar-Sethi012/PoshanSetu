@@ -263,8 +263,12 @@ export interface HouseholdMemberSummary {
   category: string;
   full_name?: string | null;
   awc_id?: string | null;
+  awc_name?: string | null;
+  worker_name?: string | null;
+  worker_role?: string | null;
   dob?: string | null;
   sex?: string | null;
+  qr_payload?: string | null;
 }
 
 export interface BeneficiaryAuthResponse {
@@ -288,17 +292,25 @@ export interface BeneficiaryProfileResponse {
   members: HouseholdMemberSummary[];
   member_count: number;
   max_members: number;
+  primary_awc_id?: string | null;
+  primary_awc_name?: string | null;
+  primary_worker_name?: string | null;
 }
 
 export interface MemberDashboardCard {
   pseudonym_id: string;
   full_name: string;
   awc_id: string;
+  awc_name?: string | null;
+  worker_name?: string | null;
+  worker_role?: string | null;
   category: string;
   relation: string;
   dob: string;
   sex: string;
+  qr_payload?: string | null;
   latest_measurement?: Record<string, unknown> | null;
+  recent_measurements?: Array<Record<string, unknown>>;
   recent_cases: Array<Record<string, unknown>>;
   post_discharge_tasks: Array<Record<string, unknown>>;
   recent_handovers: Array<Record<string, unknown>>;

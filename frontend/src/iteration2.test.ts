@@ -11,6 +11,8 @@ import {
   DANGER_SIGNS,
   dueState,
   flagTone,
+  measureProblem,
+  weightAgeWarning,
   type CloseForm,
 } from "./portals/frontline/people";
 import { caseIdFromSlip, dischargeProblem, expiryCode } from "./portals/oversight/shared";
@@ -218,5 +220,18 @@ describe("single child QR handover mocks", () => {
         device_id: "DEV-SHARED",
       }),
     ).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("measurement plausibility & warnings", () => {
+  it("allows extreme plausible SAM weight with amber warning while blocking typos and swapped H/W", () => {
+    expect(measureProblem(17, 4.0, 70, 10.5)).toBeNull();
+    expect(weightAgeWarning(17, 4.0)).toMatch(/Unusually low weight/);
+    expect(weightAgeWarning(17, 10.2)).toBeNull();
+
+    expect(measureProblem(17, 1.0, 70, null)?.field).toBe("weight");
+    expect(measureProblem(17, 7800, 70, null)?.field).toBe("weight");
+    expect(measureProblem(17, 70, 12, null)?.field).toBe("weight");
+    expect(measureProblem(4, 5.5, 62, 12.0)?.field).toBe("arm");
   });
 });

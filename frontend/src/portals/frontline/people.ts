@@ -90,16 +90,16 @@ export function closeProof(form: CloseForm): Record<string, string> {
   };
 }
 
-/** Possible weight (kg) and height (cm) for a child's age in months: wide WHO-based limits that only stop impossible values. */
-const AGE_LIMITS: Array<{ under: number; kg: [number, number]; cm: [number, number] }> = [
-  { under: 1, kg: [1, 6.5], cm: [40, 62] },
-  { under: 6, kg: [1.5, 11], cm: [42, 75] },
-  { under: 12, kg: [3, 14], cm: [55, 85] },
-  { under: 24, kg: [4.5, 18], cm: [62, 98] },
-  { under: 36, kg: [6, 21], cm: [70, 107] },
-  { under: 48, kg: [7, 24], cm: [75, 115] },
-  { under: 60, kg: [8, 28], cm: [80, 123] },
-  { under: Infinity, kg: [9, 32], cm: [85, 130] },
+/** Soft age-based low-weight screening thresholds for amber scale warnings (never hard-blocks SAM entry). */
+const AGE_WEIGHT_WARN_MIN: Array<{ under: number; minKg: number }> = [
+  { under: 1, minKg: 1.8 },
+  { under: 6, minKg: 2.2 },
+  { under: 12, minKg: 3.5 },
+  { under: 24, minKg: 4.5 },
+  { under: 36, minKg: 6.0 },
+  { under: 48, minKg: 7.0 },
+  { under: 60, minKg: 8.0 },
+  { under: Infinity, minKg: 9.0 },
 ];
 
 export interface MeasureProblem {
@@ -109,19 +109,31 @@ export interface MeasureProblem {
 }
 
 /**
- * Stops measurements that cannot be true for a child of this age: weight and height must each fit the age,
- * weight must fit the height (body-mass index 8.5–25), and the arm must be 7–24 cm.
+ * Hard-blocks only physically impossible or typo values (< 1.5 kg, > 40 kg / gram typos,
+ * swapped height/weight, out-of-range height, or MUAC < 6m / outside 7-24 cm).
+ * Plausible extreme SAM weights (e.g. 4.0 kg at 17m) pass through to Quality Guardian.
  */
 export function measureProblem(months: number, kg: number, cm: number | null, muac: number | null): MeasureProblem | null {
-  const limits = AGE_LIMITS.find((item) => months < item.under) ?? AGE_LIMITS[AGE_LIMITS.length - 1];
-  const [minKg, maxKg] = limits.kg;
-  if (kg < minKg || kg > maxKg) return { field: "weight", key: "weight_age", values: { min: minKg, max: maxKg } };
+  if (kg < 1.5 || kg > 40) return { field: "weight", key: "weight_age", values: { min: 1.5, max: 40 } };
   if (cm !== null) {
-    const [minCm, maxCm] = limits.cm;
-    if (cm < minCm || cm > maxCm) return { field: "height", key: "height_age", values: { min: minCm, max: maxCm } };
+    if ((kg > 30 && cm < 35) || cm < 35 || cm > 130) {
+      return { field: "height", key: "height_age", values: { min: 35, max: 130 } };
+    }
     const bmi = kg / (cm / 100) ** 2;
-    if (bmi < 8.5 || bmi > 25) return { field: "weight", key: "weight_height" };
+    if (bmi < 5.0 || bmi > 35.0) return { field: "weight", key: "weight_height" };
   }
-  if (muac !== null && (muac < 7 || muac > 24)) return { field: "arm", key: "arm_range", values: { min: 7, max: 24 } };
+  if (muac !== null && (months < 6 || muac < 7 || muac > 24)) {
+    return { field: "arm", key: "arm_range", values: { min: 7, max: 24 } };
+  }
+  return null;
+}
+
+/** Returns a soft amber warning for plausible severe low weight (WHO -5/-6 SD zone) without blocking save. */
+export function weightAgeWarning(months: number, kg: number | null): string | null {
+  if (kg === null || !Number.isFinite(kg) || kg < 1.5 || kg > 40) return null;
+  const band = AGE_WEIGHT_WARN_MIN.find((item) => months < item.under) ?? AGE_WEIGHT_WARN_MIN[AGE_WEIGHT_WARN_MIN.length - 1];
+  if (kg < band.minKg) {
+    return "Unusually low weight for age — double-check scale reading before saving";
+  }
   return null;
 }

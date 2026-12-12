@@ -257,6 +257,8 @@ class IdentityService:
             await db.flush()
 
             if dto.guardian_phone:
+                from app.beneficiary.linking import ensure_household_account_link
+
                 digits = re.sub(r"\D", "", dto.guardian_phone)
                 last4 = digits[-4:] if len(digits) >= 4 else digits
                 db.add(
@@ -267,6 +269,14 @@ class IdentityService:
                         phone_last4=last4 or None,
                         preferred_locale="mr",
                     )
+                )
+                await ensure_household_account_link(
+                    db,
+                    pseudonym_id=pseudonym_id,
+                    category=beneficiary.beneficiary_type,
+                    guardian_phone=dto.guardian_phone,
+                    relation="FAMILY",
+                    preferred_locale="mr",
                 )
 
             if dto.abha_raw:

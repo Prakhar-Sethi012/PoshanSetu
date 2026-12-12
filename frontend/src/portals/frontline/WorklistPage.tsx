@@ -64,7 +64,7 @@ export default function WorklistPage({ asha = false }: { asha?: boolean }) {
                     <span className="text-xs font-semibold leading-tight">{t("work.due")}</span>
                   </button>
                 </div>
-                <div className={`grid gap-2 ${asha ? "grid-cols-2" : "grid-cols-3"}`}>
+                <div className="grid grid-cols-2 gap-2">
                   {asha ? (
                     <>
                       <Action to="/pregnant" icon="heart" label={t("work.mother_baby")} />
@@ -74,7 +74,6 @@ export default function WorklistPage({ asha = false }: { asha?: boolean }) {
                     <>
                       <Action to="/beneficiaries/add" icon="plus" label={t("ben.add")} />
                       <Action to="/ration" icon="box" label={t("ration.title")} />
-                      <Action to="/ration" icon="qr" label={t("cap.scan")} />
                     </>
                   )}
                 </div>
@@ -118,6 +117,23 @@ function CaseCard({ item, now, asha }: { item: CaseWorklistItem; now: Date; asha
   const { name, mother } = namesOf(item);
   const due = dueState(item.sla_due_at, now);
   const pid = encodeURIComponent(item.pseudonym_id);
+  const casePath = encodeURIComponent(item.case_id);
+  const isHospitalReferred =
+    item.status === "REFERRED" ||
+    item.status === "REFERRED_PHC" ||
+    item.status === "ARRIVED_VERIFIED";
+  const isInFacilityOrPost =
+    isHospitalReferred ||
+    item.status === "IN_NRC_CARE" ||
+    item.status === "POST_DISCHARGE_FOLLOWUP";
+  const statusCue = isHospitalReferred
+    ? "Waiting for PHC Doctor visit — referral active"
+    : item.status === "IN_NRC_CARE"
+      ? "Admitted in hospital / NRC care"
+      : item.status === "POST_DISCHARGE_FOLLOWUP"
+        ? "60-day post-discharge follow-up active"
+        : null;
+
   return (
     <article className="card flex flex-col gap-3 p-4">
       <div>
@@ -133,20 +149,46 @@ function CaseCard({ item, now, asha }: { item: CaseWorklistItem; now: Date; asha
             <Tag tone={due === "later" ? "grey" : "danger"}>{t(`work.due_${due}`)}</Tag>
           )}
         </p>
+        {!asha && statusCue && (
+          <p className="mt-2 rounded-lg bg-brand-soft px-3 py-1.5 text-xs font-semibold text-brand-dark">
+            {statusCue}
+          </p>
+        )}
       </div>
-      <div className={`grid gap-2 ${asha ? "grid-cols-1" : "grid-cols-2"}`}>
-        <Link to={`/cases/${encodeURIComponent(item.case_id)}`} className="btn-outline">
-          {t(asha ? "work.visit" : "work.open")}
-        </Link>
-        {!asha && (
+      {asha ? (
+        <div className="grid grid-cols-1 gap-2">
+          <Link to={`/cases/${casePath}`} className="btn-outline">
+            {t("work.visit")}
+          </Link>
+        </div>
+      ) : isHospitalReferred ? (
+        <div className="grid grid-cols-2 gap-2">
+          <Link to={`/cases/${casePath}`} className="btn-primary">
+            {t("work.open")}
+          </Link>
+          <Link to={`/cases/${casePath}/referral`} className="btn-outline">
+            Show referral slip
+          </Link>
+        </div>
+      ) : isInFacilityOrPost ? (
+        <div className="grid grid-cols-1 gap-2">
+          <Link to={`/cases/${casePath}`} className="btn-primary">
+            {t("work.open")}
+          </Link>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          <Link to={`/cases/${casePath}`} className="btn-outline">
+            {t("work.open")}
+          </Link>
           <Link
             to={`/child/${pid}/measure`}
             className="flex min-h-[48px] items-center justify-center rounded-xl bg-brand-dark px-4 font-semibold text-white"
           >
             {t("measure.title")}
           </Link>
-        )}
-      </div>
+        </div>
+      )}
     </article>
   );
 }

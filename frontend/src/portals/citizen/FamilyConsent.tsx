@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
 import { phase3Client } from "../../api/phase3Client";
 import type { HouseholdMemberSummary } from "../../api/phase3Types";
@@ -14,6 +15,7 @@ import { LoadView, useLoad, useSubmit } from "../../core/ui/request";
 import { useToast } from "../../core/ui/Toast";
 import { isTranslated } from "../../i18n/languages";
 import { useDateText } from "../frontline/ChildPages";
+import { resolveMemberCategory } from "./CitizenPages";
 import { familyPhone } from "./FamilyLogin";
 
 const PURPOSES = ["phc_referral_sharing", "abdm_record_sync", "sms_notifications"] as const;
@@ -28,24 +30,46 @@ const NONE: Choices = { phc_referral_sharing: false, abdm_record_sync: false, sm
  */
 export function FamilyConsentPage() {
   const { t } = useTranslation("common");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedMember = searchParams.get("member");
   const [children, setChildren] = useState<HouseholdMemberSummary[]>([]);
   const [chosen, setChosen] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
     void phase3Client
       .getBeneficiaryMe()
       .then((me) => {
+        if (!active) return;
         setChildren(me.members);
-        if (me.members.length > 0) setChosen(me.members[0].pseudonym_id);
+        if (me.members.length > 0) {
+          const match = requestedMember
+            ? me.members.find((m) => m.pseudonym_id === requestedMember)
+            : null;
+          setChosen(match ? match.pseudonym_id : me.members[0].pseudonym_id);
+        }
       })
-      .catch(() => setChildren([]))
-      .finally(() => setLoading(false));
-  }, []);
+      .catch(() => {
+        if (active) setChildren([]);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [requestedMember]);
+
+  const selectedMember = children.find((c) => c.pseudonym_id === chosen) ?? children[0] ?? null;
 
   return (
     <Screen>
-      <Header title={t("fconsent.title")} backTo="/family/services" action={<LanguageSelect />} />
+      <Header
+        title={t("fconsent.title")}
+        backTo={selectedMember ? `/family/services?member=${encodeURIComponent(selectedMember.pseudonym_id)}` : "/family/services"}
+        action={<LanguageSelect />}
+      />
       <Main>
         <ActiveOtpCard />
         <Notice tone="grey" icon="shield">
@@ -59,25 +83,51 @@ export function FamilyConsentPage() {
         ) : (
           <>
             {children.length > 1 && (
-              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("extra.select_child")}>
-                {children.map((child) => (
-                  <button
-                    key={child.pseudonym_id}
-                    type="button"
-                    role="radio"
-                    aria-checked={chosen === child.pseudonym_id}
-                    className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 font-bold ${
-                      chosen === child.pseudonym_id ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
-                    }`}
-                    onClick={() => setChosen(child.pseudonym_id)}
-                  >
-                    {chosen === child.pseudonym_id && <Icon name="check" size={18} />}
-                    {child.full_name ?? child.pseudonym_id}
-                  </button>
-                ))}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label={t("extra.select_child")}>
+                {children.map((child) => {
+                  const isSelected = chosen === child.pseudonym_id;
+                  return (
+                    <button
+                      key={child.pseudonym_id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      className={`flex min-h-[52px] items-center justify-between gap-2 rounded-xl border-2 px-3 py-2 text-left ${
+                        isSelected ? "border-brand-dark bg-brand-soft" : "border-line bg-card"
+                      }`}
+                      onClick={() => {
+                        setChosen(child.pseudonym_id);
+                        setSearchParams({ member: child.pseudonym_id }, { replace: true });
+                      }}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-bold">{child.full_name ?? child.pseudonym_id}</span>
+                        <span className="block truncate font-mono text-xs text-muted">{child.pseudonym_id}</span>
+                      </span>
+                      {isSelected && <Icon name="check" size={18} />}
+                    </button>
+                  );
+                })}
               </div>
             )}
-            <ChildConsent key={chosen} pid={chosen} />
+            {selectedMember && (
+              <section className="card flex items-center justify-between gap-2 border-l-4 border-l-brand-dark p-3" aria-live="polite">
+                <div className="min-w-0">
+                  <span className="block text-xs font-semibold uppercase tracking-wide text-muted">
+                    {t("roles.beneficiary")}
+                  </span>
+                  <span className="block truncate text-base font-bold">
+                    {selectedMember.full_name ?? selectedMember.pseudonym_id}
+                  </span>
+                  <span className="block font-mono text-xs text-muted">
+                    {selectedMember.pseudonym_id}
+                    {selectedMember.awc_id ? ` · ${selectedMember.awc_id}` : ""}
+                  </span>
+                </div>
+                <Tag tone="ok">{t(`fdash.cat_${resolveMemberCategory(selectedMember.category, selectedMember.dob)}`)}</Tag>
+              </section>
+            )}
+            <ChildConsent key={chosen} pid={chosen} member={selectedMember} />
           </>
         )}
       </Main>
@@ -85,7 +135,7 @@ export function FamilyConsentPage() {
   );
 }
 
-function ChildConsent({ pid }: { pid: string }) {
+function ChildConsent({ pid, member }: { pid: string; member: HouseholdMemberSummary | null }) {
   const { t } = useTranslation("common");
   const [result, reload] = useLoad(`family-consent:${pid}`, () =>
     apiClient.get<ConsentHistoryResponse>(`/api/v1/consent/${encodeURIComponent(pid)}`),
@@ -94,8 +144,13 @@ function ChildConsent({ pid }: { pid: string }) {
     <LoadView result={result} reload={reload}>
       {(data) => (
         <>
-          <Current grant={data.active_consent} reload={reload} />
-          <Change pid={pid} current={data.active_consent} reload={reload} />
+          <Current grant={data.active_consent} member={member} pid={pid} reload={reload} />
+          <Change
+            key={`${pid}:${data.active_consent?.consent_id ?? "none"}:${data.active_consent?.status ?? "none"}`}
+            pid={pid}
+            current={data.active_consent}
+            reload={reload}
+          />
           <SectionTitle icon="calendar">{t("consent.history")}</SectionTitle>
           {data.history.length === 0 ? (
             <Empty>{t("consent.nothing")}</Empty>
@@ -109,7 +164,17 @@ function ChildConsent({ pid }: { pid: string }) {
 }
 
 /** What is agreed now, each purpose on its own line, and a hold-to-confirm "Take back". */
-function Current({ grant, reload }: { grant: ConsentGrantsPayload | null; reload: () => void }) {
+function Current({
+  grant,
+  member,
+  pid,
+  reload,
+}: {
+  grant: ConsentGrantsPayload | null;
+  member: HouseholdMemberSummary | null;
+  pid: string;
+  reload: () => void;
+}) {
   const { t } = useTranslation("common");
   const dateText = useDateText();
   const toast = useToast();
@@ -126,7 +191,10 @@ function Current({ grant, reload }: { grant: ConsentGrantsPayload | null; reload
 
   return (
     <section className="card flex flex-col gap-3 p-4">
-      <h2 className="font-bold">{t("fconsent.now")}</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-bold">{t("fconsent.now")}</h2>
+        <span className="truncate font-mono text-xs text-muted">{member?.full_name ?? pid}</span>
+      </div>
       <ul className="flex flex-col divide-y divide-line">
         {PURPOSES.map((item) => {
           const given = Boolean(grant?.[item]);
@@ -165,6 +233,20 @@ function Change({ pid, current, reload }: { pid: string; current: ConsentGrantsP
         }
       : NONE,
   );
+  useEffect(() => {
+    setChoice(
+      current
+        ? {
+            phc_referral_sharing: current.phc_referral_sharing,
+            abdm_record_sync: current.abdm_record_sync,
+            sms_notifications: current.sms_notifications,
+          }
+        : NONE,
+    );
+    setSent(null);
+    setOtp("");
+    setOpen(false);
+  }, [pid, current]);
   const [sent, setSent] = useState<InitiateOtpResponse | null>(null);
   const [otp, setOtp] = useState("");
   const phone = familyPhone();
