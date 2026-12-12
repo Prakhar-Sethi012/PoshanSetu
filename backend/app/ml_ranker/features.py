@@ -95,9 +95,11 @@ def extract_features_from_history(
     if ordered:
         prev_date, prev_wt, prev_whz = ordered[-1]
         days = max(1, (measurement_date - prev_date).days)
-        wt_vel = round((current_weight_kg - prev_wt) * (30.4375 / days), 3)
+        # Clamp to the model's allowed range: two visits a day apart would
+        # otherwise extrapolate to an impossible monthly speed and fail validation.
+        wt_vel = round(max(-20.0, min(20.0, (current_weight_kg - prev_wt) * (30.4375 / days))), 3)
         if whz is not None and prev_whz is not None:
-            whz_vel = round((whz - prev_whz) * (30.4375 / days), 3)
+            whz_vel = round(max(-10.0, min(10.0, (whz - prev_whz) * (30.4375 / days))), 3)
 
         weights_seq = [w for _, w, _ in ordered] + [current_weight_kg]
         for w_prev, w_curr in zip(reversed(weights_seq[:-1]), reversed(weights_seq[1:])):

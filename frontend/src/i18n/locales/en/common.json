@@ -64,6 +64,18 @@
     "doctor": "PHC Doctor"
   },
   "landing": {
+    "tagline": "Every child, well nourished",
+    "who": "Who are you?",
+    "continue": "Continue",
+    "no_password": "Login without password",
+    "lang_pill": "EN / हिं / मर",
+    "district": "District Officer",
+    "block": "Block Officer",
+    "supervisor": "Supervisor",
+    "phc": "PHC Doctor",
+    "aww": "Anganwadi Worker",
+    "asha": "ASHA Worker",
+    "family": "Family",
     "urgent": "2 urgent cases need attention today"
   },
   "login": {
@@ -696,6 +708,8 @@
     "visit": "Visit date",
     "week": "Pregnancy week",
     "hb": "Blood (Hb) number",
+    "bp": "BP (mmHg), e.g. 120/80",
+    "bp_bad": "Enter BP as systolic/diastolic (60–260 / 30–160), systolic higher, e.g. 120/80",
     "weight": "Mother's weight (kg)",
     "last_weight": "Last weight (kg)",
     "last_visit": "Last visit date",
@@ -941,10 +955,16 @@
   "helptopic": {
     "start": {
       "title": "Getting started",
-      "s1": "Choose who you are: Anganwadi worker, Supervisor / Officer or Beneficiary.",
+      "s1": "Tap the picture that shows who you are, then tap Continue.",
       "s2": "Workers and officers log in with their mobile number and 4-digit password.",
-      "s3": "Families tap Beneficiary to register or see services. No password is needed.",
-      "s4": "Change the language with the button at the top."
+      "s3": "Families tap Family to register or see services.",
+      "s4": "Forgot your password? Tap Login without password to set a new one with an OTP. Change the language with the A/अ button at the top."
+    },
+    "uip": {
+      "title": "Vaccine schedule (UIP)",
+      "s1": "See every vaccine for this child with its due date: done, due soon or overdue.",
+      "s2": "Open Record / Update on a vaccine to enter the date it was given.",
+      "s3": "If the schedule is empty, tap Generate UIP Schedule to make it from the date of birth."
     },
     "login": {
       "title": "Logging in",

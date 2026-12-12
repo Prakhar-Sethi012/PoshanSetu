@@ -35,6 +35,8 @@ export type ClinicalFlag =
   | "DAY1_PRETERM"
   | "PW_ANAEMIA"
   | "PW_SEVERE_ANAEMIA"
+  | "PW_HYPERTENSION"
+  | "PW_SEVERE_HYPERTENSION"
   | "PW_POOR_GWG"
   | "POST_DISCHARGE_RELAPSE";
 

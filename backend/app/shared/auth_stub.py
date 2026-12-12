@@ -137,6 +137,11 @@ def require_role(*allowed_roles: Role):
     return _dep
 
 
+def require_policy(policy_key: str):
+    """Resolve a named RBAC policy from ROUTE_ROLE_POLICY into a FastAPI dependency."""
+    return require_role(*ROUTE_ROLE_POLICY[policy_key])
+
+
 ROUTE_ROLE_POLICY: dict[str, tuple[Role, ...]] = {
     "any_authenticated": (),
     "field_staff": (Role.AWW, Role.ASHA, Role.SUPERVISOR),
@@ -161,6 +166,8 @@ ROUTE_ROLE_POLICY: dict[str, tuple[Role, ...]] = {
     "asha_oversight": (Role.ASHA, Role.SUPERVISOR),
     "aww_only": (Role.AWW,),
     "aww_oversight": (Role.AWW, Role.SUPERVISOR),
+    "home_visit_read": (Role.AWW, Role.ASHA, Role.SUPERVISOR),
+    "home_visit_write": (Role.AWW, Role.ASHA),
     "stock_ops": (Role.AWW, Role.SUPERVISOR, Role.CDPO),
     "linkage_oversight": (Role.SUPERVISOR, Role.CDPO),
     "district_quality_alerts": (Role.SUPERVISOR, Role.CDPO, Role.DPO),

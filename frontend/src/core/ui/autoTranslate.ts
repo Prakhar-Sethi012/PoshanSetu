@@ -108,6 +108,11 @@ function fixText(node: Text, language: string) {
   if (parent.tagName === "OPTION" && !parent.hasAttribute("value") && column(language) !== null) {
     parent.setAttribute("value", (parent as HTMLOptionElement).value);
   }
+  // Unless the node still shows this file's last change, its current text is the source.
+  if (!written.has(node) || node.nodeValue !== written.get(node)) {
+    original.delete(node);
+    written.delete(node);
+  }
   if (column(language) === null) {
     const savedEnglish = original.get(node);
     const lastWritten = written.get(node);
@@ -132,6 +137,10 @@ function fixAttributes(element: Element, language: string) {
   for (const name of ATTRIBUTES) {
     const value = element.getAttribute(name);
     if (value === null) continue;
+    if (!writtenAttr.get(element)?.has(name) || value !== writtenAttr.get(element)?.get(name)) {
+      originalAttr.get(element)?.delete(name);
+      writtenAttr.get(element)?.delete(name);
+    }
     const saved = originalAttr.get(element);
     const savedWritten = writtenAttr.get(element);
     if (column(language) === null) {

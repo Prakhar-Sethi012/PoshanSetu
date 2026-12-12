@@ -1,6 +1,7 @@
 /** Help topics: each screen opens the help written for it. Steps live in common.json under helptopic.<topic>. */
 export const HELP_STEPS: Record<string, number> = {
   start: 4,
+  uip: 3,
   login: 4,
   reset: 3,
   home: 4,
@@ -97,6 +98,7 @@ export function helpTopic(pathname: string, role?: string): string {
     [/^\/$/, "start"],
     [/^\/login/, "login"],
     [/^\/reset-password/, "reset"],
+    [/^\/(child|children|family\/children)\/[^/]+\/immunizations/, "uip"],
     [/^\/family\/register/, "fam_register"],
     [/^\/family\/login/, "fam_login"],
     [/^\/family\/services/, "fam_home"],

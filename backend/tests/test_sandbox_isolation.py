@@ -9,6 +9,7 @@ from sqlalchemy import delete, text
 
 from app.auth.models import AuthSession, OtpChallenge, User
 from app.auth.security import hash_mpin
+from app.aww.models import HomeVisit
 from app.beneficiary.models import BeneficiaryAuthAccount, GrievanceTicket, HouseholdMember
 from app.beneficiary.service import _hmac_phone
 from app.cases.models import CaseRecord
@@ -966,6 +967,180 @@ async def test_cdpo_block_governance_parity_and_per_awc_stock() -> None:
             await db.execute(delete(AwcDirectory).where(AwcDirectory.awc_id.in_([awc1, awc2, awc3])))
             await db.execute(delete(AuthSession).where(AuthSession.user_id.in_([cdpo_uid, aww_uid, asha_uid, sup_uid])))
             await db.execute(delete(User).where(User.user_id.in_([cdpo_uid, aww_uid, asha_uid, sup_uid])))
+            await db.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_asha_home_visits_strict_centre_isolation() -> None:
+    tag = uuid4().hex[:6]
+    mpin_hash, mpin_salt = hash_mpin("1111")
+    awc1, awc2 = f"AWC-HV1-{tag}", f"AWC-HV2-{tag}"
+    lgd1, lgd2 = f"581{tag[:3]}", f"582{tag[:3]}"
+    sec1, sec2 = f"SEC-HV1-{tag}", f"SEC-HV2-{tag}"
+    blk1, blk2 = f"BLK-HV1-{tag}", f"BLK-HV2-{tag}"
+    dist1, dist2 = f"DIST-HV1-{tag}", f"DIST-HV2-{tag}"
+
+    asha1_uid = f"asha1-hv-{tag}"
+    asha1_vlg_uid = f"asha1v-hv-{tag}"
+    ch1_pid = f"PS-HV1-{tag}"
+    ch2_pid = f"PS-HV2-{tag}"
+    created_visit_ids: list[str] = []
+
+    try:
+        async with AsyncSessionLocal() as db:
+            await set_system_rls_context(db)
+            for awc_id, lgd, sec, blk, dist, label in (
+                (awc1, lgd1, sec1, blk1, dist1, "HV Centre 1"),
+                (awc2, lgd2, sec2, blk2, dist2, "HV Centre 2"),
+            ):
+                db.add(
+                    AwcDirectory(
+                        awc_id=awc_id,
+                        awc_name=f"{label} {tag}",
+                        village_lgd_code=lgd,
+                        sector_id=sec,
+                        block_id=blk,
+                        phc_id=f"PHC-{blk}",
+                        district_id=dist,
+                        is_active=True,
+                        created_by="test-hv-iso",
+                    )
+                )
+            for uid, login, awc_id in (
+                (asha1_uid, f"asha1_hv_{tag}", awc1),
+                (asha1_vlg_uid, f"asha1v_hv_{tag}", None),
+            ):
+                db.add(
+                    User(
+                        user_id=uid,
+                        phone_or_login=login,
+                        mpin_hash=mpin_hash,
+                        mpin_salt=mpin_salt,
+                        role=Role.ASHA.value,
+                        awc_id=awc_id,
+                        village_lgd_code=lgd1,
+                        sector_id=sec1,
+                        block_id=blk1,
+                        district_id=dist1,
+                        full_name=f"ASHA {uid}",
+                        preferred_locale="en",
+                        is_active=True,
+                    )
+                )
+            for pid, awc_id, lgd, sec, blk, dist in (
+                (ch1_pid, awc1, lgd1, sec1, blk1, dist1),
+                (ch2_pid, awc2, lgd2, sec2, blk2, dist2),
+            ):
+                db.add(
+                    Beneficiary(
+                        pseudonym_id=pid,
+                        source_child_ref=f"REF-{pid}",
+                        awc_id=awc_id,
+                        village_lgd_code=lgd,
+                        sector_id=sec,
+                        block_id=blk,
+                        district_id=dist,
+                        dob=date(2024, 6, 1),
+                        sex="F",
+                        beneficiary_type="CHILD",
+                        status="ACTIVE",
+                    )
+                )
+            await db.commit()
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            tok_resp = await client.post(
+                "/api/v1/auth/login",
+                json={"phone_or_login": f"asha1_hv_{tag}", "mpin": "1111"},
+            )
+            assert tok_resp.status_code == 200, tok_resp.text
+            hdr_asha1 = {"Authorization": f"Bearer {tok_resp.json()['access_token']}"}
+
+            vlg_tok_resp = await client.post(
+                "/api/v1/auth/login",
+                json={"phone_or_login": f"asha1v_hv_{tag}", "mpin": "1111"},
+            )
+            assert vlg_tok_resp.status_code == 200, vlg_tok_resp.text
+            hdr_asha1_vlg = {"Authorization": f"Bearer {vlg_tok_resp.json()['access_token']}"}
+
+            checklist_ok = {
+                "appetite_ok": True,
+                "feeding_counselled": True,
+                "hygiene_checked": True,
+                "followup_scheduled": True,
+            }
+
+            # Own AWC write & read succeed
+            create_ok = await client.post(
+                "/api/v1/aww/home-visits",
+                headers=hdr_asha1,
+                json={
+                    "pseudonym_id": ch1_pid,
+                    "checklist_json": checklist_ok,
+                    "notes": "SB1 ASHA visit ok",
+                },
+            )
+            assert create_ok.status_code == 200, create_ok.text
+            created_visit_ids.append(create_ok.json()["visit_id"])
+            assert create_ok.json()["awc_id"] == awc1
+
+            list_ok = await client.get("/api/v1/aww/home-visits", headers=hdr_asha1)
+            assert list_ok.status_code == 200, list_ok.text
+            assert {v["visit_id"] for v in list_ok.json()} == {created_visit_ids[0]}
+
+            # Cross-AWC / cross-sandbox read & write must return 403
+            list_cross = await client.get(
+                f"/api/v1/aww/home-visits?awc_id={awc2}",
+                headers=hdr_asha1,
+            )
+            assert list_cross.status_code == 403
+
+            create_cross = await client.post(
+                "/api/v1/aww/home-visits",
+                headers=hdr_asha1,
+                json={
+                    "pseudonym_id": ch2_pid,
+                    "checklist_json": checklist_ok,
+                    "notes": "Cross-sandbox attempt",
+                },
+            )
+            assert create_cross.status_code == 403
+
+            # Village-scoped ASHA (awc_id=None) also blocked on out-of-scope AWC2
+            vlg_list_ok = await client.get("/api/v1/aww/home-visits", headers=hdr_asha1_vlg)
+            assert vlg_list_ok.status_code == 200, vlg_list_ok.text
+            assert all(v["awc_id"] == awc1 for v in vlg_list_ok.json())
+
+            vlg_list_cross = await client.get(
+                f"/api/v1/aww/home-visits?awc_id={awc2}",
+                headers=hdr_asha1_vlg,
+            )
+            assert vlg_list_cross.status_code == 403
+
+            vlg_create_cross = await client.post(
+                "/api/v1/aww/home-visits",
+                headers=hdr_asha1_vlg,
+                json={
+                    "pseudonym_id": ch2_pid,
+                    "checklist_json": checklist_ok,
+                    "notes": "Village ASHA cross attempt",
+                },
+            )
+            assert vlg_create_cross.status_code == 403
+    finally:
+        async with AsyncSessionLocal() as db:
+            await set_system_rls_context(db)
+            if created_visit_ids:
+                await db.execute(delete(HomeVisit).where(HomeVisit.visit_id.in_(created_visit_ids)))
+            await db.execute(delete(Beneficiary).where(Beneficiary.pseudonym_id.in_([ch1_pid, ch2_pid])))
+            await db.execute(delete(AwcDirectory).where(AwcDirectory.awc_id.in_([awc1, awc2])))
+            await db.execute(
+                delete(AuthSession).where(AuthSession.user_id.in_([asha1_uid, asha1_vlg_uid]))
+            )
+            await db.execute(delete(User).where(User.user_id.in_([asha1_uid, asha1_vlg_uid])))
             await db.commit()
         await engine.dispose()
 

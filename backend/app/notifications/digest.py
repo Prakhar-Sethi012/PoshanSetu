@@ -21,6 +21,7 @@ logger = logging.getLogger("poshan_setu.notifications.digest")
 _LIFE_THREATENING_CLINICAL_FLAGS: frozenset[str] = frozenset(
     {
         ClinicalFlag.PW_SEVERE_ANAEMIA.value,
+        ClinicalFlag.PW_SEVERE_HYPERTENSION.value,
         ClinicalFlag.DAY1_VLBW_URGENT.value,
         ClinicalFlag.POST_DISCHARGE_RELAPSE.value,
     }

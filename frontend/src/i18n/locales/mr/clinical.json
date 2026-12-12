@@ -10,7 +10,9 @@
     "DAY1_LBW_WATCHLIST": "जन्मतः कमी वजन (< २.५ किलो)",
     "DAY1_FACILITY_CARE_LBW": "रुग्णालयीन देखभाल आवश्यकता (< १.८ किलो)",
     "DAY1_VLBW_URGENT": "अति कमी जन्मवजन तातडीची नोंद (< १.५ किलो)",
-    "PW_SEVERE_ANAEMIA": "गंभीर माता रक्ताल्पता (Hb < ७.०)"
+    "PW_SEVERE_ANAEMIA": "गंभीर माता रक्ताल्पता (Hb < ७.०)",
+    "PW_HYPERTENSION": "गर्भकालीन उच्च रक्तदाब (BP >= १४०/९० mmHg)",
+    "PW_SEVERE_HYPERTENSION": "गंभीर प्रसूती उच्च रक्तदाब (BP >= १६०/११० mmHg — त्वरित संदर्भ)"
   },
   "care_levels": {
     "ROUTINE_AWC": "नियमित अंगणवाडी सेवा",
