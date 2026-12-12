@@ -327,3 +327,12 @@ Never commit real secrets to source control. Configure these in your cloud provi
 
 - **Backend (Render):** `ENV=production`, `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET_KEY`, `PII_ENCRYPTION_KEY`, `QR_HMAC_SECRET`, `ABHA_HMAC_SALT`, `OTP_HMAC_SECRET`, `PSEUDONYM_HMAC_SECRET`, `CORS_ORIGINS`, `AUTH_STUB_MODE=false`, `DEMO_TIME_WARP=false`, `MOCK_SMS=false`, `AUTO_SEED_SANDBOXES=false` *(optional SMS gateway: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`)*.
 - **Frontend (Vercel):** `VITE_USE_MOCKS=false`, `VITE_API_MODE=live`, `VITE_API_BASE_URL=<your-render-api-url>`, `VITE_ENV=production`.
+
+
+
+<div align="center">
+
+# Made With ♥️ By Team Marshmallow {Pooja,Thanusree,Vyom and Prakhar}
+
+</div>
+
