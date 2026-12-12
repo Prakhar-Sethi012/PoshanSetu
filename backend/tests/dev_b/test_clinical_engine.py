@@ -407,3 +407,75 @@ def test_clinical_modules_have_zero_sqlalchemy_imports() -> None:
     for filename in ("protocol_2023.py", "longitudinal_trends.py", "maternal_newborn.py", "engine.py"):
         src = (clinical_dir / filename).read_text(encoding="utf-8").lower()
         assert "sqlalchemy" not in src, f"Unexpected SQLAlchemy import in {filename}"
+
+
+def test_maternal_anc_bp_thresholds() -> None:
+    normal = evaluate_maternal_anc(
+        MaternalAncInput(
+            mother_pseudonym_id="PS-BP-NORM",
+            source_record_id="MAT-BP-1",
+            awc_id="AWC-GDC-010",
+            village_lgd_code="538410",
+            visit_date=REF_TODAY,
+            gestational_week=24,
+            hb_g_dl=11.8,
+            bp_systolic=120,
+            bp_diastolic=80,
+        )
+    )
+    assert normal.tier1_flags == [ClinicalFlag.NORMAL]
+    assert normal.care_level == CareLevel.ROUTINE_AWC
+    assert normal.requires_express_lane is False
+
+    gestational = evaluate_maternal_anc(
+        MaternalAncInput(
+            mother_pseudonym_id="PS-BP-GEST",
+            source_record_id="MAT-BP-2",
+            awc_id="AWC-GDC-010",
+            village_lgd_code="538410",
+            visit_date=REF_TODAY,
+            gestational_week=26,
+            hb_g_dl=11.4,
+            bp_systolic=144,
+            bp_diastolic=92,
+        )
+    )
+    assert gestational.tier1_flags == [ClinicalFlag.PW_HYPERTENSION]
+    assert gestational.care_level == CareLevel.PW_ROUTINE_JOINT
+    assert gestational.requires_express_lane is False
+
+    severe = evaluate_maternal_anc(
+        MaternalAncInput(
+            mother_pseudonym_id="PS-BP-SEV",
+            source_record_id="MAT-BP-3",
+            awc_id="AWC-GDC-010",
+            village_lgd_code="538410",
+            visit_date=REF_TODAY,
+            gestational_week=32,
+            hb_g_dl=11.2,
+            bp_systolic=162,
+            bp_diastolic=112,
+        )
+    )
+    assert severe.tier1_flags == [ClinicalFlag.PW_SEVERE_HYPERTENSION]
+    assert severe.care_level == CareLevel.PW_EXPRESS_PHC
+    assert severe.requires_express_lane is True
+
+    # Severe anaemia + gestational hypertension preserves urgent Express Lane priority
+    combined = evaluate_maternal_anc(
+        MaternalAncInput(
+            mother_pseudonym_id="PS-BP-COMBO",
+            source_record_id="MAT-BP-4",
+            awc_id="AWC-GDC-010",
+            village_lgd_code="538410",
+            visit_date=REF_TODAY,
+            gestational_week=28,
+            hb_g_dl=6.5,
+            bp_systolic=144,
+            bp_diastolic=92,
+        )
+    )
+    assert ClinicalFlag.PW_SEVERE_ANAEMIA in combined.tier1_flags
+    assert ClinicalFlag.PW_HYPERTENSION in combined.tier1_flags
+    assert combined.care_level == CareLevel.PW_EXPRESS_PHC
+    assert combined.requires_express_lane is True

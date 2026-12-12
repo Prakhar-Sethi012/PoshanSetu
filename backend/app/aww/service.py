@@ -28,6 +28,7 @@ from app.aww.schemas import (
     WomanRegisterRequest,
 )
 from app.beneficiary.models import FamilyRegistrationRequest, HouseholdMember
+from app.cdpo.models import AwcDirectory
 from app.handovers.models import ChildQrCard
 from app.handovers.qr import verify_qr_payload
 from app.identity.models import (
@@ -45,10 +46,76 @@ from app.shared.enums import QrPayloadType, Role
 
 
 def _resolve_awc_id(principal: Principal, requested_awc_id: str | None = None) -> str:
+    if principal.role == Role.ASHA:
+        if not principal.awc_id:
+            raise HTTPException(status_code=403, detail="Cross-AWC access denied")
+        req_awc = requested_awc_id.strip() if requested_awc_id else None
+        if req_awc and req_awc != principal.awc_id:
+            raise HTTPException(status_code=403, detail="Cross-AWC access denied")
+        return principal.awc_id
+
     awc_id = (requested_awc_id or principal.awc_id or "AWC-GDC-001").strip()
     if principal.awc_id and awc_id != principal.awc_id:
         raise HTTPException(status_code=403, detail="Cross-AWC access denied")
     return awc_id
+
+
+async def _resolve_asha_home_visit_awcs(
+    db: AsyncSession,
+    principal: Principal,
+    requested_awc_id: str | None = None,
+) -> list[str]:
+    """Resolve explicit AWC scope for ASHA home visits without fallback defaults."""
+    req_awc = requested_awc_id.strip() if requested_awc_id else None
+    if principal.awc_id:
+        if req_awc and req_awc != principal.awc_id:
+            raise HTTPException(status_code=403, detail="Cross-AWC access denied")
+        return [principal.awc_id]
+
+    if not principal.village_lgd_code and not principal.sector_id:
+        raise HTTPException(status_code=403, detail="ASHA geographic scope is not configured")
+
+    stmt = select(AwcDirectory.awc_id)
+    if principal.village_lgd_code:
+        stmt = stmt.where(AwcDirectory.village_lgd_code == principal.village_lgd_code)
+    elif principal.sector_id:
+        stmt = stmt.where(AwcDirectory.sector_id == principal.sector_id)
+    if principal.block_id:
+        stmt = stmt.where(AwcDirectory.block_id == principal.block_id)
+    if principal.district_id:
+        stmt = stmt.where(AwcDirectory.district_id == principal.district_id)
+
+    await set_system_rls_context(db)
+    try:
+        allowed_awcs = sorted(set((await db.scalars(stmt)).all()))
+    finally:
+        await apply_rls_context(db, principal)
+
+    if req_awc:
+        if req_awc not in allowed_awcs:
+            raise HTTPException(status_code=403, detail="Cross-AWC access denied")
+        return [req_awc]
+    return allowed_awcs
+
+
+def _beneficiary_in_asha_scope(
+    principal: Principal,
+    ben: Beneficiary,
+    allowed_awcs: list[str],
+) -> bool:
+    if principal.awc_id:
+        return ben.awc_id == principal.awc_id
+    if principal.village_lgd_code and ben.village_lgd_code != principal.village_lgd_code:
+        return False
+    if principal.sector_id and ben.sector_id != principal.sector_id:
+        return False
+    if principal.block_id and ben.block_id != principal.block_id:
+        return False
+    if principal.district_id and ben.district_id != principal.district_id:
+        return False
+    if allowed_awcs:
+        return ben.awc_id in allowed_awcs
+    return bool(principal.village_lgd_code or principal.sector_id)
 
 
 def _to_centre_status(row: AwcDailyStatus) -> CentreStatusResponse:
@@ -368,8 +435,14 @@ class AwwService:
         awc_id: str | None = None,
     ) -> list[HomeVisitResponse]:
         await apply_rls_context(db, principal)
-        target_awc = _resolve_awc_id(principal, awc_id)
-        stmt = select(HomeVisit).where(HomeVisit.awc_id == target_awc)
+        if principal.role == Role.ASHA:
+            allowed_awcs = await _resolve_asha_home_visit_awcs(
+                db, principal, requested_awc_id=awc_id
+            )
+            stmt = select(HomeVisit).where(HomeVisit.awc_id.in_(allowed_awcs))
+        else:
+            target_awc = _resolve_awc_id(principal, awc_id)
+            stmt = select(HomeVisit).where(HomeVisit.awc_id == target_awc)
         if pseudonym_id:
             stmt = stmt.where(HomeVisit.pseudonym_id == pseudonym_id)
         if case_id:
@@ -391,12 +464,21 @@ class AwwService:
             )
         await apply_rls_context(db, principal)
         now = get_now()
-        target_awc = _resolve_awc_id(principal)
+        asha_allowed_awcs: list[str] = []
+        target_awc: str | None = None
+        if principal.role == Role.ASHA:
+            asha_allowed_awcs = await _resolve_asha_home_visit_awcs(db, principal)
+        else:
+            target_awc = _resolve_awc_id(principal)
+
         ben = await db.scalar(
             select(Beneficiary).where(Beneficiary.pseudonym_id == req.pseudonym_id)
         )
+        scope_label = principal.awc_id or principal.village_lgd_code or principal.sector_id or "assigned scope"
         if ben is None:
-            if principal.role == Role.AWW and principal.awc_id:
+            if principal.role in {Role.AWW, Role.ASHA} and (
+                principal.awc_id or principal.village_lgd_code or principal.sector_id
+            ):
                 await set_system_rls_context(db)
                 other_ben = await db.scalar(
                     select(Beneficiary).where(
@@ -405,16 +487,23 @@ class AwwService:
                     )
                 )
                 await apply_rls_context(db, principal)
-                if other_ben is not None and other_ben.awc_id != principal.awc_id:
+                if other_ben is not None:
                     raise HTTPException(
                         status_code=403,
-                        detail=f"This child is registered at {other_ben.awc_id}, not your assigned centre ({principal.awc_id}).",
+                        detail=f"This child is registered at {other_ben.awc_id}, not your assigned centre ({scope_label}).",
                     )
             raise HTTPException(status_code=404, detail="Beneficiary not found")
         if principal.role == Role.AWW and principal.awc_id and ben.awc_id != principal.awc_id:
             raise HTTPException(
                 status_code=403,
                 detail=f"This child is registered at {ben.awc_id}, not your assigned centre ({principal.awc_id}).",
+            )
+        if principal.role == Role.ASHA and not _beneficiary_in_asha_scope(
+            principal, ben, asha_allowed_awcs
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail=f"This child is registered at {ben.awc_id}, not your assigned centre ({scope_label}).",
             )
 
         visit = HomeVisit(

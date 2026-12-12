@@ -20,15 +20,15 @@ from app.aww.schemas import (
     WomanRegisterRequest,
 )
 from app.aww.service import AwwService
-from app.shared.auth_stub import AwwOversightPrincipal, AwwPrincipal, Principal, Role, require_role
+from app.shared.auth_stub import AwwOversightPrincipal, AwwPrincipal, Principal, require_policy
 from app.shared.db import get_db
 
 router = APIRouter(tags=["aww"])
 _aww_service = AwwService()
 
 # ASHA workers also make home visits, so they may record and list them.
-HomeVisitWriter = Annotated[Principal, Depends(require_role(Role.AWW, Role.ASHA))]
-HomeVisitReader = Annotated[Principal, Depends(require_role(Role.AWW, Role.ASHA, Role.SUPERVISOR))]
+HomeVisitWriter = Annotated[Principal, Depends(require_policy("home_visit_write"))]
+HomeVisitReader = Annotated[Principal, Depends(require_policy("home_visit_read"))]
 
 
 @router.get("/centre-status", response_model=CentreStatusResponse | None)

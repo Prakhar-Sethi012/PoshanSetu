@@ -175,7 +175,7 @@ def evaluate_maternal_anc(
     payload: MaternalAncInput,
     ingested_at: datetime | None = None,
 ) -> EvaluatedMeasurementDTO:
-    """Evaluate pregnant woman Hb and gestational weight gain into EvaluatedMeasurementDTO."""
+    """Evaluate pregnant woman Hb, blood pressure, and gestational weight gain into EvaluatedMeasurementDTO."""
     flags: list[ClinicalFlag] = []
     care_level = CareLevel.ROUTINE_AWC
     requires_express = False
@@ -188,6 +188,18 @@ def evaluate_maternal_anc(
         elif payload.hb_g_dl < 11.0:
             flags.append(ClinicalFlag.PW_ANAEMIA)
             care_level = CareLevel.PW_ROUTINE_JOINT
+
+    if payload.bp_systolic is not None or payload.bp_diastolic is not None:
+        bp_sys = payload.bp_systolic or 0
+        bp_dia = payload.bp_diastolic or 0
+        if bp_sys >= 160 or bp_dia >= 110:
+            flags.append(ClinicalFlag.PW_SEVERE_HYPERTENSION)
+            care_level = CareLevel.PW_EXPRESS_PHC
+            requires_express = True
+        elif bp_sys >= 140 or bp_dia >= 90:
+            flags.append(ClinicalFlag.PW_HYPERTENSION)
+            if care_level == CareLevel.ROUTINE_AWC:
+                care_level = CareLevel.PW_ROUTINE_JOINT
 
     if (
         payload.gestational_week is not None

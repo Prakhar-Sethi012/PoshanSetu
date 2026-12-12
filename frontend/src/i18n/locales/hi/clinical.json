@@ -10,7 +10,9 @@
     "DAY1_LBW_WATCHLIST": "जन्म के समय कम वजन (< 2.5 किग्रा)",
     "DAY1_FACILITY_CARE_LBW": "सुविधा देखभाल आवश्यकता (< 1.8 किग्रा)",
     "DAY1_VLBW_URGENT": "अति कम जन्म वजन आपात स्थिति (< 1.5 किग्रा)",
-    "PW_SEVERE_ANAEMIA": "गंभीर मातृ एनीमिया (Hb < 7.0)"
+    "PW_SEVERE_ANAEMIA": "गंभीर मातृ एनीमिया (Hb < 7.0)",
+    "PW_HYPERTENSION": "गर्भकालीन उच्च रक्तचाप (BP >= 140/90 mmHg)",
+    "PW_SEVERE_HYPERTENSION": "गंभीर प्रसूति उच्च रक्तचाप (BP >= 160/110 mmHg — त्वरित रेफरल)"
   },
   "care_levels": {
     "ROUTINE_AWC": "नियमित आंगनवाड़ी देखभाल",

@@ -260,7 +260,7 @@ export function PregnantPage() {
           <TextField
             label={t("preg.bp")}
             type="text"
-            inputMode="numeric"
+            inputMode="text"
             placeholder="120/80"
             value={bp}
             error={fieldError("bp")}

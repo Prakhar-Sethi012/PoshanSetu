@@ -552,10 +552,10 @@ export function EmergencyCasesPage() {
 
 type RiskResolutionAction = "AUDIT_STOCK" | "CALL_BENEFICIARY" | "ESCALATE_CDPO" | "MARK_RESOLVED";
 const RISK_RESOLUTION_ACTIONS: Array<{ value: RiskResolutionAction; label: string; icon: IconName }> = [
-  { value: "AUDIT_STOCK", label: "Schedule Physical Stock Audit", icon: "box" },
-  { value: "CALL_BENEFICIARY", label: "Call Beneficiary to Verify", icon: "phone" },
-  { value: "ESCALATE_CDPO", label: "Escalate to CDPO", icon: "warning" },
-  { value: "MARK_RESOLVED", label: "Mark Resolved (with audit note)", icon: "check" },
+  { value: "AUDIT_STOCK", label: "Physical Stock Audit Completed", icon: "box" },
+  { value: "CALL_BENEFICIARY", label: "Verified by Calling Beneficiary", icon: "phone" },
+  { value: "ESCALATE_CDPO", label: "Escalated to CDPO & Logged", icon: "warning" },
+  { value: "MARK_RESOLVED", label: "Verified in Person & Resolved", icon: "check" },
 ];
 type RiskCheck = { how: RiskResolutionAction | "verify"; label?: string; at: string; note: string };
 const RISK_KEY = "ps:shared:risk-checks";
@@ -1446,7 +1446,7 @@ export function RationReportPage() {
                         ) : (
                           <div className="flex flex-col gap-2">
                             <label className="flex flex-col gap-1 text-xs font-semibold">
-                              <span>Supervisor Action</span>
+                              <span>Audit Outcome (Completed Before Closing)</span>
                               <select
                                 className="field text-sm"
                                 value={alertAction}
@@ -1534,7 +1534,7 @@ export function RationReportPage() {
                     ) : (
                       <div className="flex flex-col gap-2">
                         <label className="flex flex-col gap-1 text-xs font-semibold">
-                          <span>Supervisor Action</span>
+                          <span>Audit Outcome (Completed Before Closing)</span>
                           <select
                             className="field text-sm"
                             value={handoverAction}

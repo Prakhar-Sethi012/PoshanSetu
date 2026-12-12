@@ -46,6 +46,7 @@ _ROUTINE_FLAGS = {
     ClinicalFlag.MUW,
     ClinicalFlag.STUNTED,
     ClinicalFlag.PW_ANAEMIA,
+    ClinicalFlag.PW_HYPERTENSION,
     ClinicalFlag.PW_POOR_GWG,
 }
 
@@ -123,7 +124,7 @@ def _is_express_lane_eligible(dto: EvaluatedMeasurementDTO) -> bool:
         bool(dto.danger_signs) or dto.appetite_test_passed is False
     ):
         return True
-    if ClinicalFlag.PW_SEVERE_ANAEMIA in flags:
+    if ClinicalFlag.PW_SEVERE_ANAEMIA in flags or ClinicalFlag.PW_SEVERE_HYPERTENSION in flags:
         return True
     if ClinicalFlag.POST_DISCHARGE_RELAPSE in flags:
         return True
