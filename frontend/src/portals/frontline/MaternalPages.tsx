@@ -62,6 +62,7 @@ export function PregnantPage() {
   const [visit, setVisit] = useState(today);
   const [week, setWeek] = useState("");
   const [hb, setHb] = useState("");
+  const [bp, setBp] = useState("");
   const [weight, setWeight] = useState("");
   const [lastWeight, setLastWeight] = useState("");
   const [lastVisit, setLastVisit] = useState("");
@@ -124,6 +125,9 @@ export function PregnantPage() {
     if (bad === "hb" && field === "hb") {
       return "Enter a valid Hb (2.0–25.0 g/dL)";
     }
+    if (bad === "bp" && field === "bp") {
+      return t("preg.bp_bad");
+    }
     return bad === field ? t("number", { ns: "errors" }) : null;
   };
 
@@ -152,6 +156,17 @@ export function PregnantPage() {
     setAnswer(null);
     if (weeks !== null && !Number.isInteger(weeks)) return setBad("week");
     if (Number.isNaN(hbValue)) return setBad("hb");
+    // BP is optional; when given it must be systolic/diastolic within range, systolic higher.
+    let bpSystolic: number | null = null;
+    let bpDiastolic: number | null = null;
+    if (bp.trim() !== "") {
+      const parts = /^\s*(\d{2,3})\s*\/\s*(\d{2,3})\s*$/.exec(bp);
+      const sys = parts ? Number(parts[1]) : NaN;
+      const dia = parts ? Number(parts[2]) : NaN;
+      if (!(sys >= 60 && sys <= 260 && dia >= 30 && dia <= 160 && sys > dia)) return setBad("bp");
+      bpSystolic = sys;
+      bpDiastolic = dia;
+    }
     if (Number.isNaN(kg)) return setBad("weight");
     if (Number.isNaN(lastKg)) return setBad("last");
     if (kg !== null && lastKg !== null && Math.abs(kg - lastKg) > 20) {
@@ -172,6 +187,8 @@ export function PregnantPage() {
           gestational_week: weeks,
           lmp_date: lmp || null,
           hb_g_dl: hbValue,
+          bp_systolic: bpSystolic,
+          bp_diastolic: bpDiastolic,
           anc_weight_kg: kg,
           prior_anc_weight_kg: lastKg,
           prior_visit_date: lastVisit || null,
@@ -239,6 +256,15 @@ export function PregnantPage() {
             value={hb}
             error={fieldError("hb")}
             onChange={(event) => setHb(event.target.value)}
+          />
+          <TextField
+            label={t("preg.bp")}
+            type="text"
+            inputMode="numeric"
+            placeholder="120/80"
+            value={bp}
+            error={fieldError("bp")}
+            onChange={(event) => setBp(event.target.value)}
           />
           <TextField
             label={t("preg.weight")}

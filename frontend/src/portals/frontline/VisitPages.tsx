@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
 import { phase3Client } from "../../api/phase3Client";
+import { getDoNowChecklist } from "../../api/phase4Client";
 import type { HomeVisitResponse } from "../../api/phase3Types";
 import type { CaseDetail, CaseListResponse } from "../../api/types";
 import { DoNowChecklistCard } from "../../components/DoNowChecklistCard";
@@ -24,6 +25,32 @@ function visitGapDays(flag: string): number {
   if (/^SAM|URGENT|SEVERE|DAY1/.test(flag)) return 7;
   if (/MAM|MUW|SUW|FALTERING|STAGNANT/.test(flag)) return 14;
   return 30;
+}
+
+/** The case's dropout risk %, read from its Do Now checklist; shown only when known and above zero. */
+function DropoutTag({ caseId }: { caseId: string }) {
+  const [pct, setPct] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    void getDoNowChecklist(caseId)
+      .then((data) => {
+        if (active) setPct(data.dropout_risk_pct ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [caseId]);
+  if (pct === null || pct <= 0) return null;
+  return (
+    <span
+      className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+        pct >= 60 ? "border-[#F8B4B4] bg-[#FDECEC] text-[#B42318]" : "border-[#C7D2FE] bg-[#EEF2FF] text-[#4338CA]"
+      }`}
+    >
+      Dropout risk: {Math.round(pct)}%
+    </span>
+  );
 }
 
 // "Saw the child" is not asked: the photo with the child already proves it.
@@ -103,6 +130,7 @@ export function HomeVisitsPage() {
                           ) : (
                             last && <Tag tone="ok">{t("visit.last", { date: dateText(last.visited_at) })}</Tag>
                           )}
+                          <DropoutTag caseId={item.case_id} />
                         </span>
                         {nextDue && (
                           <span className={`mt-1 block text-sm font-semibold ${!visitedToday && Date.parse(nextDue) < now.getTime() ? "text-danger" : "text-brand-dark"}`}>

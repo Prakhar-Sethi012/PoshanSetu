@@ -70,9 +70,19 @@ class MaternalAncInput(BaseModel):
     prior_visit_date: date | None = None
     lmp_date: date | None = None
     ifa_compliant: bool | None = None
+    bp_systolic: int | None = Field(default=None, ge=60, le=260)
+    bp_diastolic: int | None = Field(default=None, ge=30, le=160)
 
     @model_validator(mode="after")
     def _validate_anc_dates(self) -> "MaternalAncInput":
+        if (self.bp_systolic is None) != (self.bp_diastolic is None):
+            raise ValueError("Both bp_systolic and bp_diastolic must be provided together")
+        if (
+            self.bp_systolic is not None
+            and self.bp_diastolic is not None
+            and self.bp_systolic <= self.bp_diastolic
+        ):
+            raise ValueError("BP systolic must be greater than diastolic (e.g. 120/80)")
         today = get_now().date()
         if self.visit_date > today:
             raise ValueError("visit_date cannot be in the future")

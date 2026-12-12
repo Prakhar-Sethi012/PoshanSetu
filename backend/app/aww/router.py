@@ -1,4 +1,5 @@
 from datetime import date
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,11 +20,15 @@ from app.aww.schemas import (
     WomanRegisterRequest,
 )
 from app.aww.service import AwwService
-from app.shared.auth_stub import AwwOversightPrincipal, AwwPrincipal
+from app.shared.auth_stub import AwwOversightPrincipal, AwwPrincipal, Principal, Role, require_role
 from app.shared.db import get_db
 
 router = APIRouter(tags=["aww"])
 _aww_service = AwwService()
+
+# ASHA workers also make home visits, so they may record and list them.
+HomeVisitWriter = Annotated[Principal, Depends(require_role(Role.AWW, Role.ASHA))]
+HomeVisitReader = Annotated[Principal, Depends(require_role(Role.AWW, Role.ASHA, Role.SUPERVISOR))]
 
 
 @router.get("/centre-status", response_model=CentreStatusResponse | None)
@@ -70,7 +75,7 @@ async def upsert_daily_track(
 
 @router.get("/home-visits", response_model=list[HomeVisitResponse])
 async def list_home_visits(
-    principal: AwwOversightPrincipal,
+    principal: HomeVisitReader,
     pseudonym_id: str | None = Query(default=None),
     case_id: str | None = Query(default=None),
     awc_id: str | None = Query(default=None),
@@ -84,7 +89,7 @@ async def list_home_visits(
 @router.post("/home-visits", response_model=HomeVisitResponse)
 async def create_home_visit(
     payload: HomeVisitCreateRequest,
-    principal: AwwPrincipal,
+    principal: HomeVisitWriter,
     db: AsyncSession = Depends(get_db),
 ) -> HomeVisitResponse:
     return await _aww_service.create_home_visit(db, principal, payload)
