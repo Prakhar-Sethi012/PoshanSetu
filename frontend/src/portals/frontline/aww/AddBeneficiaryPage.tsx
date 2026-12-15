@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { apiClient } from "../../../api/client";
 import { usePrincipal } from "../../../core/auth/AuthContext";
-import { errorKey } from "../../../core/errors";
+import { errorKey, serverErrorDetail } from "../../../core/errors";
 import { Choices, Notice, TextField } from "../../../core/ui/forms";
 import { Icon } from "../../../core/ui/Icon";
 import { FieldError, Header, LanguageSelect, Main, Screen } from "../../../core/ui/layout";
@@ -40,15 +40,16 @@ export default function AddBeneficiaryPage() {
   const [lives, setLives] = useState<Migration>("RESIDENT");
   const [school, setSchool] = useState<"yes" | "no">("no");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ field: Field; key: string } | null>(null);
+  const [error, setError] = useState<{ field: Field; key: string; detail?: string | null } | null>(null);
   const [result, setResult] = useState<MintResult | null>(null);
 
   const today = toDateKey(new Date());
   const category = childCategory(dob, today);
 
-  const fail = (field: Field, key: string) => setError({ field, key });
+  const fail = (field: Field, key: string, detail?: string | null) =>
+    setError({ field, key, detail });
   const message = (field: Field) =>
-    error?.field === field ? t(error.key, { ns: "errors" }) : null;
+    error?.field === field ? error.detail || t(error.key, { ns: "errors" }) : null;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -87,7 +88,7 @@ export default function AddBeneficiaryPage() {
         }),
       );
     } catch (err) {
-      fail("form", errorKey(err));
+      fail("form", errorKey(err), serverErrorDetail(err));
     } finally {
       setBusy(false);
     }

@@ -2,7 +2,6 @@ from datetime import date, datetime
 from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.quality.validators import WHO_DAYS_PER_MONTH
 from app.shared.clock import get_now
 from app.shared.identity_stub import BeneficiaryMintDTO
 
@@ -39,8 +38,13 @@ class IdentityMintRequest(BeneficiaryMintDTO):
         today = get_now().date()
         if self.dob > today:
             raise ValueError("dob cannot be in the future")
-        age_days = (today - self.dob).days
-        if age_days > int(72 * WHO_DAYS_PER_MONTH):
+        completed_months = (
+            (today.year - self.dob.year) * 12
+            + today.month
+            - self.dob.month
+            - (1 if today.day < self.dob.day else 0)
+        )
+        if completed_months >= 72:
             raise ValueError("Child dob must be within 0 to 72 months")
         return self
 

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient, ApiError, PoshanApiClient } from "./api/client";
 import type { HandoverInitiateResponse } from "./api/types";
-import { errorKey } from "./core/errors";
+import { errorKey, serverErrorDetail } from "./core/errors";
 import { flushOutbox, readOutbox, saveEvent } from "./core/outbox";
 import { readNumber } from "./core/ui/forms";
 import { resources } from "./i18n";
@@ -233,5 +233,15 @@ describe("measurement plausibility & warnings", () => {
     expect(measureProblem(17, 7800, 70, null)?.field).toBe("weight");
     expect(measureProblem(17, 70, 12, null)?.field).toBe("weight");
     expect(measureProblem(4, 5.5, 62, 12.0)?.field).toBe("arm");
+  });
+
+  it("extracts specific 400, 403, and 422 server details while filtering boilerplate", () => {
+    expect(serverErrorDetail(new ApiError(400, "Unknown awc_id 'AWC-SB1-001'", "/api/v1/identity/mint"))).toBe(
+      "Unknown awc_id 'AWC-SB1-001'",
+    );
+    expect(serverErrorDetail(new ApiError(400, "Bad Request", "/api/v1/identity/mint"))).toBeNull();
+    expect(serverErrorDetail(new ApiError(422, "Child dob must be within 0 to 72 months", "/api/v1/identity/mint"))).toBe(
+      "Child dob must be within 0 to 72 months",
+    );
   });
 });

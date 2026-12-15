@@ -19,7 +19,7 @@ from app.handovers.schemas import (
     QrChildCardSignRequest,
     QrChildCardSignResponse,
 )
-from app.identity.lgd_registry import get_awc_hierarchy
+from app.identity.lgd_registry import resolve_awc_hierarchy
 from app.identity.models import Beneficiary
 from app.shared import clock
 from app.shared.audit_stub import log_audit_event
@@ -45,7 +45,7 @@ class QrService:
         if not awc_id:
             raise HTTPException(status_code=422, detail="awc_id is required to sign a batch QR")
 
-        lgd = get_awc_hierarchy(awc_id)
+        lgd = await resolve_awc_hierarchy(db, awc_id)
         if lgd is None:
             raise HTTPException(
                 status_code=400,

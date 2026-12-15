@@ -21,7 +21,7 @@ from app.identity.crypto import (
     mask_aadhaar_last4,
     mask_abha_display,
 )
-from app.identity.lgd_registry import validate_mint_lgd_hierarchy
+from app.identity.lgd_registry import validate_mint_lgd_hierarchy_db
 from app.identity.models import (
     AbhaToken,
     Beneficiary,
@@ -183,12 +183,11 @@ class IdentityService:
                 created_new=True,
             )
 
-        validate_mint_lgd_hierarchy(dto)
-        if actor_principal is not None:
-            _validate_mint_scope(actor_principal, dto)
-
         await set_system_rls_context(db)
         try:
+            await validate_mint_lgd_hierarchy_db(db, dto)
+            if actor_principal is not None:
+                _validate_mint_scope(actor_principal, dto)
             if dto.abha_raw:
                 abha_hmac = hmac_abha(dto.abha_raw)
                 existing_abha = await db.scalar(
@@ -603,7 +602,8 @@ class IdentityService:
                 raise HTTPException(
                     status_code=403, detail="AWW cannot reassign beneficiary outside own AWC"
                 )
-            validate_mint_lgd_hierarchy(
+            await validate_mint_lgd_hierarchy_db(
+                db,
                 BeneficiaryMintDTO(
                     source_child_ref=ben.source_child_ref,
                     awc_id=next_awc,

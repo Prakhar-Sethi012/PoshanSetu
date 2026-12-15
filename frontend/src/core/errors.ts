@@ -1,12 +1,12 @@
 import { ApiError } from "../api/client";
 
-/** Returns a human-readable backend validation/scope message when 403/422 detail is specific. */
+/** Returns a human-readable backend validation/scope message when 400/403/422 detail is specific. */
 export function serverErrorDetail(error: unknown): string | null {
   if (!(error instanceof ApiError)) return null;
-  if (error.status !== 403 && error.status !== 422) return null;
+  if (error.status !== 400 && error.status !== 403 && error.status !== 422) return null;
   if (typeof error.detail !== "string") return null;
   const trimmed = error.detail.trim();
-  if (!trimmed || trimmed === "Forbidden" || trimmed === "Unprocessable Entity") return null;
+  if (!trimmed || trimmed === "Bad Request" || trimmed === "Forbidden" || trimmed === "Unprocessable Entity") return null;
   return trimmed;
 }
 

@@ -946,3 +946,174 @@ async def test_shared_household_phone_and_signed_member_qr(
             case_ids=[],
             mobilization_ids=[],
         )
+
+
+@pytest.mark.asyncio
+async def test_awc_directory_mint_all_child_years_and_lgd_guards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.handovers.models import QrBatch
+
+    monkeypatch.setenv("AUTH_STUB_MODE", "false")
+    monkeypatch.setenv("ENV", "demo")
+    await reset_rate_limits()
+
+    tag = uuid4().hex[:6]
+    dist_id = f"DIST-SBX-{tag}".upper()
+    blk_id = f"BLK-SBX-{tag}".upper()
+    phc_id = f"PHC-SBX-{tag}".upper()
+    sec_id = f"SEC-SBX-{tag}".upper()
+    awc_id = f"AWC-SBX-{tag}".upper()
+    village_lgd = f"599{int(tag, 16) % 1000:03d}"
+    aww_id = f"sbx-aww-{tag}"
+    aww_login = f"sbxaww_{tag}"
+    aww_phone = f"98771{int(tag, 16) % 100000:05d}"
+    mpin_hash, mpin_salt = hash_mpin("1111")
+    created_pids: list[str] = []
+    created_batch_ids: list[str] = []
+    today = get_now().date()
+
+    try:
+        async with AsyncSessionLocal() as db:
+            await set_system_rls_context(db)
+            db.add(
+                AwcDirectory(
+                    awc_id=awc_id,
+                    awc_name=f"Sandbox Test AWC {tag}",
+                    village_lgd_code=village_lgd,
+                    sector_id=sec_id,
+                    block_id=blk_id,
+                    phc_id=phc_id,
+                    district_id=dist_id,
+                    is_active=True,
+                    created_by=aww_id,
+                )
+            )
+            db.add(
+                User(
+                    user_id=aww_id,
+                    phone_or_login=aww_login,
+                    mpin_hash=mpin_hash,
+                    mpin_salt=mpin_salt,
+                    role=Role.AWW.value,
+                    awc_id=awc_id,
+                    village_lgd_code=village_lgd,
+                    sector_id=sec_id,
+                    block_id=blk_id,
+                    phc_id=phc_id,
+                    district_id=dist_id,
+                    preferred_locale="en",
+                    full_name=f"SBX AWW {tag}",
+                    mobile_phone=aww_phone,
+                    is_active=True,
+                )
+            )
+            await db.commit()
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            login_res = await client.post(
+                "/api/v1/auth/login",
+                json={"phone_or_login": aww_login, "mpin": "1111"},
+            )
+            assert login_res.status_code == 200
+            hdr = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+            # Register children across newborn (0m), 1y, 3y, and 5y11m in sandbox AwcDirectory AWC
+            valid_dobs = [
+                today,
+                date(today.year - 1, today.month, min(today.day, 28)),
+                date(today.year - 3, today.month, min(today.day, 28)),
+                date(today.year - 5, 1, 15)
+                if today.month > 1
+                else date(today.year - 6, 2, 15),
+            ]
+            for idx, dob_val in enumerate(valid_dobs):
+                mint_res = await client.post(
+                    "/api/v1/identity/mint",
+                    headers=hdr,
+                    json={
+                        "source_child_ref": f"SBX-{tag}-{idx}",
+                        "awc_id": awc_id,
+                        "village_lgd_code": village_lgd,
+                        "sector_id": sec_id,
+                        "block_id": blk_id,
+                        "district_id": dist_id,
+                        "sex": "F" if idx % 2 == 0 else "M",
+                        "dob": dob_val.isoformat(),
+                        "child_name": f"Child {idx} {tag}",
+                        "mother_name": f"Mother {idx} {tag}",
+                    },
+                )
+                assert mint_res.status_code == 200, f"DOB {dob_val}: {mint_res.text}"
+                created_pids.append(mint_res.json()["pseudonym_id"])
+
+            # Over-age child (>= 72 months) rejected -> 422
+            overage_res = await client.post(
+                "/api/v1/identity/mint",
+                headers=hdr,
+                json={
+                    "source_child_ref": f"SBX-{tag}-OLD",
+                    "awc_id": awc_id,
+                    "village_lgd_code": village_lgd,
+                    "sector_id": sec_id,
+                    "block_id": blk_id,
+                    "district_id": dist_id,
+                    "sex": "M",
+                    "dob": date(today.year - 6, today.month, min(today.day, 28)).isoformat(),
+                    "child_name": f"Too Old {tag}",
+                    "mother_name": f"Mother Old {tag}",
+                },
+            )
+            assert overage_res.status_code == 422
+
+            # Mismatched LGD code against AwcDirectory rejected -> 400
+            bad_lgd = await client.post(
+                "/api/v1/identity/mint",
+                headers=hdr,
+                json={
+                    "source_child_ref": f"SBX-{tag}-BADLGD",
+                    "awc_id": awc_id,
+                    "village_lgd_code": "999999",
+                    "sector_id": sec_id,
+                    "block_id": blk_id,
+                    "district_id": dist_id,
+                    "sex": "F",
+                    "dob": (today - timedelta(days=200)).isoformat(),
+                    "child_name": "Wrong Village",
+                    "mother_name": "Mother",
+                },
+            )
+            assert bad_lgd.status_code == 400
+
+            # Batch QR signing also resolves sandbox AwcDirectory cleanly
+            future_ym = f"{(today.year + 1) % 100:02d}{today.month:02d}"
+            batch_res = await client.post(
+                "/api/v1/qr/sign-batch",
+                headers=hdr,
+                json={
+                    "awc_id": awc_id,
+                    "item_type": "THR_ENERGIZED_MIX",
+                    "exp_yymm": future_ym,
+                },
+            )
+            assert batch_res.status_code == 200, batch_res.text
+            created_batch_ids.append(batch_res.json()["batch_id"])
+    finally:
+        async with AsyncSessionLocal() as db:
+            await set_system_rls_context(db)
+            if created_batch_ids:
+                await db.execute(
+                    delete(QrBatch).where(QrBatch.batch_id.in_(created_batch_ids))
+                )
+            await db.commit()
+        await _cleanup_bugfix_fixtures(
+            tag=tag,
+            user_ids=[aww_id],
+            account_ids=[],
+            pids=created_pids,
+            awc_ids=[awc_id],
+            case_ids=[],
+            mobilization_ids=[],
+        )
